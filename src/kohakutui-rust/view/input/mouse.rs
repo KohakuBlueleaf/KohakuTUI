@@ -289,7 +289,16 @@ fn on_area(
                 click(m, vs, at, MouseAct::Middle, width, events)
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                view.by(kind == MouseEventKind::ScrollUp, WHEEL);
+                let up = kind == MouseEventKind::ScrollUp;
+                let act = if up {
+                    MouseAct::ScrollUp
+                } else {
+                    MouseAct::ScrollDown
+                };
+                if click(m, vs, at, act, width, events) {
+                    return Some(true);
+                }
+                vs.view(pane).by(up, WHEEL);
                 true
             }
             _ => false,
