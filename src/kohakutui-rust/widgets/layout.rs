@@ -1,16 +1,17 @@
-//! Layout components: `stack` (and the five regions), `columns`, `tabs` and `divider`.
+//! Layout components: `stack` (and the five regions), `frame`, `columns`, `tabs` and `divider`.
 
 use std::any::Any;
 
 use crossterm::event::KeyCode;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_opt_str, upd_strings, upd_usize};
+use super::props::{upd_bool, upd_opt_str, upd_strings, upd_usize};
+use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::get;
 use crate::proto::Value;
-use crate::text::{clip, display_width, theme};
+use crate::text::{clip, display_width, source, theme};
 
 /// Vertical container; children are laid out by the view with `gap` blank lines between them.
 #[derive(Debug, Default)]
@@ -19,6 +20,7 @@ pub struct Stack {
     pub gap: usize,
     /// tab enters the last child first, then the ones before it.
     pub tab_newest: bool,
+    align_labels: bool,
 }
 
 impl Component for Stack {
@@ -32,6 +34,7 @@ impl Component for Stack {
         if let Some(v) = get(p, "tab_order") {
             self.tab_newest = v.as_str() == Some("newest");
         }
+        upd_bool(p, "align_labels", &mut self.align_labels, false);
         Ok(())
     }
 
@@ -44,6 +47,104 @@ impl Component for Stack {
 
     fn container(&self) -> bool {
         true
+    }
+
+    fn aligns_labels(&self) -> bool {
+        self.align_labels
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Children behind a left edge, under a rule with `title` and, at its right end, `note`; the
+/// right side stays open. `tone` colours the edge, `note_tone` the note.
+#[derive(Debug, Default)]
+pub struct Frame {
+    title: Option<String>,
+    note: Option<String>,
+    tone: Option<String>,
+    note_tone: Option<String>,
+    align_labels: bool,
+}
+
+impl Frame {
+    /// Columns the edge and the air after it take.
+    const EDGE: u16 = 3;
+
+    fn edge(&self) -> Style {
+        source::decor(self.tone.as_deref().map_or_else(theme::border, theme::tone))
+    }
+}
+
+impl Component for Frame {
+    fn kind(&self) -> &'static str {
+        "frame"
+    }
+
+    fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
+        upd_opt_str(p, "title", &mut self.title);
+        upd_opt_str(p, "note", &mut self.note);
+        upd_opt_str(p, "tone", &mut self.tone);
+        upd_opt_str(p, "note_tone", &mut self.note_tone);
+        upd_bool(p, "align_labels", &mut self.align_labels, false);
+        Ok(())
+    }
+
+    fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
+        // the corner and its dash, and at least one dash after the title
+        let room = (width as usize).saturating_sub(3);
+        let padded = |text: &Option<String>, room: usize| match text.as_deref() {
+            Some(t) if !t.is_empty() && room > 3 => format!(" {} ", truncate(t, room - 2)),
+            _ => String::new(),
+        };
+        let title = padded(&self.title, room);
+        let left = room.saturating_sub(display_width(&title));
+        // the title keeps its place: a note that does not fit whole beside it is left out
+        let note = match self.note.as_deref() {
+            Some(n) if !n.is_empty() && display_width(n) < left => format!(" {n}"),
+            _ => String::new(),
+        };
+        let dashes = 1 + left.saturating_sub(display_width(&note));
+        let note_style = self
+            .note_tone
+            .as_deref()
+            .map_or_else(theme::muted, theme::tone);
+        vec![clip(
+            Line::from(vec![
+                Span::styled("╭─", self.edge()),
+                Span::styled(title, theme::bold()),
+                Span::styled("─".repeat(dashes), self.edge()),
+                Span::styled(note, source::decor(note_style)),
+            ]),
+            width as usize,
+        )]
+    }
+
+    fn container(&self) -> bool {
+        true
+    }
+
+    fn inset(&self) -> u16 {
+        Self::EDGE
+    }
+
+    fn frame_children(&self, children: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+        let foot = Line::from(Span::styled("╰─", source::rule(self.edge())));
+        children
+            .into_iter()
+            .map(|mut line| {
+                line.spans.insert(0, Span::styled("│  ", self.edge()));
+                line
+            })
+            .chain([foot])
+            .map(|line| clip(line, width as usize))
+            .collect()
+    }
+
+    fn aligns_labels(&self) -> bool {
+        self.align_labels
     }
 
     fn as_any(&self) -> &dyn Any {

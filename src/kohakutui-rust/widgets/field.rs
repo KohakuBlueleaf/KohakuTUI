@@ -20,12 +20,15 @@ use ratatui::text::{Line, Span};
 
 use super::editor::TextEditor as Editor;
 use super::props::{upd_num, upd_opt_num, upd_opt_str, upd_str};
+use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
 use crate::text::{clip, display_width, theme};
 
 const SLIDER_CELLS: usize = 20;
+/// Columns between a label and its control.
+const GAP: usize = 2;
 /// Echoes kept to recognise: values emitted but not yet echoed back.
 const PENDING: usize = 64;
 
@@ -84,6 +87,8 @@ pub struct Field {
     /// Digits typed into a number, until the next step key.
     typed: Option<String>,
     pending: VecDeque<Value>,
+    /// Columns the label took on the last draw (clicks map from it).
+    drawn_label: std::cell::Cell<usize>,
 }
 
 impl Default for Field {
@@ -101,6 +106,7 @@ impl Default for Field {
             editor: Editor::default(),
             typed: None,
             pending: VecDeque::new(),
+            drawn_label: std::cell::Cell::new(0),
         }
     }
 }
@@ -183,16 +189,24 @@ impl Field {
         self.set(Value::from(!on), out);
     }
 
-    fn label_span(&self, focused: bool) -> Option<Span<'static>> {
-        if self.label.is_empty() {
+    /// The label, at its own width or (`column` > 0) in the container's label column.
+    fn label_span(&self, focused: bool, column: usize) -> Option<Span<'static>> {
+        let width = match column {
+            0 => self.label_width(),
+            column => column,
+        };
+        self.drawn_label.set(width);
+        if width == 0 {
             return None;
         }
+        let text = truncate(&self.label, width.saturating_sub(GAP));
+        let pad = width.saturating_sub(display_width(&text));
         let style = if focused {
             theme::accent().add_modifier(Modifier::BOLD)
         } else {
             theme::bold()
         };
-        Some(Span::styled(format!("{}  ", self.label), style))
+        Some(Span::styled(format!("{text}{}", " ".repeat(pad)), style))
     }
 
     /// The control's own spans: the value, styled as the selection while focused.
@@ -353,7 +367,7 @@ impl Component for Field {
                 },
             ));
         } else if matches!(self.control, Control::Text | Control::Date) {
-            spans.extend(self.label_span(focused));
+            spans.extend(self.label_span(focused, ctx.label_width));
             let used = spans
                 .iter()
                 .map(|s| display_width(&s.content))
@@ -390,7 +404,7 @@ impl Component for Field {
             }
             spans.push(Span::styled("]", theme::faint()));
         } else {
-            spans.extend(self.label_span(focused));
+            spans.extend(self.label_span(focused, ctx.label_width));
             spans.extend(self.value_spans(focused, w));
         }
         if focused {
@@ -401,6 +415,14 @@ impl Component for Field {
 
     fn focusable(&self) -> bool {
         !self.disabled
+    }
+
+    fn label_width(&self) -> usize {
+        match self.control {
+            Control::Checkbox => 0,
+            _ if self.label.is_empty() => 0,
+            _ => display_width(&self.label) + GAP,
+        }
     }
 
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
@@ -478,12 +500,7 @@ impl Component for Field {
             Control::Toggle | Control::Checkbox => self.flip(out),
             Control::Select => self.choose(1, out),
             Control::Rating => {
-                let label = if self.label.is_empty() {
-                    0
-                } else {
-                    display_width(&self.label) + 2
-                };
-                let star = (m.col as usize).saturating_sub(label) + 1;
+                let star = (m.col as usize).saturating_sub(self.drawn_label.get()) + 1;
                 let max = self.max.unwrap_or(5.0) as usize;
                 self.set(number_value(star.min(max) as f64), out);
             }

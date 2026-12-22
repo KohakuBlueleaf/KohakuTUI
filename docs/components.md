@@ -2,7 +2,7 @@
 
 Every component is a dataclass in `kohakutui` (also `kohakutui.ui`). Pass it to `add`; change
 it later with `node.update(prop=value)`. Props left as `None` use the default. Containers
-(`Stack`, `Cell`, `Scroll`, `Columns`, `Tabs`) take `children=[...]`.
+(`Stack`, `Frame`, `Cell`, `Scroll`, `Columns`, `Tabs`) take `children=[...]`.
 
 Every node also takes `node.update(hidden=True)`: it and its children are not drawn, take no
 focus and no keys, and keep their state (an input keeps its draft); `hidden=None` shows it again.
@@ -27,11 +27,26 @@ A vertical container.
 | ---- | ------- |
 | `title` | a bold line above the children |
 | `gap` | blank lines between children |
+| `align_labels` | the `Field`s directly in it share one label column, as wide as the longest label (at most half of the row) |
 | `tab_order` | `"newest"`: tab enters the last child first, then the ones before it (the order inside each child stays) |
 
 `Document` and the regions take `tab_order` too: with
 `app.transcript.update(tab_order="newest")` one tab from the input reaches the newest form in
 the transcript, however many older ones there are.
+
+### `Frame`
+
+Children behind a left edge, under a rule with a title; the right side stays open, so text in it
+can be selected and nothing has to line up at the right.
+
+| Prop | Meaning |
+| ---- | ------- |
+| `title` | written into the rule (bold) |
+| `note` | at the right end of the rule, such as the key that enters a form; left out where both do not fit |
+| `tone`, `note_tone` | colours of the edge (default `border`) and the note (default `muted`) |
+| `align_labels` | one label column for the `Field`s directly in it |
+
+![A form of loose controls, and the same form in a frame with one label column](images/components/frame.png)
 
 ### `Cell`
 

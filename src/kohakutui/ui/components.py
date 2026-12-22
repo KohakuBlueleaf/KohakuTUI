@@ -197,6 +197,7 @@ class Stack(Component):
 
     ``tab_order="newest"`` makes tab enter the last child first, then the ones before it; a
     ``Document`` and the regions (``app.transcript.update(tab_order=…)``) take it too.
+    ``align_labels=True`` gives every ``Field`` directly in it one label column.
     """
 
     kind: ClassVar[str] = "stack"
@@ -204,6 +205,26 @@ class Stack(Component):
     title: str | None = None
     gap: int | None = None
     tab_order: str | None = None
+    align_labels: bool | None = None
+
+
+@dataclass
+class Frame(Component):
+    """Children behind a left edge, under a rule with ``title`` and at its right end ``note``
+    (left out where both do not fit); the right side stays open.
+
+    ``tone`` colours the edge, ``note_tone`` the note, so a form can show that it takes keys
+    and what gives it them. ``align_labels=True`` gives every ``Field`` directly in it one
+    label column.
+    """
+
+    kind: ClassVar[str] = "frame"
+    children: list[Component] = field(default_factory=list)
+    title: str | None = None
+    note: str | None = None
+    tone: str | None = None
+    note_tone: str | None = None
+    align_labels: bool | None = None
 
 
 @dataclass

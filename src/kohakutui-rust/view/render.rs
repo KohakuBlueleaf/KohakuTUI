@@ -183,18 +183,30 @@ fn bare_lines(
     }
     let mut children = Vec::new();
     let window_mark = controls_mark();
+    let inset = node.comp.inset();
+    let inner = width.saturating_sub(inset).max(1);
+    let labels = match node.comp.aligns_labels() {
+        true => shown
+            .iter()
+            .filter_map(|c| m.comp(*c))
+            .map(|c| c.label_width())
+            .max()
+            .unwrap_or(0)
+            .min(inner as usize / 2),
+        false => 0,
+    };
     for (i, child) in shown.iter().enumerate() {
         if i > 0 {
             children.extend((0..gap).map(|_| Line::default()));
         }
         let base = header + children.len() as u16;
         let mut child_cursor = None;
-        let child_ctx = ctx.focused(false);
+        let child_ctx = ctx.focused(false).with_labels(labels);
         let mark = controls_mark();
-        children.extend(node_lines(m, *child, width, &child_ctx, target, &mut child_cursor));
-        shift_since(mark, base as usize, 0);
+        children.extend(node_lines(m, *child, inner, &child_ctx, target, &mut child_cursor));
+        shift_since(mark, base as usize, inset);
         if let Some((r, c)) = child_cursor {
-            *cursor = Some((base + r, c));
+            *cursor = Some((base + r, c + inset));
         }
     }
     // the caret moves with the window, and is hidden when its line was cut off

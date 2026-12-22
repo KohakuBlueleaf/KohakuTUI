@@ -1409,3 +1409,108 @@ fn the_row_a_key_moves_to_stays_in_view_in_a_page_and_in_a_pane() {
         assert!(screen(&m, &mut vs).contains("row 29"), "pane {pane}: focus() shows it");
     }
 }
+
+/// A frame with a form of `labels` (toggles, then a rating) as a page of its own.
+fn framed_form(props: Vec<(&str, Value)>) -> Model {
+    let mut m = Model::new();
+    create(&mut m, 40, "frame", TRANSCRIPT, map(props));
+    for (id, control, label) in [
+        (41, "toggle", "Web search"),
+        (42, "checkbox", "I agree"),
+        (43, "select", "Model"),
+        (44, "rating", "分數"),
+    ] {
+        create(
+            &mut m,
+            id,
+            "field",
+            40,
+            map(vec![("control", control.into()), ("label", label.into())]),
+        );
+    }
+    let options = map(vec![
+        ("options", Value::Array(vec!["gpt".into()])),
+        ("value", "gpt".into()),
+    ]);
+    m.apply(Op::Update { id: 43, props: options }).unwrap();
+    m
+}
+
+fn drawn(m: &Model, vs: &mut ViewState, width: u16, rows: u16) -> Vec<String> {
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, rows));
+    fullscreen(m, vs, &mut buf, &ctx());
+    (0..rows)
+        .map(|y| {
+            let mut row = String::new();
+            let mut x = 0;
+            while x < width {
+                let s = buf[(x, y)].symbol();
+                row.push_str(s);
+                x += crate::text::display_width(s).max(1) as u16;
+            }
+            row.trim_end().to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_holds_a_form_behind_its_edge() {
+    let props = || vec![("title", "Settings".into()), ("note", "tab to use".into())];
+    let mut m = framed_form(props());
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let rows = drawn(&m, &mut vs, 40, 8);
+    assert_eq!(
+        rows[..6],
+        [
+            "╭─ Settings ───────────────── tab to use",
+            "│  Web search  ○ off",
+            "│  ☐ I agree",
+            "│  Model  ‹ gpt ›",
+            "│  分數  ☆☆☆☆☆",
+            "╰─",
+        ]
+    );
+
+    let align = map(vec![("align_labels", true.into())]);
+    m.apply(Op::Update { id: 40, props: align }).unwrap();
+    let rows = drawn(&m, &mut vs, 40, 8);
+    assert_eq!(rows[1], "│  Web search  ○ off");
+    assert_eq!(rows[2], "│  ☐ I agree");
+    assert_eq!(rows[3], "│  Model       ‹ gpt ›");
+    assert_eq!(rows[4], "│  分數        ☆☆☆☆☆");
+
+    // a click lands on the control where it is drawn: the third star, the toggle
+    let mut events = Vec::new();
+    click(&mut m, &mut vs, 3 + 12 + 2, 4, &mut events);
+    click(&mut m, &mut vs, 5, 1, &mut events);
+    let expected = [
+        Event::Change { id: 44, value: 3.into() },
+        Event::Change { id: 41, value: true.into() },
+    ];
+    assert_eq!(events, expected);
+
+    // the note goes before the title does; a long label leaves the control half of the row
+    let rows = drawn(&m, &mut vs, 20, 8);
+    assert_eq!(rows[0], "╭─ Settings ────────");
+    let long = map(vec![("label", "A label longer than half of it".into())]);
+    m.apply(Op::Update { id: 41, props: long }).unwrap();
+    assert_eq!(drawn(&m, &mut vs, 33, 8)[1], "│  A label long…  ● on");
+    for width in 4..60 {
+        for row in drawn(&m, &mut vs, width, 8) {
+            assert!(crate::text::display_width(&row) <= width as usize, "{width}: {row}");
+        }
+    }
+}
+
+#[test]
+fn an_input_in_a_frame_keeps_its_caret_inside() {
+    let mut m = Model::new();
+    create(&mut m, 40, "frame", BOTTOM, map(vec![("title", "Name".into())]));
+    create(&mut m, 41, "composer", 40, map(vec![("value", "abc".into())]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(41);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+    let caret = fullscreen(&m, &mut vs, &mut buf, &ctx());
+    assert_eq!(caret, Some((3 + 2 + 3, 10)));
+    assert_eq!(buf[(5, 10)].symbol(), "a");
+}

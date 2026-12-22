@@ -2,14 +2,15 @@
 
 use super::{
     Bars, Button, Card, Cell, Chart, Code, Columns, Component, Composer, Confirm, Diff, Divider,
-    Field, Footer, Image, Kv, Log, Markdown, Pane, Picker, Progress, Prompt, Scroll, Sparkline,
-    Stack, Status, TabStrip, Table, Tabs, Text, Tree, WidgetError,
+    Field, Footer, Frame, Image, Kv, Log, Markdown, Pane, Picker, Progress, Prompt, Scroll,
+    Sparkline, Stack, Status, TabStrip, Table, Tabs, Text, Tree, WidgetError,
 };
 use crate::proto::Value;
 
 /// Every kind `create` accepts.
 pub const KINDS: &[&str] = &[
     "stack",
+    "frame",
     "cell",
     "text",
     "markdown",
@@ -46,6 +47,7 @@ pub const KINDS: &[&str] = &[
 pub fn build(kind: &str, props: &Value) -> Result<Box<dyn Component>, WidgetError> {
     let mut comp: Box<dyn Component> = match kind {
         "stack" => Box::<Stack>::default(),
+        "frame" => Box::<Frame>::default(),
         "cell" => Box::<Cell>::default(),
         "text" => Box::<Text>::default(),
         "markdown" => Box::<Markdown>::default(),

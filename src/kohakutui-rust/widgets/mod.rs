@@ -47,7 +47,7 @@ pub use diff::Diff;
 pub use editor::TextEditor;
 pub use field::Field;
 pub use image::Image;
-pub use layout::{Columns, Divider, Stack, Tabs};
+pub use layout::{Columns, Divider, Frame, Stack, Tabs};
 pub use markdown::Markdown;
 pub use pane::{Pane, TabStrip};
 pub use picker::Picker;
@@ -68,11 +68,13 @@ pub struct Ctx {
     pub focused: bool,
     /// Folded (collapsed) cells render in full: the full-screen transcript opened them.
     pub expand_all: bool,
+    /// The label column the container gives the form controls in it; 0: each its own.
+    pub label_width: usize,
 }
 
 impl Ctx {
     pub fn new(now: Instant, epoch: Instant) -> Self {
-        Ctx { focus: None, now, epoch, focused: false, expand_all: false }
+        Ctx { focus: None, now, epoch, focused: false, expand_all: false, label_width: 0 }
     }
 
     pub fn focused(self, focused: bool) -> Self {
@@ -81,6 +83,10 @@ impl Ctx {
 
     pub fn with_focus(self, focus: Option<crate::proto::NodeId>) -> Self {
         Ctx { focus, ..self }
+    }
+
+    pub fn with_labels(self, label_width: usize) -> Self {
+        Ctx { label_width, ..self }
     }
 
     pub fn expanded(self, expand_all: bool) -> Self {
@@ -191,6 +197,18 @@ pub trait Component: Send + Any {
     /// The rows `frame_children` keeps out of `total` child lines: (start, end).
     fn window(&self, total: usize) -> (usize, usize) {
         (0, total)
+    }
+    /// Columns a container keeps at the left of its children (it draws them in `frame_children`).
+    fn inset(&self) -> u16 {
+        0
+    }
+    /// Whether the form controls directly in a container share one label column.
+    fn aligns_labels(&self) -> bool {
+        false
+    }
+    /// Columns a form control needs for its label, the gap after it included.
+    fn label_width(&self) -> usize {
+        0
     }
     /// A container whose children sit side by side: (children per row, gap columns).
     fn side_by_side(&self) -> Option<(usize, usize)> {
