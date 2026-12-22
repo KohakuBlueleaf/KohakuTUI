@@ -244,7 +244,17 @@ An outline: `items` as `[{"label", "value", "detail", "icon", "tone", "open", "c
 ↑↓ move, → opens, ← closes or steps out, enter or a click selects (`select` with the value),
 a click on ▸ toggles. `children: True` (no list) can open and sends `change` with
 `{"expand": value}` so the app can fill it in. `height` keeps that many rows; `selected`
-moves the cursor to a value.
+moves the cursor to a value. When `items` change, the cursor stays on its item.
+
+| Prop | Meaning |
+| ---- | ------- |
+| `report_cursor` | `change` with `{"cursor": value}` when the user moves to another item, at most once per frame, so a detail beside the tree can follow |
+| `keys` | `{"s": "stop"}`: pressing the character sends `change` with `{"key": "stop", "value": value}` |
+| `detail_align` | `"right"` puts the details at the right edge; a label without room for it is cut |
+| `cursor_mark` | a glyph (`"›"`) before the item the cursor is on, also while the tree does not have the keys |
+| `icon_tone` (on an item) | colours the icon alone; `tone` colours icon and label |
+
+![A tree with details after the labels, and at the right edge with a cursor mark](images/components/tree.png)
 
 ### Follow and focus
 

@@ -424,12 +424,21 @@ pub fn current_row() -> Style {
     }
 }
 
-/// Only the selection's background, for a whole row whose text keeps its own colours.
 /// A link under the pointer: the selection colours, bold, still underlined.
 pub fn link_hover() -> Style {
     selection().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
+/// `style` for text on the selection: a scheme of the terminal's own 16 colours has none that
+/// stays readable there, so the text takes the selection's.
+pub fn on_selection(style: Style) -> Style {
+    match current().color("selection_bg") {
+        Some(Color::Rgb(..) | Color::Indexed(_)) | None => style,
+        Some(_) => Style { fg: None, ..style },
+    }
+}
+
+/// Only the selection's background, for a whole row whose text keeps its own colours.
 pub fn selection_bg() -> Style {
     match current().color("selection_bg") {
         Some(c) => Style::default().bg(c),

@@ -9,10 +9,9 @@ use std::cell::Cell as Shared;
 use crossterm::event::KeyCode;
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_opt_str, upd_usize};
+use super::props::{upd_keys, upd_opt_str, upd_usize};
 use super::text::truncate;
 use super::{upd_dock, Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
-use crate::proto::value::{display, get};
 use crate::proto::Value;
 use crate::text::theme;
 
@@ -89,15 +88,7 @@ impl Component for Scroll {
         upd_opt_str(p, "title", &mut self.title);
         upd_usize(p, "height", &mut self.height, 12);
         upd_dock(p, &mut self.dock);
-        if let Some(keys) = get(p, "keys") {
-            self.keys = match keys {
-                Value::Map(entries) => entries
-                    .iter()
-                    .filter_map(|(k, v)| Some((display(k).chars().next()?, display(v))))
-                    .collect(),
-                _ => Vec::new(),
-            };
-        }
+        upd_keys(p, &mut self.keys);
         Ok(())
     }
 

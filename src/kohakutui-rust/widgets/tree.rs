@@ -2,14 +2,15 @@
 
 use std::any::Any;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::text::{Line, Span};
 
-use super::props::upd_usize;
+use super::props::{upd_bool, upd_keys, upd_opt_str, upd_usize};
+use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map};
 use crate::proto::Value;
-use crate::text::{clip, source, theme};
+use crate::text::{clip, display_width, source, theme};
 
 /// One row of a [`Tree`]: its depth, label, value and whether it can open.
 #[derive(Debug, Clone)]
@@ -22,12 +23,17 @@ struct Row {
     /// None: a leaf; Some(open).
     open: Option<bool>,
     tone: Option<String>,
+    icon_tone: Option<String>,
 }
 
-/// An outline: items `[{label, value, detail?, icon?, tone?, children?, open?}]`. ↑↓ move, →
-/// opens (or steps in), ← closes (or steps out), enter selects (`select` with the value); a
-/// click selects, a click on ▸/▾ toggles. An item with `children: true` (no list) can open
-/// and reports `change` with `{"expand": value}` so the app can load its children.
+/// An outline: items `[{label, value, detail?, icon?, tone?, icon_tone?, children?, open?}]`.
+/// ↑↓ move, → opens (or steps in), ← closes (or steps out), enter selects (`select` with the
+/// value); a click selects, a click on ▸/▾ toggles. The cursor stays on its item when the items
+/// change. An item with `children: true` (no list) can open and reports `change` with `{"expand": value}` so the app can load its children.
+///
+/// Opt-in: `report_cursor` (`change` `{"cursor": value}` when the user moves to another item),
+/// `keys` (`{"s": "stop"}`: that character is `change` `{"key": "stop", "value": value}`),
+/// `detail_align: "right"`, and `cursor_mark` (a glyph before the item the cursor is on).
 #[derive(Debug)]
 pub struct Tree {
     items: Value,
@@ -38,6 +44,10 @@ pub struct Tree {
     top: std::cell::Cell<usize>,
     /// The first row on the last draw (clicks map from it).
     drawn_top: std::cell::Cell<usize>,
+    report_cursor: bool,
+    keys: Vec<(char, String)>,
+    detail_right: bool,
+    cursor_mark: Option<String>,
 }
 
 impl Default for Tree {
@@ -49,6 +59,10 @@ impl Default for Tree {
             height: 0,
             top: std::cell::Cell::new(0),
             drawn_top: std::cell::Cell::new(0),
+            report_cursor: false,
+            keys: Vec::new(),
+            detail_right: false,
+            cursor_mark: None,
         }
     }
 }
@@ -75,6 +89,7 @@ impl Tree {
                     value,
                     open,
                     tone: text("tone"),
+                    icon_tone: text("icon_tone"),
                 });
                 if open == Some(true) {
                     if let Some(k) = kids.filter(|k| k.as_array().is_some()) {
@@ -94,6 +109,75 @@ impl Tree {
         }
     }
 
+    /// Reports the item the cursor came to from row `before`.
+    fn moved(&self, before: usize, rows: &[Row], out: &mut Vec<Emit>) {
+        if let Some(r) = rows
+            .get(self.cursor)
+            .filter(|_| self.report_cursor && self.cursor != before)
+        {
+            out.push(Emit::Change(map(vec![("cursor", r.value.as_str().into())])));
+        }
+    }
+
+    /// Columns the cursor mark takes before every row.
+    fn gutter(&self) -> usize {
+        self.cursor_mark
+            .as_ref()
+            .map_or(0, |mark| display_width(mark) + 1)
+    }
+
+    fn row_line(&self, r: &Row, at_cursor: bool, focused: bool, width: usize) -> Line<'static> {
+        let on = |style| match at_cursor && focused {
+            true => theme::on_selection(style),
+            false => style,
+        };
+        let mark = match r.open {
+            Some(true) => "▾ ",
+            Some(false) => "▸ ",
+            None => "  ",
+        };
+        let mut spans = Vec::new();
+        if let Some(cursor) = &self.cursor_mark {
+            spans.push(match at_cursor {
+                true => Span::styled(format!("{cursor} "), source::decor(on(theme::accent()))),
+                false => source::blank(self.gutter()),
+            });
+        }
+        spans.push(Span::raw("  ".repeat(r.depth)));
+        spans.push(Span::styled(mark, source::decor(on(theme::faint()))));
+
+        let tone = on(r.tone.as_deref().map(theme::tone).unwrap_or_default());
+        if let Some(icon) = &r.icon {
+            let own = r.icon_tone.as_deref().map(theme::tone);
+            spans.push(Span::styled(format!("{icon} "), source::decor(own.map_or(tone, on))));
+        }
+
+        let detail = r.detail.as_deref().filter(|d| !d.is_empty());
+        let muted = on(theme::muted());
+        match detail {
+            Some(d) if self.detail_right => {
+                // short of room the detail keeps up to half of it, and the label the rest
+                let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+                let room = width.saturating_sub(used);
+                let (label_w, detail_w) = (display_width(&r.label), display_width(d));
+                let detail =
+                    truncate(d, detail_w.min((room / 2).max(room.saturating_sub(label_w + 2))));
+                let left = room.saturating_sub(display_width(&detail) + 2);
+                let label = truncate(&r.label, left);
+                let gap = (left + 2).saturating_sub(display_width(&label));
+                spans.push(Span::styled(label, tone));
+                spans.push(source::blank(gap));
+                spans.push(Span::styled(detail, muted));
+            }
+            Some(d) => {
+                spans.push(Span::styled(r.label.clone(), tone));
+                spans.push(Span::styled(format!("  {d}"), muted));
+            }
+            None => spans.push(Span::styled(r.label.clone(), tone)),
+        }
+        clip(Line::from(spans), width)
+    }
+
     fn select(&mut self, rows: &[Row], out: &mut Vec<Emit>) {
         if let Some(r) = rows.get(self.cursor) {
             out.push(Emit::Select { index: self.cursor as u32, value: r.value.as_str().into() });
@@ -108,7 +192,24 @@ impl Component for Tree {
 
     fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
         if let Some(v) = get(p, "items") {
+            let on = self.rows().get(self.cursor).map(|r| r.value.clone());
             self.items = v.clone();
+
+            // the cursor stays on its item; of several with its value, on the nearest
+            let rows = self.rows();
+            let same = |i: &usize| Some(&rows[*i].value) == on.as_ref();
+            if let Some(i) = (0..rows.len())
+                .filter(same)
+                .min_by_key(|i| i.abs_diff(self.cursor))
+            {
+                self.cursor = i;
+            }
+        }
+        upd_bool(p, "report_cursor", &mut self.report_cursor, false);
+        upd_keys(p, &mut self.keys);
+        upd_opt_str(p, "cursor_mark", &mut self.cursor_mark);
+        if let Some(v) = get(p, "detail_align") {
+            self.detail_right = v.as_str() == Some("right");
         }
         upd_usize(p, "height", &mut self.height, 0);
         if let Some(v) = get(p, "selected").filter(|v| !v.is_nil()) {
@@ -145,24 +246,7 @@ impl Component for Tree {
             .enumerate()
             .map(|(i, r)| {
                 let at = start + i;
-                let mark = match r.open {
-                    Some(true) => "▾ ",
-                    Some(false) => "▸ ",
-                    None => "  ",
-                };
-                let tone = r.tone.as_deref().map(theme::tone).unwrap_or_default();
-                let mut spans = vec![
-                    Span::raw("  ".repeat(r.depth)),
-                    Span::styled(mark, source::decor(theme::faint())),
-                ];
-                if let Some(icon) = &r.icon {
-                    spans.push(Span::styled(format!("{icon} "), source::decor(tone)));
-                }
-                spans.push(Span::styled(r.label.clone(), tone));
-                if let Some(d) = &r.detail {
-                    spans.push(Span::styled(format!("  {d}"), theme::muted()));
-                }
-                let mut line = clip(Line::from(spans), width as usize);
+                let mut line = self.row_line(r, at == self.cursor, ctx.focused, width as usize);
                 if at == self.cursor && ctx.focused {
                     line = line.style(theme::selection());
                 } else if at == self.cursor {
@@ -178,14 +262,22 @@ impl Component for Tree {
     }
 
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
-        let Input::Key { code, .. } = input else {
+        let Input::Key { code, mods, .. } = input else {
             return false;
         };
         let rows = self.rows();
+        let before = self.cursor;
         let Some(row) = rows.get(self.cursor).cloned() else {
             return false;
         };
+        let plain = !mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let action = |c: &char| self.keys.iter().find(|(k, _)| k == c && plain);
         match code {
+            KeyCode::Char(c) if action(c).is_some() => {
+                let name = action(c).map_or("", |(_, name)| name.as_str());
+                let pressed = vec![("key", name.into()), ("value", row.value.as_str().into())];
+                out.push(Emit::Change(map(pressed)));
+            }
             KeyCode::Up if self.cursor > 0 => self.cursor -= 1,
             KeyCode::Down if self.cursor + 1 < rows.len() => self.cursor += 1,
             KeyCode::Home => self.cursor = 0,
@@ -210,6 +302,7 @@ impl Component for Tree {
             }
             _ => return false,
         }
+        self.moved(before, &rows, out);
         true
     }
 
@@ -222,8 +315,9 @@ impl Component for Tree {
         let Some(row) = rows.get(at).cloned() else {
             return false;
         };
-        self.cursor = at;
-        let mark = row.depth * 2;
+        let before = std::mem::replace(&mut self.cursor, at);
+        self.moved(before, &rows, out);
+        let mark = self.gutter() + row.depth * 2;
         if row.open.is_some() && (mark..mark + 2).contains(&(m.col as usize)) {
             self.set_open(&row, row.open != Some(true), out);
         } else {

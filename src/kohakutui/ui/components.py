@@ -506,13 +506,23 @@ class Tree(Component):
     "children"}]``. ↑↓ move, → opens, ← closes or steps out, enter or a click selects
     (``select`` with the value), a click on ▸ toggles. ``children: True`` (no list) can open
     and sends ``change`` with ``{"expand": value}`` so the app can fill it in. ``height`` keeps
-    that many rows, scrolling with the cursor; ``selected`` moves the cursor to a value.
+    that many rows, scrolling with the cursor; ``selected`` moves the cursor to a value. When
+    ``items`` change, the cursor stays on its item. An item's ``icon_tone`` colours the icon alone.
+
+    Opt-in: ``report_cursor`` sends ``change`` with ``{"cursor": value}`` when the user moves to
+    another item (at most once per frame); ``keys`` (``{"s": "stop"}``) sends ``{"key": "stop",
+    "value": value}``; ``detail_align="right"`` puts the details at the right edge;
+    ``cursor_mark`` (``"›"``) marks the item the cursor is on, focused or not.
     """
 
     kind: ClassVar[str] = "tree"
     items: list[Any] = field(default_factory=list)
     height: int | None = None
     selected: str | None = None
+    report_cursor: bool | None = None
+    keys: dict[str, str] | None = None
+    detail_align: str | None = None
+    cursor_mark: str | None = None
 
 
 @dataclass

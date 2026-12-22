@@ -343,6 +343,57 @@ class TestFullscreen:
             until(app, lambda: set(backgrounds(app, 11)) == {None})
             assert set(backgrounds(app, 0)) == {None}
 
+    def test_a_tree_reports_where_the_cursor_ends_up_once_per_frame(self):
+        with App(
+            backend="test", size=(80, 12), interrupt="event", mode="fullscreen"
+        ) as app:
+            seen: list[tuple[str, object]] = []
+            tree = Tree(
+                items=[{"label": f"job {i}", "detail": f"{i}s"} for i in range(9)],
+                report_cursor=True,
+                keys={"s": "stop"},
+                detail_align="right",
+            )
+            rail = app.panels.add(Pane(side="left", width=24, title="Work")).add(tree)
+            for kind in ("change", "select"):
+                app.on(kind, rail)(lambda ev, k=kind: seen.append((k, ev.value)))
+            rail.focus()
+            until(app, lambda: "job 8" in _screen(app))
+            assert app.screen()[1][:23].endswith("0s")
+
+            # a burst of keys is one report, before what follows it
+            app.inject(*[{"key": "down"}] * 5, {"key": "s"}, *[{"key": "down"}] * 2)
+            until(app, lambda: len(seen) == 3)
+            assert seen == [
+                ("change", {"cursor": "job 5"}),
+                ("change", {"key": "stop", "value": "job 5"}),
+                ("change", {"cursor": "job 7"}),
+            ]
+            app.inject({"key": "up"}, {"key": "enter"})
+            until(app, lambda: len(seen) == 5)
+            assert seen[3:] == [("change", {"cursor": "job 6"}), ("select", "job 6")]
+
+    def test_the_cursor_row_is_readable_in_the_terminals_own_colours(self):
+        with App(
+            backend="test", size=(60, 8), interrupt="event", mode="fullscreen"
+        ) as app:
+            app.set_theme("terminal")
+            item = {"label": "alpha", "icon": "●", "tone": "running", "detail": "now"}
+            tree = app.transcript.add(Tree(items=[item]))
+            box = app.bottom.add(Composer())
+            box.focus()
+            until(app, lambda: "alpha" in _screen(app))
+
+            def colours() -> set[tuple[str | None, str | None]]:
+                row = [c for c in app.screen_cells()[0] if "".join(c[0]).strip()]
+                return {(fg, bg) for _, fg, bg, _ in row}
+
+            plain = colours()
+            assert len(plain) > 1 and {bg for _, bg in plain} == {None}
+            tree.focus()
+            until(app, lambda: None not in {bg for _, bg in colours()})
+            assert len(colours()) == 1, "one text colour on the selection"
+
     def test_the_current_row_without_the_keys_follows_its_own_role(self):
         with App(
             backend="test", size=(80, 8), interrupt="event", mode="fullscreen"

@@ -1146,3 +1146,134 @@ fn image_draws_two_pixels_per_cell_and_scales_down() {
     let empty = build("image", &map(vec![("alt", "pic".into())])).unwrap();
     assert_eq!(texts(empty.as_ref(), 20), vec!["[image: pic]"]);
 }
+
+fn tree(items: Vec<Vec<(&str, Value)>>, mut props: Vec<(&str, Value)>) -> Box<dyn Component> {
+    let items = items.into_iter().map(map).collect();
+    props.push(("items", Value::Array(items)));
+    build("tree", &map(props)).unwrap()
+}
+
+#[test]
+fn a_tree_reports_its_cursor_and_its_keys_only_when_asked() {
+    let items = || {
+        let item = |v: &'static str| vec![("label", v.into()), ("value", v.into())];
+        let mut b = item("b");
+        b.push(("children", Value::Array(vec![map(item("b1"))])));
+        vec![item("a"), b, item("c")]
+    };
+    let down = key(KeyCode::Down);
+    let mut quiet = tree(items(), vec![]);
+    assert!(keys(quiet.as_mut(), &[down, key(KeyCode::Char('s'))], TYPED).is_empty());
+
+    let asked = vec![
+        ("report_cursor", true.into()),
+        ("keys", map(vec![("s", "stop".into())])),
+    ];
+    let mut t = tree(items(), asked);
+    let cursor = |v: &str| map(vec![("cursor", v.into())]);
+    assert_eq!(changes(&keys(t.as_mut(), &[down], TYPED)), [cursor("b")]);
+    let pressed = map(vec![("key", "stop".into()), ("value", "b".into())]);
+    assert_eq!(changes(&keys(t.as_mut(), &chars("s"), TYPED)), [pressed]);
+    // a key with ctrl is not that key; opening an item does not move the cursor
+    assert!(keys(t.as_mut(), &[ctrl('s')], TYPED).is_empty());
+    let opened = changes(&keys(t.as_mut(), &[key(KeyCode::Right)], TYPED));
+    assert_eq!(opened, [map(vec![("expand", "b".into())])]);
+    assert_eq!(changes(&keys(t.as_mut(), &[key(KeyCode::Right)], TYPED)), [cursor("b1")]);
+
+    // a click moves first and selects then; on the same item it only selects
+    for moved in [true, false] {
+        let mut out = Vec::new();
+        t.on_mouse(&click(3, 4, 20), &mut out);
+        assert_eq!(changes(&out), if moved { vec![cursor("c")] } else { vec![] });
+        assert!(matches!(out.last(), Some(Emit::Select { index: 3, .. })), "{out:?}");
+    }
+    assert!(keys(t.as_mut(), &[down], TYPED).is_empty(), "the end moves nowhere");
+}
+
+#[test]
+fn a_trees_cursor_stays_on_its_item_when_the_items_change() {
+    let item = |v: &'static str| vec![("label", v.into()), ("value", v.into())];
+    let list = |vs: &[&'static str]| Value::Array(vs.iter().map(|v| map(item(v))).collect());
+    let mut t = tree(vec![item("a"), item("b"), item("c")], vec![]);
+    keys(t.as_mut(), &[key(KeyCode::Down)], TYPED);
+    let chosen = |t: &mut Box<dyn Component>| match keys(t.as_mut(), &[key(KeyCode::Enter)], TYPED)
+        .as_slice()
+    {
+        [Emit::Select { index, value }] => (*index, value.as_str().unwrap().to_owned()),
+        other => panic!("{other:?}"),
+    };
+    for (now, at) in [
+        (list(&["new", "a", "b", "c"]), (2, "b")),
+        // several items may share a value: the nearest, not the first
+        (list(&["b", "x", "b", "c"]), (2, "b")),
+        // it is gone: what took its place, else the last one
+        (list(&["a", "c", "d"]), (2, "d")),
+        (list(&["a"]), (0, "a")),
+    ] {
+        t.update(&map(vec![("items", now)])).unwrap();
+        assert_eq!(chosen(&mut t), (at.0, at.1.to_owned()));
+    }
+}
+
+#[test]
+fn a_tree_aligns_details_right_and_marks_its_cursor() {
+    let items = || {
+        vec![
+            vec![("label", "tests".into()), ("detail", "0:42".into())],
+            vec![
+                ("label", "a rather long label here".into()),
+                ("detail", "9 calls".into()),
+            ],
+            vec![("label", "plain".into())],
+        ]
+    };
+    let props = vec![
+        ("detail_align", "right".into()),
+        ("cursor_mark", "›".into()),
+    ];
+    let t = tree(items(), props);
+    assert_eq!(
+        texts(t.as_ref(), 24),
+        [
+            "›   tests           0:42",
+            "    a rather l…  9 calls",
+            "    plain",
+        ]
+    );
+    // at every width the row fits, and what is short of room is cut, not dropped
+    for width in 8..40 {
+        for line in texts(t.as_ref(), width) {
+            assert!(display_width(&line) <= width as usize, "{width}: {line:?}");
+        }
+        assert!(texts(t.as_ref(), width)[1].contains('9') || width < 12, "{width}");
+    }
+    let today = tree(items(), vec![]);
+    assert_eq!(texts(today.as_ref(), 24)[0], "  tests  0:42");
+
+    // the click on ▸ follows the mark's columns
+    let kids = Value::Array(vec!["x".into()]);
+    let folder = vec![("label", "dir".into()), ("children", kids)];
+    let mut t = tree(vec![folder], vec![("cursor_mark", "›".into())]);
+    let mut out = Vec::new();
+    t.on_mouse(&click(0, 2, 20), &mut out);
+    assert_eq!(changes(&out), [map(vec![("expand", "dir".into())])]);
+}
+
+#[test]
+fn a_trees_icon_has_its_own_tone() {
+    use crate::text::theme;
+    let item = vec![
+        ("label", "idle".into()),
+        ("icon", "●".into()),
+        ("tone", "text".into()),
+        ("icon_tone", "attention".into()),
+    ];
+    let t = tree(vec![item], vec![]);
+    let line = &t.lines(20, &ctx())[0];
+    let colour = |text: &str| {
+        let found = |s: &&ratatui::text::Span| s.content.trim() == text;
+        line.spans.iter().find(found).unwrap().style.fg
+    };
+    assert_eq!(colour("●"), theme::tone("attention").fg);
+    assert_eq!(colour("idle"), theme::tone("text").fg);
+}

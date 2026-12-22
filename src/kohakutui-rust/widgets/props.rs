@@ -45,6 +45,19 @@ pub(crate) fn upd_usize(p: &Value, key: &str, field: &mut usize, default: usize)
     }
 }
 
+/// `{character: action}` pairs, in the order given.
+pub(crate) fn upd_keys(p: &Value, field: &mut Vec<(char, String)>) {
+    if let Some(keys) = get(p, "keys") {
+        *field = match keys {
+            Value::Map(entries) => entries
+                .iter()
+                .filter_map(|(k, v)| Some((display(k).chars().next()?, display(v))))
+                .collect(),
+            _ => Vec::new(),
+        };
+    }
+}
+
 pub(crate) fn upd_strings(p: &Value, key: &str, field: &mut Vec<String>) {
     if let Some(v) = get(p, key) {
         *field = match v.as_array() {

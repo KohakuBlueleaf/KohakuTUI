@@ -10,6 +10,7 @@ use ratatui::buffer::Buffer;
 
 use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
 use crate::model::{Model, OVERLAYS};
+use crate::proto::value::get;
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
 use crate::term::{install_panic_hook, Clipboard, Term};
 use crate::text::clip;
@@ -111,6 +112,9 @@ struct Engine {
     paused: Arc<AtomicBool>,
     /// Suspended: Some(whether full screen was on). Nothing is drawn meanwhile.
     suspended: Option<bool>,
+    /// Where a tree's cursor came to since the last frame, reported when that is drawn (or
+    /// before whatever the user does next).
+    cursor: Option<Event>,
     clipboard: Clipboard,
     /// Copies under way on threads of their own, and where they report.
     copying: usize,
@@ -135,6 +139,7 @@ impl Engine {
             catching_up: false,
             paused: Arc::new(AtomicBool::new(false)),
             suspended: None,
+            cursor: None,
             clipboard: Clipboard::detect(),
             copying: 0,
             copied_tx,
@@ -156,6 +161,31 @@ impl Engine {
 
     fn emit(&self, ev: Event) {
         let _ = self.tx.send(Outbound::Event(ev));
+    }
+
+    /// Raises what the user did, a cursor on the move only once per frame.
+    fn raise(&mut self, events: Vec<Event>) {
+        for ev in events {
+            let moving = match &ev {
+                Event::Change { id, value } if get(value, "cursor").is_some() => Some(*id),
+                _ => None,
+            };
+            let same =
+                matches!(&self.cursor, Some(Event::Change { id, .. }) if Some(*id) == moving);
+            if !same {
+                self.raise_cursor();
+            }
+            match moving {
+                Some(_) => self.cursor = Some(ev),
+                None => self.emit(ev),
+            }
+        }
+    }
+
+    fn raise_cursor(&mut self) {
+        if let Some(ev) = self.cursor.take() {
+            self.emit(ev);
+        }
     }
 
     fn report(&self, id: Option<u64>, err: impl std::fmt::Display) {
@@ -460,18 +490,14 @@ impl Engine {
                 if view::handle_mouse(&mut self.model, &mut self.vs, kind, col, row, &mut events) {
                     self.dirty = true;
                 }
-                for ev in events {
-                    self.emit(ev);
-                }
+                self.raise(events);
                 return;
             }
         };
 
         let mut events = Vec::new();
         let outcome = view::handle_input(&mut self.model, &mut self.vs, input, &mut events);
-        for ev in events {
-            self.emit(ev);
-        }
+        self.raise(events);
         match outcome {
             Outcome::Nothing => {}
             Outcome::Redraw => self.dirty = true,
@@ -544,6 +570,7 @@ impl Engine {
         if let Err(e) = self.try_draw() {
             self.report(None, format!("draw failed: {e}"));
         }
+        self.raise_cursor();
         self.next_draw = Instant::now() + self.frame;
         for done in self.syncs.drain(..) {
             let _ = done.send(());
