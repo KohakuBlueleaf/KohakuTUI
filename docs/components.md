@@ -92,6 +92,9 @@ A horizontal rule; `label` is written into it.
 Wrapped text in one style. `value`, `tone`, `bold`, `dim`, `italic`; `append` adds text. With
 `link="https://…"` the whole text is a hyperlink (see [Links](#links)).
 
+Text wraps at spaces and between wide characters. In Chinese and Japanese text no row starts with
+closing punctuation (，。」…) or ends with an opening bracket (「（).
+
 ### `Markdown`
 
 Markdown with headings, lists, tables, code blocks, quotes and inline styles. `source` sets it;

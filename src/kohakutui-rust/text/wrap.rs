@@ -1,5 +1,7 @@
 //! Greedy word wrap over styled spans by display width: words break at spaces, wide (CJK)
-//! characters break anywhere, and a word longer than the width is split by grapheme.
+//! characters break anywhere, and a word longer than the width is split by grapheme. No row
+//! starts with closing punctuation (，。」) or ends with an opening bracket (「（): those stay with
+//! the character they belong to.
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -18,36 +20,91 @@ pub fn plain(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
-/// A word, a single wide grapheme, or a run of spaces; pieces keep their styles.
+/// No row starts with these.
+const CLOSING: &str = "、。，．・：；！？％）〕］｝〉》」』】〗〙’”…‥ー～々ゝゞヽヾ\
+                       ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
+/// Nor with these after a wide character, unless text goes on right behind them (`文.txt`).
+const CLOSING_ASCII: &str = ",.!?:;)]}%";
+/// No row ends with these (the ASCII ones: before a wide character).
+const OPENING: &str = "（〔［｛〈《「『【〖〘‘“";
+const OPENING_ASCII: &str = "([{";
+
+/// A word, a single wide grapheme, or a run of spaces; pieces keep their styles. Punctuation
+/// that may not be parted from its character is in the same atom.
 struct Atom {
     pieces: Vec<(String, Style)>,
     width: usize,
     space: bool,
-    /// One wide (CJK) grapheme: a line may break on either side of it.
+    /// It ends with a wide (CJK) grapheme: a line may break after it.
     wide: bool,
+    /// It ends with an opening bracket.
+    opening: Option<Opening>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    Wide,
+    Ascii,
+}
+
+impl Opening {
+    fn of(g: &str) -> Option<Opening> {
+        if OPENING.contains(g) {
+            Some(Opening::Wide)
+        } else if OPENING_ASCII.contains(g) {
+            Some(Opening::Ascii)
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether `g` stays with the wide text before it, given the grapheme after it.
+fn closes(g: &str, after_wide: bool, next: Option<&str>) -> bool {
+    let goes_on = || next.is_some_and(|n| n.starts_with(|c: char| c.is_ascii_alphanumeric()));
+    CLOSING.contains(g) || (after_wide && CLOSING_ASCII.contains(g) && !goes_on())
 }
 
 fn atoms(spans: &[Span<'_>]) -> Vec<Atom> {
     let mut out: Vec<Atom> = Vec::new();
-    for span in spans {
-        let style = span.style;
-        for g in span.content.graphemes(true) {
-            let w = display_width(g);
-            let space = g.chars().all(char::is_whitespace);
-            let wide = w > 1;
-            let joins = out
-                .last()
-                .is_some_and(|last| last.space == space && !wide && !last.wide);
-            if joins {
-                let last = out.last_mut().unwrap();
+    let mut graphemes = spans
+        .iter()
+        .flat_map(|s| s.content.graphemes(true).map(|g| (g, s.style)))
+        .peekable();
+    while let Some((g, style)) = graphemes.next() {
+        let next = graphemes.peek().map(|(g, _)| *g);
+        let w = display_width(g);
+        let space = g.chars().all(char::is_whitespace);
+        let wide = w > 1;
+        let last = out.last_mut().filter(|last| last.space == space);
+        let closing = last
+            .as_ref()
+            .is_some_and(|last| !space && closes(g, last.wide, next));
+        let joins = |last: &Atom| {
+            let opened = match last.opening {
+                Some(Opening::Wide) => true,
+                Some(Opening::Ascii) => wide,
+                None => false,
+            };
+            closing || opened || (!wide && !last.wide)
+        };
+        match last.filter(|last| joins(last)) {
+            Some(last) => {
                 match last.pieces.last_mut() {
                     Some((text, s)) if *s == style => text.push_str(g),
                     _ => last.pieces.push((g.to_owned(), style)),
                 }
                 last.width += w;
-            } else {
-                out.push(Atom { pieces: vec![(g.to_owned(), style)], width: w, space, wide });
+                last.wide = wide || (closing && last.wide);
+                last.opening = Opening::of(g);
             }
+            None => out.push(Atom {
+                pieces: vec![(g.to_owned(), style)],
+                width: w,
+                space,
+                wide,
+                opening: Opening::of(g),
+            }),
         }
     }
     out
@@ -121,14 +178,20 @@ pub fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
             b.break_line(&[]);
             b.push_atom(&atom);
         } else {
-            for (text, style) in &atom.pieces {
-                for g in text.graphemes(true) {
-                    let w = display_width(g);
-                    if b.width + w > width && b.width > 0 {
-                        b.break_line(&[]);
-                    }
-                    b.push(g, *style, w);
+            let mut graphemes = atom
+                .pieces
+                .iter()
+                .flat_map(|(text, style)| text.graphemes(true).map(|g| (g, *style)))
+                .peekable();
+            while let Some((g, style)) = graphemes.next() {
+                let w = display_width(g);
+                // with the punctuation that closes it, if any
+                let held = graphemes.peek().filter(|(g, _)| CLOSING.contains(g));
+                let needs = w + held.map_or(0, |(g, _)| display_width(g));
+                if b.width + needs > width && b.width > 0 {
+                    b.break_line(&[]);
                 }
+                b.push(g, style, w);
             }
         }
         started = true;

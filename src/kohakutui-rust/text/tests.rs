@@ -1,7 +1,7 @@
 //! Stage: text. Wrapping and Markdown against display width; streaming against the final render.
 
 use proptest::prelude::*;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use super::source::{self, Row};
@@ -382,4 +382,52 @@ fn layers_are_distinct_and_readable_in_every_scheme_and_absent_in_terminal() {
     let plain = Theme::scheme("terminal", true).unwrap();
     assert_eq!(plain.color("surface"), Some(Color::Reset));
     assert_eq!(plain.color("raised"), Some(Color::Reset));
+}
+
+#[test]
+fn no_row_starts_with_closing_punctuation_or_ends_with_an_opening_bracket() {
+    let texts = [
+        "先看計畫，再動手。他說：「好的，馬上開始！」然後（大概兩分鐘後）就完成了……對吧？",
+        "設定檔在 config.toml，改完要重開。用 kt-ui（全螢幕）比較清楚；中文,英文 mixed (好)嗎?",
+        "これは「テスト」です。ファイルっていう言葉、ちょっと長いー。",
+        "https://example.com/a-very-long-address-without-any-break，後面還有字。",
+    ];
+    let closing = |c: char| "，。、：；！？）」…ーっょ,?".contains(c);
+    let opening = |c: char| "「（(".contains(c);
+    for text in texts {
+        for width in 8..70 {
+            let lines = wrap_spans(&[Span::raw(text)], width);
+            let rows: Vec<String> = lines.iter().map(plain).collect();
+            for (i, row) in rows.iter().enumerate() {
+                assert!(display_width(row) <= width, "{width}: {rows:?}");
+                assert!(i == 0 || !row.starts_with(closing), "{width}: {rows:?}");
+                assert!(i + 1 == rows.len() || !row.ends_with(opening), "{width}: {rows:?}");
+            }
+            let read: Vec<Row> = lines.iter().map(Row::read).collect();
+            assert_eq!(source::text(&read, 0, usize::MAX), text, "at width {width}");
+        }
+    }
+}
+
+#[test]
+fn punctuation_keeps_only_what_belongs_to_it() {
+    let rows = |text: &str, width| -> Vec<String> {
+        wrap_spans(&[Span::raw(text)], width)
+            .iter()
+            .map(plain)
+            .collect()
+    };
+    // it takes one character along, not the whole sentence, and each side still breaks
+    assert_eq!(rows("一二三四，五六", 8), ["一二三", "四，五六"]);
+    assert_eq!(rows("一二三（四五", 8), ["一二三", "（四五"]);
+    // a name with a dot in it is no sentence end
+    assert_eq!(rows("看看文.txt", 6), ["看看文", ".txt"]);
+    // the punctuation may be in another style
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let styled = [Span::styled("一二三四", bold), Span::raw("。")];
+    let lines = wrap_spans(&styled, 8);
+    assert_eq!(lines.iter().map(plain).collect::<Vec<_>>(), ["一二三", "四。"]);
+    // more of it than fits is split, not looped over
+    assert_eq!(rows("。。。。。。", 4).concat(), "。。。。。。");
+    assert_eq!(rows("（（（（", 1).concat(), "（（（（");
 }
