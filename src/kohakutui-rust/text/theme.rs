@@ -405,6 +405,30 @@ pub fn layer(name: &str) -> Style {
     }
 }
 
+/// A cell shaded `level` (0 to 1) of the way from the page to `tone`, with text that reads on
+/// it; `None` where the theme's colours cannot be mixed (the terminal's own 16).
+pub fn shade(tone: &str, level: f64) -> Option<Style> {
+    let t = current();
+    let rgb = |key: &str| match parse_hex(key).or_else(|| t.colors.get(key).copied()) {
+        Some(Color::Rgb(r, g, b)) => Some([r, g, b].map(f64::from)),
+        _ => None,
+    };
+    let (from, to) = (rgb("surface")?, rgb(tone)?);
+    let mixed: Vec<f64> = from
+        .iter()
+        .zip(to)
+        .map(|(a, b)| a + (b - a) * level.clamp(0.0, 1.0))
+        .collect();
+    let light = |c: &[f64]| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    let ink = if light(&mixed) > 128.0 {
+        "#1A1614"
+    } else {
+        "#F4EFE9"
+    };
+    let bg = format!("#{:02X}{:02X}{:02X}", mixed[0] as u8, mixed[1] as u8, mixed[2] as u8);
+    Some(Style { fg: t.color(ink), bg: t.color(&bg), ..Style::default() })
+}
+
 /// The band behind the user's own messages.
 pub fn user_band() -> Style {
     layer("user_bg")

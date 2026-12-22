@@ -3,29 +3,22 @@
 //! One row per label. With one series, or `stacked`, each row is one bar (stacked: the
 //! series' segments in their colours); with several series side by side, each label gets one
 //! row per series. `max` fixes the full length (a gauge), else the longest bar fills the room.
-//! `percent` writes each value as its share of the row values' total (a pie as bars).
+//! `gap` keeps the labels' rows apart. `percent` writes each value as its share of the row values' total (a pie as bars).
 
 use std::any::Any;
 
-use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_opt_num, upd_strings};
+use super::palette::Palette;
+use super::props::{upd_opt_num, upd_strings, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
 use crate::text::{clip, display_width, theme};
 
-const PALETTE: [Color; 6] = [
-    Color::Cyan,
-    Color::Magenta,
-    Color::Yellow,
-    Color::Green,
-    Color::Blue,
-    Color::Red,
-];
-/// One drawn row: label, segments as (series index, value), value text.
-type Row = (String, Vec<(usize, f64)>, String);
+/// One drawn row: label (`None` below the first row of a label), segments as (series index,
+/// value), value text.
+type Row = (Option<String>, Vec<(usize, f64)>, String);
 
 const MAX_BAR: usize = 48;
 const EIGHTHS: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
@@ -39,6 +32,9 @@ pub struct Bars {
     max: Option<f64>,
     /// Decimals; unset: none when every value is whole, else two.
     digits: Option<usize>,
+    /// Blank rows between one label and the next.
+    gap: usize,
+    colors: Palette,
 }
 
 /// `n` eighth-cells of bar as full blocks plus one partial block.
@@ -95,11 +91,11 @@ impl Bars {
                     Some(max) if !self.percent => format!("{} / {}", shown(sum), self.fmt(max)),
                     _ => shown(sum),
                 };
-                rows.push((label.clone(), segs, text));
+                rows.push((Some(label.clone()), segs, text));
             } else {
                 for s in 0..n {
                     let v = self.value(s, l);
-                    let name = if s == 0 { label.clone() } else { String::new() };
+                    let name = (s == 0).then(|| label.clone());
                     rows.push((name, vec![(s, v)], shown(v)));
                 }
             }
@@ -137,6 +133,8 @@ impl Component for Bars {
             self.percent = v.as_bool().unwrap_or(false);
         }
         upd_opt_num(p, "max", &mut self.max);
+        upd_usize(p, "gap", &mut self.gap, 0);
+        self.colors.update(p);
         if let Some(v) = get(p, "digits") {
             self.digits = num(v).filter(|d| *d >= 0.0).map(|d| (d as usize).min(10));
         }
@@ -150,8 +148,7 @@ impl Component for Bars {
         if self.series.len() > 1 && named > 0 {
             let mut spans = Vec::new();
             for (i, (name, _)) in self.series.iter().enumerate() {
-                let color = Style::default().fg(PALETTE[i % PALETTE.len()]);
-                spans.push(Span::styled("■ ", color));
+                spans.push(Span::styled("■ ", self.colors.style(i)));
                 spans.push(Span::styled(format!("{name}  "), theme::muted()));
             }
             out.push(clip(Line::from(spans), w));
@@ -163,7 +160,7 @@ impl Component for Bars {
         }
         let label_w = rows
             .iter()
-            .map(|(l, _, _)| display_width(l))
+            .map(|(l, _, _)| display_width(l.as_deref().unwrap_or("")))
             .max()
             .unwrap_or(0)
             .min(w / 3);
@@ -184,7 +181,11 @@ impl Component for Bars {
             None if self.percent => sums.sum(),
             None => sums.fold(0.0, f64::max),
         };
-        for (label, segs, text) in rows {
+        for (i, (label, segs, text)) in rows.into_iter().enumerate() {
+            if i > 0 && label.is_some() {
+                out.extend((0..self.gap).map(|_| Line::default()));
+            }
+            let label = label.unwrap_or_default();
             let pad = label_w.saturating_sub(display_width(&label));
             let mut spans = vec![
                 Span::styled(
@@ -206,8 +207,7 @@ impl Component for Bars {
                 if len == 0 {
                     continue;
                 }
-                let color = PALETTE[s % PALETTE.len()];
-                spans.push(Span::styled(bar(len), Style::default().fg(color)));
+                spans.push(Span::styled(bar(len), self.colors.style(s)));
                 used += len;
             }
             let cells = used.div_ceil(8);

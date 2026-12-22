@@ -1341,3 +1341,156 @@ fn a_picker_reports_its_filter_only_when_asked() {
     let asked = typed(vec![("report_filter", true.into())]);
     assert_eq!(asked, [filter("b"), filter("be"), filter("b"), filter("")]);
 }
+
+fn strings(items: &[&str]) -> Value {
+    Value::Array(items.iter().map(|s| (*s).into()).collect())
+}
+
+fn numbers(items: &[f64]) -> Value {
+    Value::Array(items.iter().map(|v| (*v).into()).collect())
+}
+
+#[test]
+fn a_chart_names_its_lines_and_its_steps_where_they_are() {
+    let props = map(vec![
+        ("label", "Revenue".into()),
+        ("height", 6.into()),
+        ("digits", 0.into()),
+        ("end_labels", true.into()),
+        ("labels", strings(&["Q1", "Q2", "Q3", "Q4"])),
+    ]);
+    let mut c = build("chart", &props).unwrap();
+    // both end on the same row: the second takes the row beside it
+    c.append(&map(vec![
+        ("old", numbers(&[0.0, 20.0, 50.0, 99.0])),
+        ("new", numbers(&[60.0, 80.0, 90.0, 100.0])),
+    ]))
+    .unwrap();
+    let rows = texts(c.as_ref(), 40);
+    assert_eq!(rows[0].trim_end(), "Revenue");
+    assert!(rows[1].ends_with(" old 99"), "{rows:#?}");
+    assert!(rows[2].ends_with(" new 100"), "{rows:#?}");
+    let axis = rows[7].trim_end();
+    assert!(axis.contains("└Q1 ") && axis.ends_with("Q4"), "{axis}");
+    assert!(axis.contains(" Q2 ") && axis.contains(" Q3 "), "{axis}");
+
+    // too narrow for both: the legend is back, and labels that would touch are left out
+    let rows = texts(c.as_ref(), 18);
+    assert!(rows[0].contains("■ old"), "{rows:#?}");
+    for width in 3..60 {
+        let rows = texts(c.as_ref(), width);
+        assert!(rows.iter().all(|r| display_width(r) <= width as usize), "{width}: {rows:?}");
+    }
+}
+
+#[test]
+fn a_scatter_chart_draws_points_where_they_lie() {
+    let props = map(vec![
+        ("mode", "scatter".into()),
+        ("height", 4.into()),
+        ("digits", 0.into()),
+    ]);
+    let mut c = build("chart", &props).unwrap();
+    let points = |p: &[[f64; 2]]| Value::Array(p.iter().map(|xy| numbers(xy)).collect());
+    c.append(&map(vec![("a", points(&[[0.0, 0.0], [10.0, 9.0], [10.0, 9.0]]))]))
+        .unwrap();
+    c.append(&map(vec![("b", numbers(&[5.0, f64::NAN]))]))
+        .unwrap();
+    let rows = texts(c.as_ref(), 23);
+    // the lowest at the left foot, the two that share a cell heavier, at the right top
+    assert!(rows[1].ends_with('●'), "{rows:#?}");
+    assert!(rows[4].contains("0 ┤•"), "{rows:#?}");
+    assert_eq!(rows.concat().matches(['•', '●']).count(), 2, "{rows:#?}");
+    assert!(rows[5].contains("└0") && rows[5].ends_with("10"), "{rows:#?}");
+    for bad in [Value::from(3), numbers(&[1.0]), numbers(&[1.0, 2.0, 3.0])] {
+        assert!(c.append(&bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn series_take_the_colours_they_are_given() {
+    let series = Value::Array(
+        ["a", "b", "c"]
+            .iter()
+            .map(|name| map(vec![("name", (*name).into()), ("data", numbers(&[1.0]))]))
+            .collect(),
+    );
+    let colours = |colors: Value| {
+        let props = map(vec![
+            ("labels", strings(&["x"])),
+            ("series", series.clone()),
+            ("colors", colors),
+        ]);
+        let c = build("bars", &props).unwrap();
+        let head = c.lines(60, &ctx()).remove(0);
+        let squares = head
+            .spans
+            .into_iter()
+            .filter(|s| s.content.starts_with('■'));
+        squares.map(|s| s.style.fg).collect::<Vec<_>>()
+    };
+    use ratatui::style::Color;
+    assert_eq!(
+        colours(Value::Nil),
+        [Color::Cyan, Color::Magenta, Color::Yellow].map(Some),
+        "the default stays"
+    );
+    let tones = |names: [&str; 3]| names.map(|n| crate::text::theme::tone(n).fg);
+    assert_eq!(colours("theme".into()), tones(["sapphire", "amber", "sage"]));
+    assert_eq!(colours(strings(&["ok", "danger"])), tones(["ok", "danger", "ok"]));
+}
+
+#[test]
+fn a_gap_keeps_the_rows_of_a_label_together() {
+    let data = |v: &[f64]| map(vec![("name", "s".into()), ("data", numbers(v))]);
+    let props = map(vec![
+        ("labels", strings(&["Q1", "Q2"])),
+        ("series", Value::Array(vec![data(&[1.0, 2.0]), data(&[3.0, 4.0])])),
+        ("gap", 1.into()),
+    ]);
+    let rows = texts(build("bars", &props).unwrap().as_ref(), 40);
+    let starts: Vec<&str> = rows[1..].iter().map(|r| r.get(..2).unwrap_or("")).collect();
+    assert_eq!(starts, ["Q1", "  ", "", "Q2", "  "]);
+}
+
+#[test]
+fn a_heatmap_shades_each_value_and_leaves_gaps_empty() {
+    let row = |v: &[f64]| numbers(v);
+    let props = |extra: Vec<(&str, Value)>| {
+        let mut props = vec![
+            ("columns", strings(&["Mon", "Tue", "Wed"])),
+            ("rows", strings(&["am", "pm"])),
+            ("values", Value::Array(vec![row(&[1.0, 5.0, 9.0]), row(&[3.0, f64::NAN])])),
+        ];
+        props.extend(extra);
+        build("heatmap", &map(props)).unwrap()
+    };
+    let c = props(vec![]);
+    assert_eq!(
+        texts(c.as_ref(), 40),
+        [
+            "    Mon  Tue  Wed ",
+            "am   1    5    9  ",
+            "pm   3            "
+        ]
+    );
+    let backgrounds = |c: &dyn Component, row: usize| {
+        let line = c.lines(40, &ctx()).remove(row);
+        line.spans[2..]
+            .iter()
+            .map(|s| s.style.bg)
+            .collect::<Vec<_>>()
+    };
+    let first = backgrounds(c.as_ref(), 1);
+    assert!(first.iter().all(Option::is_some) && first[0] != first[1] && first[1] != first[2]);
+    assert_eq!(backgrounds(c.as_ref(), 2)[1..], [None, None]);
+
+    // no room for the values, then not for all the columns
+    let narrow = texts(c.as_ref(), 11);
+    assert!(!narrow[1].contains('5'), "{narrow:?}");
+    assert!(texts(props(vec![("show_values", false.into())]).as_ref(), 40)[1].trim() == "am");
+    for width in 1..40 {
+        let rows = texts(c.as_ref(), width);
+        assert!(rows.iter().all(|r| display_width(r) <= width as usize), "{width}: {rows:?}");
+    }
+}

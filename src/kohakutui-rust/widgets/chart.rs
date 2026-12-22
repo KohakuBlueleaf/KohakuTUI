@@ -1,28 +1,26 @@
-//! `chart`: a multi-row braille line chart that keeps a whole run, not a sliding window.
+//! `chart`: a multi-row braille line chart that keeps a whole run, not a sliding window; or
+//! (`mode: "scatter"`) the points of two measures against each other.
 //!
 //! Each series keeps every value until `max_points`, then halves itself by averaging pairs, so
 //! memory stays bounded while the curve still spans step 1 to now. Rendering buckets the values
-//! into two dot columns per cell and joins neighbouring columns with vertical strokes.
+//! into two dot columns per cell and joins neighbouring columns with vertical strokes. A scatter
+//! draws one mark per cell, a heavier one where several points share it.
+//!
+//! `labels` names the places under the plot; `end_labels` writes each series' name and last value
+//! at the end of its line instead of in the legend, while the plot leaves room for them.
 
 use std::any::Any;
+use std::collections::VecDeque;
 
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_opt_num, upd_str, upd_usize};
+use super::palette::Palette;
+use super::props::{upd_bool, upd_opt_num, upd_str, upd_strings, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
-use crate::text::{display_width, theme};
-
-const PALETTE: [Color; 6] = [
-    Color::Cyan,
-    Color::Magenta,
-    Color::Yellow,
-    Color::Green,
-    Color::Blue,
-    Color::Red,
-];
+use crate::text::{clip, display_width, source, theme};
 
 /// Braille dot bits for (column 0..2, row 0..4) inside one cell.
 const DOT: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
@@ -36,6 +34,8 @@ struct Series {
     count: u64,
     last: Option<f64>,
     nans: u64,
+    /// What a scatter draws, oldest first.
+    points: VecDeque<(f64, f64)>,
 }
 
 impl Series {
@@ -53,6 +53,28 @@ impl Series {
     }
 }
 
+/// The finite values' lowest and highest, widened when they are one point; `min` and `max`
+/// override either end. None without any value.
+fn range(
+    values: impl Iterator<Item = f64>,
+    min: Option<f64>,
+    max: Option<f64>,
+) -> Option<(f64, f64)> {
+    let (lo, hi) = values
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    if !lo.is_finite() {
+        return None;
+    }
+    let (mut lo, mut hi) = (min.unwrap_or(lo), max.unwrap_or(hi));
+    if hi <= lo {
+        let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
+        lo -= pad;
+        hi += pad;
+    }
+    Some((lo, hi))
+}
+
 /// Mean of the finite values, NaN when there are none.
 fn mean(vals: &[f64]) -> f64 {
     let finite: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
@@ -60,6 +82,35 @@ fn mean(vals: &[f64]) -> f64 {
         0 => f64::NAN,
         n => finite.iter().sum::<f64>() / n as f64,
     }
+}
+
+/// The row `v` falls on of `rows`, counted from the top.
+fn row_of(v: f64, (lo, hi): (f64, f64), rows: usize) -> usize {
+    let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+    rows - 1 - (t * (rows - 1) as f64).round() as usize
+}
+
+/// `labels` at even steps over `width` columns, the first and the last at its ends and the others
+/// centred on their place; one that would touch its neighbour is left out.
+fn spread(labels: &[String], width: usize) -> String {
+    let last = labels.len() - 1;
+    let start = |i: usize| {
+        let w = display_width(&labels[i]);
+        let at = (i * width.saturating_sub(1)).checked_div(last).unwrap_or(0);
+        at.saturating_sub(if i == 0 { 0 } else { w / 2 })
+            .min(width.saturating_sub(w))
+    };
+    let mut out = String::new();
+    for (i, label) in labels.iter().enumerate() {
+        let used = display_width(&out);
+        let fits = |from: usize| from == 0 || start(i) > from;
+        let clear = i == last || start(i) + display_width(label) < start(last);
+        if fits(used) && clear {
+            out.push_str(&" ".repeat(start(i) - used));
+            out.push_str(label);
+        }
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -72,6 +123,17 @@ pub struct Chart {
     y_min: Option<f64>,
     y_max: Option<f64>,
     series: Vec<Series>,
+    scatter: bool,
+    labels: Vec<String>,
+    end_labels: bool,
+    colors: Palette,
+}
+
+/// The plot being drawn: a glyph and the series that drew it last, per cell.
+struct Plot {
+    width: usize,
+    height: usize,
+    cells: Vec<Vec<Option<(char, usize)>>>,
 }
 
 impl Default for Chart {
@@ -85,6 +147,10 @@ impl Default for Chart {
             y_min: None,
             y_max: None,
             series: Vec::new(),
+            scatter: false,
+            labels: Vec::new(),
+            end_labels: false,
+            colors: Palette::default(),
         }
     }
 }
@@ -103,11 +169,41 @@ impl Chart {
     }
 
     fn push(&mut self, name: &str, data: &Value) -> Result<(), WidgetError> {
+        let scatter = self.scatter;
         let bad = || WidgetError::BadProp {
             prop: "data",
-            reason: "chart append takes numbers, lists of numbers or {series: numbers}".into(),
+            reason: match scatter {
+                true => "a scatter chart takes [x, y], lists of them or {series: points}",
+                false => "chart append takes numbers, lists of numbers or {series: numbers}",
+            }
+            .into(),
         };
         let cap = self.max_points;
+        if self.scatter {
+            let points = &mut self.series_mut(name).points;
+            // one [x, y], or a list of them
+            let items = data.as_array().ok_or_else(bad)?;
+            let one = items.first().is_some_and(|v| v.as_array().is_none());
+            for item in if one {
+                std::slice::from_ref(data)
+            } else {
+                items
+            } {
+                let xy: Vec<f64> = item
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(num)
+                    .collect();
+                let &[x, y] = xy.as_slice() else {
+                    return Err(bad());
+                };
+                points.push_back((x, y));
+            }
+            let over = points.len().saturating_sub(cap.max(16));
+            points.drain(..over);
+            return Ok(());
+        }
         match data {
             Value::Array(items) => {
                 for v in items {
@@ -135,31 +231,16 @@ impl Chart {
         }
     }
 
-    /// The y range over every finite value, widened when flat; props override either end.
-    fn range(&self) -> Option<(f64, f64)> {
-        let finite = self.series.iter().flat_map(|s| s.values.iter().copied());
-        let (lo, hi) = finite
-            .filter(|v| v.is_finite())
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
-        if !lo.is_finite() {
-            return None;
-        }
-        let (mut lo, mut hi) = (self.y_min.unwrap_or(lo), self.y_max.unwrap_or(hi));
-        if hi <= lo {
-            let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
-            lo -= pad;
-            hi += pad;
-        }
-        Some((lo, hi))
-    }
-
-    fn header(&self, width: usize) -> Line<'static> {
+    /// The label, then (`legend`) every series; without the legend only those with NaNs.
+    fn header(&self, width: usize, legend: bool) -> Line<'static> {
         let mut spans = vec![Span::styled(self.label.clone(), theme::bold())];
         for (i, s) in self.series.iter().enumerate() {
-            let color = Style::default().fg(PALETTE[i % PALETTE.len()]);
+            if !legend && s.nans == 0 {
+                continue;
+            }
             let value = s.last.map(|v| self.fmt(v)).unwrap_or_default();
             spans.push(Span::raw("  "));
-            spans.push(Span::styled("■ ", color));
+            spans.push(Span::styled("■ ", self.colors.style(i)));
             let value_style = match s.last {
                 Some(v) if !v.is_finite() => theme::danger(),
                 _ => Style::default(),
@@ -170,7 +251,116 @@ impl Chart {
                 spans.push(Span::styled(format!(" ({} nan)", s.nans), theme::danger()));
             }
         }
-        crate::text::clip(Line::from(spans), width)
+        clip(Line::from(spans), width)
+    }
+
+    fn y_range(&self) -> Option<(f64, f64)> {
+        let lines = self.series.iter().flat_map(|s| s.values.iter().copied());
+        let points = self.series.iter().flat_map(|s| s.points.iter());
+        match self.scatter {
+            true => {
+                let drawn = points.filter(|(x, y)| x.is_finite() && y.is_finite());
+                range(drawn.map(|p| p.1), self.y_min, self.y_max)
+            }
+            false => range(lines, self.y_min, self.y_max),
+        }
+    }
+
+    /// Where each series ends, as (row, series, text), one per row and close to its line; empty
+    /// when they are not asked for or leave the plot less than half of `room`.
+    fn ends(
+        &self,
+        room: usize,
+        height: usize,
+        (lo, hi): (f64, f64),
+    ) -> Vec<(usize, usize, String)> {
+        let mut out: Vec<(usize, usize, String)> = Vec::new();
+        if !self.end_labels || self.scatter || self.series.len() > height {
+            return out;
+        }
+        for (i, s) in self.series.iter().enumerate() {
+            let Some(last) = s.values.iter().rev().find(|v| v.is_finite()) else {
+                continue;
+            };
+            let shown = s.last.map(|v| self.fmt(v)).unwrap_or_default();
+            let at = row_of(*last, (lo, hi), height * 4) / 4;
+            let free = |row: &usize| out.iter().all(|(taken, _, _)| taken != row);
+            if let Some(row) = (0..height).filter(free).min_by_key(|r| r.abs_diff(at)) {
+                out.push((row, i, format!("{} {shown}", s.name)));
+            }
+        }
+        let widest = out.iter().map(|(_, _, t)| display_width(t) + 1).max();
+        if widest.is_some_and(|w| w * 2 > room) {
+            out.clear();
+        }
+        out
+    }
+
+    fn draw_lines(&self, plot: &mut Plot, y_range: (f64, f64)) {
+        let mut bits = vec![vec![0u8; plot.width]; plot.height];
+        for (si, s) in self.series.iter().enumerate() {
+            let mut prev: Option<usize> = None;
+            for (x, v) in Self::columns(&s.values, plot.width * 2)
+                .into_iter()
+                .enumerate()
+            {
+                let Some(v) = v else {
+                    prev = None;
+                    continue;
+                };
+                let y = row_of(v, y_range, plot.height * 4);
+                let (a, b) = match prev {
+                    Some(p) => (p.min(y), p.max(y)),
+                    None => (y, y),
+                };
+                for yy in a..=b {
+                    let (cx, cy) = (x / 2, yy / 4);
+                    bits[cy][cx] |= DOT[x % 2][yy % 4];
+                    let glyph = char::from_u32(0x2800 + u32::from(bits[cy][cx])).unwrap_or(' ');
+                    plot.cells[cy][cx] = Some((glyph, si));
+                }
+                prev = Some(y);
+            }
+        }
+    }
+
+    /// Draws the points; returns the range of their x.
+    fn draw_points(&self, plot: &mut Plot, y_range: (f64, f64)) -> (f64, f64) {
+        let drawn = |s: &'_ Series| -> Vec<(f64, f64)> {
+            let finite = |(x, y): &&(f64, f64)| x.is_finite() && y.is_finite();
+            s.points.iter().filter(finite).copied().collect()
+        };
+        let all = self.series.iter().flat_map(drawn);
+        let x_range = range(all.map(|p| p.0), None, None).unwrap_or((0.0, 1.0));
+        for (si, s) in self.series.iter().enumerate() {
+            for (x, y) in drawn(s) {
+                let cx = plot.width - 1 - row_of(x, x_range, plot.width);
+                let cell = &mut plot.cells[row_of(y, y_range, plot.height)][cx];
+                let glyph = if cell.is_some() { '●' } else { '•' };
+                *cell = Some((glyph, si));
+            }
+        }
+        x_range
+    }
+
+    /// What stands under a plot of `width` columns: `labels` spread over it, else its two ends.
+    fn x_axis(&self, width: usize, x_range: Option<(f64, f64)>) -> String {
+        if !self.labels.is_empty() {
+            return spread(&self.labels, width);
+        }
+        let (left, right) = match x_range {
+            Some((lo, hi)) => (self.fmt(lo), self.fmt(hi)),
+            None => {
+                let count = self.series.iter().map(|s| s.count).max().unwrap_or(0);
+                ("1".to_owned(), count.to_string())
+            }
+        };
+        let right = match self.unit.as_str() {
+            "" => right,
+            unit => format!("{right} {unit}"),
+        };
+        let gap = width.saturating_sub(display_width(&left) + display_width(&right));
+        format!("{left}{}{right}", " ".repeat(gap))
     }
 
     /// Per dot column, the series value there (None for no data or all-NaN).
@@ -229,6 +419,12 @@ impl Component for Chart {
         upd_usize(p, "max_points", &mut self.max_points, 20_000);
         upd_opt_num(p, "y_min", &mut self.y_min);
         upd_opt_num(p, "y_max", &mut self.y_max);
+        if let Some(v) = get(p, "mode") {
+            self.scatter = v.as_str() == Some("scatter");
+        }
+        upd_strings(p, "labels", &mut self.labels);
+        upd_bool(p, "end_labels", &mut self.end_labels, false);
+        self.colors.update(p);
         if get(p, "clear").and_then(Value::as_bool) == Some(true) {
             self.series.clear();
         }
@@ -257,49 +453,28 @@ impl Component for Chart {
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
         let width = width as usize;
         let height = self.height.clamp(2, 60);
-        let mut out = vec![self.header(width)];
-        let Some((lo, hi)) = self.range() else {
-            out.push(crate::text::clip(
-                Line::from(Span::styled("  no data yet", theme::muted())),
-                width,
-            ));
-            return out;
+        let Some((lo, hi)) = self.y_range() else {
+            let empty = Line::from(Span::styled("  no data yet", theme::muted()));
+            return vec![self.header(width, true), clip(empty, width)];
         };
 
         let labels = [self.fmt(hi), self.fmt((hi + lo) / 2.0), self.fmt(lo)];
         let axis_w = labels.iter().map(|l| display_width(l)).max().unwrap_or(1) + 1;
-        let plot_w = width.saturating_sub(axis_w + 1).max(4);
-        let (dots_x, dots_y) = (plot_w * 2, height * 4);
-
-        // cells hold braille bits and the series that drew last
-        let mut bits = vec![vec![0u8; plot_w]; height];
-        let mut owner = vec![vec![usize::MAX; plot_w]; height];
-        let to_dot = |v: f64| {
-            let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-            dots_y - 1 - (t * (dots_y - 1) as f64).round() as usize
-        };
-        for (si, s) in self.series.iter().enumerate() {
-            let mut prev: Option<usize> = None;
-            for (x, v) in Self::columns(&s.values, dots_x).into_iter().enumerate() {
-                let Some(v) = v else {
-                    prev = None;
-                    continue;
-                };
-                let y = to_dot(v);
-                let (a, b) = match prev {
-                    Some(p) => (p.min(y), p.max(y)),
-                    None => (y, y),
-                };
-                for yy in a..=b {
-                    let (cx, cy) = (x / 2, yy / 4);
-                    bits[cy][cx] |= DOT[x % 2][yy % 4];
-                    owner[cy][cx] = si;
-                }
-                prev = Some(y);
+        let room = width.saturating_sub(axis_w + 1).max(4);
+        let ends = self.ends(room, height, (lo, hi));
+        let ends_w = ends.iter().map(|(_, _, t)| display_width(t) + 1).max();
+        let plot_w = room - ends_w.unwrap_or(0);
+        let mut plot = Plot { width: plot_w, height, cells: vec![vec![None; plot_w]; height] };
+        let x_range = match self.scatter {
+            true => Some(self.draw_points(&mut plot, (lo, hi))),
+            false => {
+                self.draw_lines(&mut plot, (lo, hi));
+                None
             }
-        }
+        };
 
-        for row in 0..height {
+        let mut out = vec![self.header(width, ends.is_empty())];
+        for (row, cells) in plot.cells.iter().enumerate() {
             let label = match row {
                 0 => labels[0].clone(),
                 r if r == height - 1 => labels[2].clone(),
@@ -308,36 +483,23 @@ impl Component for Chart {
             };
             let pad = axis_w - 1 - display_width(&label);
             let tick = if label.is_empty() { "│" } else { "┤" };
-            let mut spans = vec![Span::styled(
-                format!("{}{label} {tick}", " ".repeat(pad)),
-                theme::muted(),
-            )];
-            for cx in 0..plot_w {
-                let b = bits[row][cx];
-                if b == 0 {
-                    spans.push(Span::raw(" "));
-                    continue;
+            let axis = format!("{}{label} {tick}", " ".repeat(pad));
+            let mut spans = vec![Span::styled(axis, theme::muted())];
+            spans.extend(cells.iter().map(|cell| match cell {
+                Some((glyph, series)) => {
+                    Span::styled(glyph.to_string(), self.colors.style(*series))
                 }
-                let glyph = char::from_u32(0x2800 + u32::from(b)).unwrap_or(' ');
-                let color = PALETTE[owner[row][cx] % PALETTE.len()];
-                spans.push(Span::styled(glyph.to_string(), Style::default().fg(color)));
+                None => Span::raw(" "),
+            }));
+            if let Some((_, series, text)) = ends.iter().find(|(at, _, _)| *at == row) {
+                spans.push(source::blank(1));
+                spans.push(Span::styled(text.clone(), self.colors.style(*series)));
             }
             out.push(Line::from(spans));
         }
-
-        // x axis: first and last step under the plot
-        let count = self.series.iter().map(|s| s.count).max().unwrap_or(0);
-        let left = "1".to_owned();
-        let right = match self.unit.as_str() {
-            "" => count.to_string(),
-            unit => format!("{count} {unit}"),
-        };
-        let gap = plot_w.saturating_sub(display_width(&left) + display_width(&right));
-        let axis = format!("{}└{left}{}{right}", " ".repeat(axis_w), " ".repeat(gap));
+        let axis = format!("{}└{}", " ".repeat(axis_w), self.x_axis(plot_w, x_range));
         out.push(Line::from(Span::styled(axis, theme::muted())));
-        out.into_iter()
-            .map(|l| crate::text::clip(l, width))
-            .collect()
+        out.into_iter().map(|l| clip(l, width)).collect()
     }
 
     fn as_any(&self) -> &dyn Any {

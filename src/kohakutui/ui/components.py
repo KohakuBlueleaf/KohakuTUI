@@ -144,6 +144,11 @@ class Chart(Component):
 
     ``append`` takes a number or a list (one series named after ``label``), or a dict
     ``{"loss": 0.41, "ema": 0.43}`` to feed several series at once. NaN leaves a gap.
+
+    ``mode="scatter"`` draws points instead: ``append`` takes ``[x, y]``, a list of them, or
+    ``{"series": points}``. ``labels`` are written along the x axis; ``end_labels`` puts each
+    series' name and last value at the end of its line instead of in the legend; ``colors`` is
+    ``"theme"`` or a list of tones (default: the terminal's own colours).
     """
 
     kind: ClassVar[str] = "chart"
@@ -154,6 +159,10 @@ class Chart(Component):
     y_min: float | None = None
     y_max: float | None = None
     max_points: int | None = None
+    mode: str | None = None
+    labels: list[str] | None = None
+    end_labels: bool | None = None
+    colors: str | list[str] | None = None
 
 
 @dataclass
@@ -474,7 +483,8 @@ class Bars(Component):
     ``series`` is ``[{"name", "data"}]``. ``stacked`` draws the series as segments of one bar;
     ``max`` fixes the full length (a gauge, shown as "value / max"); ``percent`` writes each
     value as its share of the total (a pie as bars). ``digits`` defaults to none for whole
-    numbers, else two.
+    numbers, else two. ``gap`` leaves blank rows between one label and the next; ``colors`` is
+    ``"theme"`` or a list of tones, one per series (default: the terminal's own colours).
     """
 
     kind: ClassVar[str] = "bars"
@@ -484,6 +494,28 @@ class Bars(Component):
     percent: bool | None = None
     max: float | None = None
     digits: int | None = None
+    gap: int | None = None
+    colors: str | list[str] | None = None
+
+
+@dataclass
+class Heatmap(Component):
+    """A grid of numbers, each cell shaded by where its value lies between the lowest and the
+    highest (or ``min`` and ``max``).
+
+    ``values`` is one list per row (``None`` leaves a cell empty). Values are written into the
+    cells while they fit; ``show_values=False`` leaves them out. ``tone`` is the full shade.
+    """
+
+    kind: ClassVar[str] = "heatmap"
+    columns: list[str] = field(default_factory=list)
+    rows: list[str] = field(default_factory=list)
+    values: list[list[float | None]] = field(default_factory=list)
+    min: float | None = None
+    max: float | None = None
+    digits: int | None = None
+    show_values: bool | None = None
+    tone: str | None = None
 
 
 @dataclass

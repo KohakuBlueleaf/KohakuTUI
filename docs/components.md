@@ -171,6 +171,15 @@ A multi-row line chart over the whole run, downsampled to the width. `label`, `h
 after `label`), or a dict such as `{"loss": 0.41, "ema": 0.43}` to feed several series at once;
 NaN leaves a gap.
 
+| Prop | Meaning |
+| ---- | ------- |
+| `mode` | `"scatter"`: points instead of lines; `append` takes `[x, y]`, a list of them, or `{"series": points}`, and `max_points` drops the oldest |
+| `labels` | written along the x axis at even steps, instead of the first and last step; one without room is left out |
+| `end_labels` | each series' name and last value at the end of its line instead of in the legend, while that leaves the plot half of the width |
+| `colors` | `"theme"` (sapphire, amber, sage, coral, taaffeite, aquamarine) or a list of tones, one per series; default: the terminal's own colours |
+
+![A line chart with a legend, and with theme colours, end labels and x labels](images/components/chart.png)
+
 ### `Bars`
 
 Horizontal bars in eighth-of-a-cell steps, one row per label; the bar room is capped at 48
@@ -184,6 +193,26 @@ cells, so wide terminals do not stretch them.
 | `max` | the full length (a gauge, shown as `value / max`); otherwise the longest bar fills |
 | `percent` | write each value as its share of the total, drawn against the total (a pie) |
 | `digits` | decimals; none for whole numbers, else two |
+| `gap` | blank rows between one label and the next |
+| `colors` | as in `Chart` |
+
+![Bars of two series, and the same with a gap and theme colours](images/components/bars.png)
+
+### `Heatmap`
+
+A grid of numbers, each cell shaded by where its value lies between the lowest and the highest.
+In the `terminal` scheme, which has no shades, a block glyph (`░▒▓█`) carries the level.
+
+| Prop | Meaning |
+| ---- | ------- |
+| `columns`, `rows` | the names along the top and the left |
+| `values` | one list per row; `None` leaves the cell empty |
+| `min`, `max` | the ends of the shading, instead of the lowest and highest value |
+| `digits` | decimals; none for whole numbers, else two |
+| `show_values` | `False` draws the shades alone; so does a width with no room for the values |
+| `tone` | the colour of the highest value (default `accent`) |
+
+![A table of numbers, and the same numbers as a heatmap](images/components/heatmap.png)
 
 ## Input and status rows
 
