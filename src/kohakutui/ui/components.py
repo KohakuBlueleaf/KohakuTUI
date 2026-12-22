@@ -19,9 +19,14 @@ except ImportError:  # pragma: no cover - depends on the environment
 
 @dataclass
 class Component:
-    """Base of every spec: a kind name plus the props the engine reads."""
+    """Base of every spec: a kind name plus the props the engine reads.
+
+    ``background`` puts the node on a layer: a colour role (``"surface"``, ``"raised"``), a
+    palette name or ``#rrggbb`` behind its whole width, under anything with its own background.
+    """
 
     kind: ClassVar[str] = ""
+    background: str | None = field(default=None, kw_only=True)
 
     def props(self) -> dict[str, Any]:
         """The props dict sent to the engine; unset (None) props are left out."""
@@ -485,12 +490,14 @@ class TabStrip(Component):
     (``dot`` a tone for a status dot, ``badge`` a count), ``active`` the open one.
 
     Click or ←/→ selects (``select`` with the value); ctrl+w or a middle click closes a
-    closable tab (``close`` with its value as the reason).
+    closable tab (``close`` with its value as the reason). ``look="page"`` gives the active tab
+    the page's own background and keeps the selection colours for a strip that has the keys.
     """
 
     kind: ClassVar[str] = "tabstrip"
     tabs: list[Any] = field(default_factory=list)
     active: int | None = None
+    look: str | None = None
 
 
 @dataclass

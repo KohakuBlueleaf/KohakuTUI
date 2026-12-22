@@ -34,10 +34,26 @@ Components ask for roles, not colours, so a scheme or an override changes them e
 | `selection_fg`, `selection_bg` | the selection bar |
 | `user_bg` | the band behind the user's own messages |
 | `focus_bg` | the tint of the area of a dialog that has the keys |
+| `current_bg` | the current row of a tree that does not have the keys; follows `focus_bg` unless overridden |
+| `surface`, `raised` | layers for the `background` prop (below) |
 
 `overrides` maps a role or a palette name to `#rrggbb` or another name, so
 `{"accent": "iolite"}` and `{"accent": "#9b8cff"}` both work. A component's `tone` prop takes
 the same names.
+
+## Layers
+
+`surface` is one step from the page, `raised` one step further. Used as `background`, they
+separate areas by tone instead of rules:
+
+```python
+app.panels.add(Pane(side="left", title="Agents", background="surface"))
+app.head.add(TabStrip(tabs=[...], background="surface", look="page"))
+app.bottom.add(Footer(left="ready", background="surface"))
+```
+
+The page itself stays the terminal's background. `terminal` has no layers: a `background` role
+draws nothing there, so do not rely on it alone to tell two things apart.
 
 ## Truecolor
 

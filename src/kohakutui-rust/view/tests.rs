@@ -1215,3 +1215,68 @@ fn a_backlog_leaves_a_short_transcript_alone_and_keeps_one_long_cell() {
     let out = texts(&take_flushable(&mut m, 40, &ctx(), Some(&tight))).join("\n");
     assert!(out.starts_with("2 left out") && out.contains("line 2."), "{out}");
 }
+
+/// The background of every column of screen row `y`.
+fn row_bg(buf: &Buffer, y: u16) -> Vec<ratatui::style::Color> {
+    (0..buf.area.width).map(|x| buf[(x, y)].bg).collect()
+}
+
+#[test]
+fn a_background_fills_the_width_under_text_that_has_none_and_goes_with_nil() {
+    use ratatui::style::Color;
+    let (layer, own) = (Color::Rgb(0x10, 0x20, 0x30), Color::Rgb(0x40, 0x50, 0x60));
+    let mut m = Model::new();
+    let props = map(vec![("background", "#102030".into())]);
+    create(&mut m, 40, "stack", BOTTOM, props);
+    create(&mut m, 41, "text", 40, map(vec![("value", "ab".into())]));
+    let props = map(vec![("value", "cd".into()), ("background", "#405060".into())]);
+    create(&mut m, 42, "text", 40, props);
+
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let draw = |m: &Model, vs: &mut ViewState| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
+        fullscreen(m, vs, &mut buf, &ctx());
+        buf
+    };
+    // truecolor or not, a literal goes through the theme's reduction
+    let seen = |c: Color| match c {
+        Color::Rgb(r, g, b) => crate::text::theme::layer(&format!("#{r:02x}{g:02x}{b:02x}"))
+            .bg
+            .unwrap(),
+        other => other,
+    };
+    let buf = draw(&m, &mut vs);
+    assert_eq!(row_bg(&buf, 4), vec![seen(layer); 20]);
+    assert_eq!(row_bg(&buf, 5), vec![seen(own); 20], "a child's own layer wins");
+    assert_eq!(row_bg(&buf, 3), vec![Color::Reset; 20], "the gap above is not the node's");
+
+    let clear = map(vec![("background", Value::Nil)]);
+    m.apply(Op::Update { id: 40, props: clear }).unwrap();
+    assert_eq!(row_bg(&draw(&m, &mut vs), 4), vec![Color::Reset; 20]);
+}
+
+#[test]
+fn a_cell_with_a_background_keeps_it_while_streaming_into_scrollback() {
+    let mut m = Model::new();
+    let props = map(vec![
+        ("role", "assistant".into()),
+        ("stream_flush", true.into()),
+        ("background", "raised".into()),
+    ]);
+    create(&mut m, 22, "cell", TRANSCRIPT, props);
+    create(&mut m, 23, "markdown", 22, map(vec![("streaming", true.into())]));
+    let c = ctx();
+    m.apply(Op::Append { id: 23, data: "one\n\ntwo\n\nthr".into() })
+        .unwrap();
+    let mut lines = take_flushable(&mut m, 30, &c, None);
+    assert!(!lines.is_empty(), "finished blocks flush before the seal");
+    m.apply(Op::Seal { id: 22 }).unwrap();
+    lines.extend(take_flushable(&mut m, 30, &c, None));
+
+    let raised = crate::text::theme::layer("raised").bg;
+    assert!(raised.is_some());
+    for line in &lines {
+        assert_eq!(line.width(), 30, "{:?}", plain(line));
+        assert!(line.spans.iter().all(|s| s.style.bg == raised), "{:?}", plain(line));
+    }
+}

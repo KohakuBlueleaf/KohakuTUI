@@ -6,7 +6,7 @@
 //! append-only and in order.
 
 use super::{Model, ModelError, Node, DOCS, FIRST_FREE, OVERLAYS, REGIONS};
-use crate::proto::value::get;
+use crate::proto::value::{display, get};
 use crate::proto::{NodeId, Op, Value};
 use crate::widgets::build;
 
@@ -17,6 +17,13 @@ fn hidden_prop(props: &Value) -> Option<bool> {
         return Some(false);
     }
     v.as_bool()
+}
+
+/// Sets `field` from the `background` prop when the props name it: null or empty is none.
+fn update_background(props: &Value, field: &mut Option<String>) {
+    if let Some(v) = get(props, "background") {
+        *field = Some(display(v)).filter(|name| !name.is_empty());
+    }
 }
 
 impl Model {
@@ -37,6 +44,8 @@ impl Model {
                 }
 
                 let comp = build(&kind, &props)?;
+                let mut background = None;
+                update_background(&props, &mut background);
                 self.insert(Node {
                     id,
                     parent,
@@ -44,6 +53,7 @@ impl Model {
                     comp,
                     sealed: false,
                     hidden: hidden_prop(&props).unwrap_or(false),
+                    background,
                     version: 0,
                 });
                 self.attach(id, parent, index);
@@ -59,6 +69,7 @@ impl Model {
                 if let Some(hidden) = hidden_prop(&props) {
                     node.hidden = hidden;
                 }
+                update_background(&props, &mut node.background);
                 self.bump(id);
                 Ok(id)
             }

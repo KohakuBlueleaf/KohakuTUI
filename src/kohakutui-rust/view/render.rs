@@ -90,8 +90,38 @@ impl CellParts {
     }
 }
 
-/// A node's lines at `width`, children included; `cursor` gets the caret of `target`.
+/// `lines` padded to `width` on the node's `background` layer; unchanged without one.
+fn on_layer(m: &Model, id: NodeId, lines: &mut [Line<'static>], width: u16) {
+    let Some(name) = m.node(id).and_then(|n| n.background.as_deref()) else {
+        return;
+    };
+    let layer = theme::layer(name);
+    if layer.bg.is_some() {
+        for line in lines {
+            *line = banded(std::mem::take(line), width as usize, layer);
+        }
+    }
+}
+
+/// A node's lines at `width` on its background, children included; `cursor` gets the caret of
+/// `target`.
 pub(crate) fn node_lines(
+    m: &Model,
+    id: NodeId,
+    width: u16,
+    ctx: &Ctx,
+    target: Option<NodeId>,
+    cursor: &mut Option<(u16, u16)>,
+) -> Vec<Line<'static>> {
+    if m.comp_as::<Cell>(id).is_some() {
+        return cell_parts(m, id, width, ctx).all();
+    }
+    let mut lines = bare_lines(m, id, width, ctx, target, cursor);
+    on_layer(m, id, &mut lines, width);
+    lines
+}
+
+fn bare_lines(
     m: &Model,
     id: NodeId,
     width: u16,
@@ -102,9 +132,6 @@ pub(crate) fn node_lines(
     let Some(node) = m.node(id) else {
         return Vec::new();
     };
-    if m.comp_as::<Cell>(id).is_some() {
-        return cell_parts(m, id, width, ctx).all();
-    }
 
     let ctx = ctx.focused(target == Some(id));
     let mut out: Vec<Line<'static>> = node
@@ -308,8 +335,21 @@ fn packed(
     out
 }
 
-/// A cell split into prefix, streaming body and trailer.
+/// A cell on its background, split into prefix, streaming body and trailer.
 pub(crate) fn cell_parts(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
+    let mut parts = bare_cell(m, id, width, ctx);
+    on_layer(m, id, &mut parts.prefix, width);
+    if let Some((stable, pending, _)) = &mut parts.body {
+        for l in stable {
+            on_layer(m, id, std::slice::from_mut(&mut l.line), width);
+        }
+        on_layer(m, id, pending, width);
+    }
+    on_layer(m, id, &mut parts.trailer, width);
+    parts
+}
+
+fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
     let (Some(cell), Some(node)) = (m.comp_as::<Cell>(id), m.node(id)) else {
         return CellParts::default();
     };
@@ -557,7 +597,7 @@ fn batch_header(
     crate::text::wrap_spans(&spans, width as usize)
 }
 
-/// `line` padded to `width` with `band` under every span (set per span so the background
+/// `line` padded to `width` with `band` under every span that has no background (set per span so the background
 /// survives being written to scrollback).
 fn banded(line: Line<'static>, width: usize, band: ratatui::style::Style) -> Line<'static> {
     let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();

@@ -26,6 +26,7 @@ impl Model {
                     comp: Box::<Stack>::default(),
                     sealed: false,
                     hidden: false,
+                    background: None,
                     version: 0,
                 },
             );

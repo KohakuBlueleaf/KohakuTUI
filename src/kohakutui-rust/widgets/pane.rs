@@ -3,7 +3,7 @@
 use std::any::Any;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::props::{upd_opt_str, upd_usize};
@@ -92,18 +92,24 @@ struct Tab {
 
 /// A row of tabs: click or ←/→ choose (`select` with the tab's value), ctrl+w or a middle click
 /// closes a closable one (`close` with its value). Wider than the row, it scrolls to keep the
-/// active tab in view.
+/// active tab in view. With `look: "page"` the active tab has the page's background, so on a
+/// `background` layer it joins the page below, and the selection colours mean it has the keys.
 #[derive(Debug, Default)]
 pub struct TabStrip {
     tabs: Vec<Tab>,
     active: usize,
+    page_look: bool,
 }
 
 impl TabStrip {
-    fn label(&self, i: usize) -> Vec<Span<'static>> {
+    fn label(&self, i: usize, focused: bool) -> Vec<Span<'static>> {
         let t = &self.tabs[i];
         let on = i == self.active;
-        let base = if on {
+        let base = if on && self.page_look && !focused {
+            Style::default()
+                .bg(Color::Reset)
+                .add_modifier(Modifier::BOLD)
+        } else if on {
             theme::selection().add_modifier(Modifier::BOLD)
         } else {
             theme::muted()
@@ -130,7 +136,7 @@ impl TabStrip {
         (0..self.tabs.len())
             .map(|i| {
                 let w: usize = self
-                    .label(i)
+                    .label(i, false)
                     .iter()
                     .map(|s| display_width(&s.content))
                     .sum();
@@ -207,18 +213,22 @@ impl Component for TabStrip {
             self.active = v.max(0.0) as usize;
         }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        if let Some(v) = get(p, "look") {
+            self.page_look = v.as_str() == Some("page");
+        }
         Ok(())
     }
 
-    fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
+    fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
         let w = width as usize;
         let skip = self.offset(w);
+        let between = if self.page_look { " " } else { "│" };
         let mut spans: Vec<Span<'static>> = Vec::new();
         for i in 0..self.tabs.len() {
             if i > 0 {
-                spans.push(Span::styled("│", theme::faint()));
+                spans.push(Span::styled(between, theme::faint()));
             }
-            spans.extend(self.label(i));
+            spans.extend(self.label(i, ctx.focused));
         }
         let mut line = Line::from(spans);
         if skip > 0 {

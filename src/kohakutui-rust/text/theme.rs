@@ -43,6 +43,8 @@ pub const ROLES: &[&str] = &[
     "selection_bg",
     "user_bg",
     "focus_bg",
+    "surface",
+    "raised",
 ];
 
 /// A resolved theme: role and palette colours, plus whether to emit 24-bit colour.
@@ -194,6 +196,8 @@ impl Theme {
                     ("selection_bg", "#312A7A"),
                     ("user_bg", "#2A2640"),
                     ("focus_bg", "#1E1A2E"),
+                    ("surface", "#211D19"),
+                    ("raised", "#2D2823"),
                 ] {
                     put(k, hex);
                 }
@@ -216,6 +220,8 @@ impl Theme {
                     ("selection_bg", "#DDD0F0"),
                     ("user_bg", "#EEE9F7"),
                     ("focus_bg", "#F4F0FA"),
+                    ("surface", "#F3EEE7"),
+                    ("raised", "#E9E2D8"),
                 ] {
                     put(k, hex);
                 }
@@ -246,6 +252,8 @@ impl Theme {
                 put("selection_bg", "#6C71C4");
                 put("user_bg", if dark { "#073642" } else { "#EEE8D5" });
                 put("focus_bg", if dark { "#0A3440" } else { "#F5EFDC" });
+                put("surface", if dark { "#06313D" } else { "#F6EFDB" });
+                put("raised", if dark { "#0E4250" } else { "#EAE3CF" });
             }
             "tokyo-night" => {
                 for (k, hex) in [
@@ -264,6 +272,8 @@ impl Theme {
                     ("selection_bg", "#364A82"),
                     ("user_bg", "#292E42"),
                     ("focus_bg", "#202334"),
+                    ("surface", "#1F2231"),
+                    ("raised", "#2A2E42"),
                 ] {
                     put(k, hex);
                 }
@@ -286,6 +296,8 @@ impl Theme {
                     // inherit the terminal's background: no band
                     ("user_bg", Color::Reset),
                     ("focus_bg", Color::Reset),
+                    ("surface", Color::Reset),
+                    ("raised", Color::Reset),
                 ];
                 for (k, col) in ansi {
                     c.insert(k.to_owned(), col);
@@ -385,19 +397,30 @@ pub fn border() -> Style {
     fg("border")
 }
 
-/// The band behind the user's own messages.
-pub fn user_band() -> Style {
-    match current().color("user_bg") {
+/// A role, palette name or `#rrggbb` as a background; nothing where the theme has none.
+pub fn layer(name: &str) -> Style {
+    match current().color(name) {
         Some(Color::Reset) | None => Style::default(),
         Some(c) => Style::default().bg(c),
     }
 }
 
+/// The band behind the user's own messages.
+pub fn user_band() -> Style {
+    layer("user_bg")
+}
+
 /// The tint behind the area of a dialog that has the keys (a picker's sections or list).
 pub fn focus_area() -> Style {
-    match current().color("focus_bg") {
-        Some(Color::Reset) | None => Style::default(),
-        Some(c) => Style::default().bg(c),
+    layer("focus_bg")
+}
+
+/// The current row of a list that does not have the keys: `current_bg` when the theme sets it,
+/// else the focus tint.
+pub fn current_row() -> Style {
+    match current().color("current_bg") {
+        Some(_) => layer("current_bg"),
+        None => focus_area(),
     }
 }
 

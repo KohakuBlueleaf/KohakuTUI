@@ -163,6 +163,9 @@ pub(crate) fn draw(
     } else {
         theme::border()
     };
+    if let Some(name) = m.node(hit.id).and_then(|n| n.background.as_deref()) {
+        buf.set_style(a, theme::layer(name));
+    }
     for y in a.y..a.y + a.height {
         buf.set_string(hit.divider, y, "│", edge);
     }

@@ -19,3 +19,5 @@ For contributors, the engine's module map is in
 
 `images/` holds the README pictures. They are real output, painted from the emulated terminal by
 [`../scripts/screenshots.py`](../scripts/screenshots.py); regenerate them after a visual change.
+`images/components/` holds the pictures in [Components](components.md): the default look over an
+option, by [`../scripts/compare.py`](../scripts/compare.py) from the scenes in `scripts/scenes/`.

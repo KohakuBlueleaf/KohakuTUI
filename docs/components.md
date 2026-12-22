@@ -7,6 +7,13 @@ it later with `node.update(prop=value)`. Props left as `None` use the default. C
 Every node also takes `node.update(hidden=True)`: it and its children are not drawn, take no
 focus and no keys, and keep their state (an input keeps its draft); `hidden=None` shows it again.
 
+Every component takes `background`, a colour role, palette name or `#rrggbb` behind its whole
+width: `Footer(left="…", background="surface")`. On a `Pane` it covers the column to its full
+height. Text with a background of its own (a selection, a user message) keeps it. The roles
+`surface` and `raised` are made for this; see [Layers](themes.md#layers).
+
+![Panes, tabs and footer with a rule between them, and on a surface layer](images/components/layers.png)
+
 `tone` props take a colour role (`muted`, `faint`, `accent`, `tool`, `agent`, `running`,
 `attention`, `danger`, `ok`, …), a palette name or `#rrggbb`; see [Themes](themes.md).
 
@@ -227,7 +234,9 @@ A row of tabs, usually in `app.head` (full width, above the panes): `tabs` as `[
 "closable"}]` (`dot` a tone for a status dot, `badge` a count), `active` the index. Click or
 ←/→ selects (`select` with the value), a middle click or ctrl+w on a closable tab closes it
 (`close` with the value as the reason). A strip wider than its row scrolls by whole tabs
-behind `‹` / `›`.
+behind `‹` / `›`. With `look="page"` the active tab takes the page's own background, so on a
+`background="surface"` strip it joins the page below, and the selection colours show only
+while the strip has the keys.
 
 ### `Tree`
 

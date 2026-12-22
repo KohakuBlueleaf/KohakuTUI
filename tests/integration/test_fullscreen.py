@@ -8,6 +8,7 @@ from kohakutui import (
     Composer,
     Confirm,
     Field,
+    Footer,
     Markdown,
     Pane,
     Prompt,
@@ -253,7 +254,9 @@ class TestFullscreen:
             until(app, lambda: any("Save it" in line for line in app.screen()))
 
     def test_selected_text_is_copied_as_source_and_takes_one_ctrl_c_or_esc(self):
-        source = "Some prose that wraps at this width.\n\n```python\nif x:\n\treturn 1\n```"
+        source = (
+            "Some prose that wraps at this width.\n\n```python\nif x:\n\treturn 1\n```"
+        )
         with App(
             backend="test", size=(30, 14), interrupt="event", mode="fullscreen"
         ) as app:
@@ -290,3 +293,69 @@ class TestFullscreen:
             assert seen[-1][1]["text"] == "Really delete it?" and not answers
             app.inject({"click": _row(app, "Yes")})
             until(app, lambda: answers == [True])
+
+    def test_layers_separate_panes_tabs_and_footer(self):
+        surface, raised, page = "#211d19", "#2d2823", None
+
+        def backgrounds(app: App, y: int) -> list[str | None]:
+            row = []
+            for text, _, bg, _ in app.screen_cells()[y]:
+                row += [bg] * len("".join(text))
+            return row
+
+        with App(
+            backend="test", size=(80, 12), interrupt="event", mode="fullscreen"
+        ) as app:
+            app.set_theme("kohaku-dark", truecolor=True)
+            tabs = [
+                {"label": "chat", "value": "c"},
+                {"label": "log", "value": "l"},
+            ]
+            strip = app.head.add(TabStrip(tabs=tabs, background="surface", look="page"))
+            rail = app.panels.add(
+                Pane(side="left", width=20, title="Rail", background="surface")
+            )
+            tree = rail.add(Tree(items=[{"label": "alpha"}, {"label": "beta"}]))
+            app.transcript.add(Text("body"))
+            app.bottom.add(Composer())
+            app.bottom.add(Footer(left="ready", background="raised"))
+            until(app, lambda: "alpha" in _screen(app) and "ready" in _screen(app))
+
+            # the active tab joins the page; the rest of the head row is the layer
+            head = backgrounds(app, 0)
+            assert head[:6] == [page] * 6 and set(head[6:]) == {surface}
+            # the pane is the layer down to the last row, divider included; the page is not
+            last = backgrounds(app, 11)
+            assert set(last[:21]) == {surface} and last[21] == page
+            assert set(last[22:]) == {raised}
+            assert backgrounds(app, 5)[30] == page
+
+            # with the keys the strip shows the selection, and gives it back
+            strip.focus()
+            until(app, lambda: backgrounds(app, 0)[1] == "#312a7a")
+            tree.focus()
+            until(app, lambda: backgrounds(app, 0)[1] == page)
+            assert "#312a7a" in backgrounds(app, 2)
+
+            # a scheme without layers draws none
+            app.set_theme("terminal")
+            app.bottom.add(Composer()).focus()
+            until(app, lambda: set(backgrounds(app, 11)) == {None})
+            assert set(backgrounds(app, 0)) == {None}
+
+    def test_the_current_row_without_the_keys_follows_its_own_role(self):
+        with App(
+            backend="test", size=(80, 8), interrupt="event", mode="fullscreen"
+        ) as app:
+
+            def row_background() -> str | None:
+                return app.screen_cells()[1][1][2]
+
+            app.set_theme("kohaku-dark", truecolor=True)
+            rail = app.panels.add(Pane(side="left", width=20, title="Rail"))
+            rail.add(Tree(items=[{"label": "alpha"}]))
+            app.bottom.add(Composer()).focus()
+            until(app, lambda: "alpha" in _screen(app))
+            assert row_background() == "#1e1a2e"
+            app.set_theme("kohaku-dark", {"current_bg": "raised"}, truecolor=True)
+            until(app, lambda: row_background() == "#2d2823")

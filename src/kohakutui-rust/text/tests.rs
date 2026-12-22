@@ -338,3 +338,48 @@ fn a_wrapped_row_says_so_only_when_text_follows() {
     assert_eq!(Row::read(&rows[0]).wrapped.as_deref(), Some(" "));
     assert_eq!(Row::read(&rows[1]).wrapped, None);
 }
+
+/// WCAG contrast ratio of two RGB colours.
+fn contrast(a: ratatui::style::Color, b: ratatui::style::Color) -> f64 {
+    let luminance = |c| {
+        let ratatui::style::Color::Rgb(r, g, b) = c else {
+            panic!("not an RGB colour: {c:?}")
+        };
+        let part = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn layers_are_distinct_and_readable_in_every_scheme_and_absent_in_terminal() {
+    use super::theme::{Theme, SCHEMES};
+    use ratatui::style::Color;
+
+    for name in SCHEMES.iter().filter(|n| **n != "terminal") {
+        let t = Theme::scheme(name, true).unwrap();
+        let layers = ["surface", "raised"].map(|role| t.color(role).unwrap());
+        for layer in layers {
+            let ratio = contrast(t.color("text").unwrap(), layer);
+            assert!(ratio >= 4.0, "{name}: text on {layer:?} is {ratio:.1}");
+        }
+        let reduced = Theme::scheme(name, false).unwrap();
+        assert_ne!(
+            reduced.color("surface"),
+            reduced.color("raised"),
+            "{name} loses a layer in 256 colours"
+        );
+        assert_ne!(layers[0], layers[1]);
+    }
+    let plain = Theme::scheme("terminal", true).unwrap();
+    assert_eq!(plain.color("surface"), Some(Color::Reset));
+    assert_eq!(plain.color("raised"), Some(Color::Reset));
+}

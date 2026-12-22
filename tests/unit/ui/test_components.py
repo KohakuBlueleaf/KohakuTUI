@@ -31,3 +31,11 @@ def test_containers_emit_their_children_after_themselves():
 def test_an_explicit_id_is_used_for_the_root_only():
     ops = Stack(children=[Text("a")]).to_ops(ids(), parent=2, node_id=55)
     assert [op["id"] for op in ops] == [55, 100]
+
+
+def test_every_kind_takes_a_background_by_keyword_only():
+    assert Text("hi", background="raised").props() == {
+        "value": "hi",
+        "background": "raised",
+    }
+    assert "background" not in Text("hi").props()
