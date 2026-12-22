@@ -20,7 +20,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::get;
 use crate::proto::Value;
-use crate::text::{theme, wrap_spans};
+use crate::text::{source, theme, wrap_spans};
 
 /// Who a cell speaks for; decides its icon and colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,8 +130,8 @@ impl Cell {
         };
         let mut spans = Vec::new();
         if let Some(icon) = self.icon_span(ctx) {
-            spans.push(icon);
-            spans.push(Span::raw(" "));
+            spans.push(icon.patch_style(source::decor(Style::default())));
+            spans.push(source::blank(1));
         }
         let style = match (&self.tone, self.role) {
             (Some(t), _) => theme::tone(t).add_modifier(Modifier::BOLD),
@@ -152,7 +152,7 @@ impl Cell {
             spans.push(Span::styled(format!("  {}", self.status), theme::muted()));
         }
         if let Some(folded) = fold {
-            spans.push(Span::styled(fold_marker(folded), theme::muted()));
+            spans.push(Span::styled(fold_marker(folded), source::decor(theme::muted())));
         }
         wrap_spans(&spans, width as usize)
     }
@@ -175,7 +175,7 @@ impl Cell {
         match &self.trailer {
             Some(t) => {
                 let spans = [
-                    Span::styled("  └ ", theme::muted()),
+                    Span::styled("  └ ", source::decor(theme::muted())),
                     Span::styled(t.clone(), theme::muted()),
                 ];
                 wrap_spans(&spans, width as usize)
@@ -204,9 +204,9 @@ impl Cell {
             _ => "running…".to_owned(),
         };
         let spans = [
-            Span::styled("  ⎿  ", theme::muted()),
+            Span::styled("  ⎿  ", source::decor(theme::muted())),
             Span::raw(text),
-            Span::styled("  (ctrl+o to expand)", theme::muted()),
+            Span::styled("  (ctrl+o to expand)", source::decor(theme::muted())),
         ];
         wrap_spans(&spans, width as usize)
     }

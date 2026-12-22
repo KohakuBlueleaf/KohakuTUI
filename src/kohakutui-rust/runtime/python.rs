@@ -51,7 +51,8 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto"))]
+    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", backlog=None, backlog_note=None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         backend: &str,
         mode: &str,
@@ -59,7 +60,13 @@ impl PySession {
         interrupt: &str,
         max_fps: u32,
         links: &str,
+        answer_key: &str,
+        backlog: Option<usize>,
+        backlog_note: Option<String>,
     ) -> PyResult<Self> {
+        if Chord::parse(answer_key).is_none() {
+            return Err(PyValueError::new_err(format!("unknown key {answer_key:?}")));
+        }
         let links = match links {
             "auto" | "osc8" => true,
             "text" => false,
@@ -83,7 +90,17 @@ impl PySession {
             "exit" => Interrupt::Exit,
             other => return Err(PyValueError::new_err(format!("unknown interrupt {other:?}"))),
         };
-        let cfg = Config { backend, mode, interrupt, max_fps, links };
+        let defaults = Config::default();
+        let cfg = Config {
+            backend,
+            mode,
+            interrupt,
+            max_fps,
+            links,
+            answer_key: answer_key.to_owned(),
+            backlog,
+            backlog_note: backlog_note.unwrap_or(defaults.backlog_note),
+        };
         Ok(PySession { cfg: Mutex::new(Some(cfg)), session: Mutex::new(None), screen })
     }
 
@@ -245,7 +262,7 @@ fn parse_inject(ev: &Bound<'_, PyDict>) -> PyResult<Vec<InputEv>> {
     }
     if let Some(c) = ev.get_item("click")? {
         let (col, row): (u16, u16) = c.extract()?;
-        // a whole click: press then release where it was pressed (links act on the release)
+        // a whole click: press then release where it was pressed (a press alone acts on nothing)
         let down = MouseEventKind::Down(MouseButton::Left);
         let up = MouseEventKind::Up(MouseButton::Left);
         return Ok(vec![
@@ -254,8 +271,14 @@ fn parse_inject(ev: &Bound<'_, PyDict>) -> PyResult<Vec<InputEv>> {
         ]);
     }
     if let Some(d) = ev.get_item("drag")? {
-        // press at `from`, move to `to` on the same row, release there
-        let (from, row, to): (u16, u16, u16) = d.extract()?;
+        // press at `from`, move to `to` on the same row, then to the row it ends on, release
+        let (from, row, to, end) = match d.extract::<(u16, u16, u16, u16)>() {
+            Ok(d) => d,
+            Err(_) => {
+                let (from, row, to): (u16, u16, u16) = d.extract()?;
+                (from, row, to, row)
+            }
+        };
         let mut out =
             vec![InputEv::Mouse { kind: MouseEventKind::Down(MouseButton::Left), col: from, row }];
         let step: i32 = if to >= from { 1 } else { -1 };
@@ -268,7 +291,12 @@ fn parse_inject(ev: &Bound<'_, PyDict>) -> PyResult<Vec<InputEv>> {
                 row,
             });
         }
-        out.push(InputEv::Mouse { kind: MouseEventKind::Up(MouseButton::Left), col: to, row });
+        if end != row {
+            let kind = MouseEventKind::Drag(MouseButton::Left);
+            out.push(InputEv::Mouse { kind, col: to, row: end });
+        }
+        let kind = MouseEventKind::Up(MouseButton::Left);
+        out.push(InputEv::Mouse { kind, col: to, row: end });
         return Ok(out);
     }
     if let Some(c) = ev.get_item("middle")? {

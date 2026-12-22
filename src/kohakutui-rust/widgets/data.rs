@@ -9,7 +9,7 @@ use super::text::truncate;
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
-use crate::text::{display_width, theme, wrap_spans};
+use crate::text::{display_width, source, theme, wrap_spans};
 
 /// Label/value rows with the labels aligned.
 #[derive(Debug, Default)]
@@ -66,7 +66,7 @@ impl Component for Kv {
                 let lead = if i == 0 {
                     Span::styled(head.clone(), theme::muted())
                 } else {
-                    Span::raw(" ".repeat(lw + 2))
+                    source::blank(lw + 2)
                 };
                 let mut spans = vec![lead];
                 spans.extend(line.spans);
@@ -182,11 +182,12 @@ impl Component for Table {
             let mut spans = Vec::new();
             for (i, w) in widths.iter().enumerate() {
                 if i > 0 {
-                    spans.push(Span::styled(" │ ", theme::muted()));
+                    spans.extend(source::column_border(theme::muted()));
                 }
                 let cell = truncate(cells.get(i).map(String::as_str).unwrap_or(""), *w);
                 let pad = w.saturating_sub(display_width(&cell));
-                spans.push(Span::styled(format!("{cell}{}", " ".repeat(pad)), style));
+                spans.push(Span::styled(cell, style));
+                spans.push(source::blank(pad));
             }
             Line::from(spans)
         };
@@ -196,7 +197,7 @@ impl Component for Table {
             .map(|w| "─".repeat(*w))
             .collect::<Vec<_>>()
             .join("─┼─");
-        out.push(Line::from(Span::styled(sep, theme::muted())));
+        out.push(Line::from(Span::styled(sep, source::rule(theme::muted()))));
         if skip > 0 {
             out.push(Line::from(Span::styled(format!("… {skip} earlier rows"), theme::muted())));
         }

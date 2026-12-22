@@ -5,16 +5,20 @@
 //! terminal device itself (`/dev/tty`, `CONOUT$`), never to fd 1, so redirected or captured
 //! stdout cannot touch the UI.
 
+mod clipboard;
 mod guard;
 mod history;
 mod out;
 mod screen;
+#[cfg(unix)]
+mod signals;
 #[cfg(test)]
 mod tests;
 
 use ratatui::buffer::Buffer;
 use thiserror::Error;
 
+pub use clipboard::Clipboard;
 pub use guard::{install_panic_hook, reset_terminal};
 pub use out::{Out, TestScreen};
 
@@ -71,11 +75,8 @@ pub struct Term {
     saved_vt: u16,
     history: History,
     raw: bool,
-    /// Whether click and wheel reports are on.
+    /// Whether mouse reports are on.
     mouse: bool,
-    /// The console input mode before mouse capture, restored exactly when it ends.
-    #[cfg(windows)]
-    saved_in_mode: Option<u32>,
 }
 
 /// The terminal cannot be used.

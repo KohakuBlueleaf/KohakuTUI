@@ -4,6 +4,7 @@ use proptest::prelude::*;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+use super::source::{self, Row};
 use super::{display_width, plain, render_markdown, wrap_spans, wrap_text, MdLine, MdStream};
 
 const REPLY: &str = "# Plan\n\nHere is the plan for **the refactor**, step by step:\n\n\
@@ -308,4 +309,32 @@ fn markdown_links_are_marked_and_their_url_written_only_as_text() {
     set_osc8(true);
     assert_eq!(texts(&lines), vec!["Read the docs (https://a.io/docs)."]);
     assert!(linked(&lines).is_empty());
+}
+
+#[test]
+fn rows_read_back_as_their_source_whatever_the_width() {
+    let line = "one  two   three\tfour \t five\u{3000}\u{3000}五六七八九十 a-word-longer-than-a-narrow-row end";
+    for width in 6..80 {
+        let rows: Vec<Row> = wrap_spans(&[Span::raw(line)], width)
+            .iter()
+            .map(Row::read)
+            .collect();
+        assert_eq!(source::text(&rows, 0, usize::MAX), line, "at width {width}");
+    }
+}
+
+#[test]
+fn a_wrapped_row_says_so_only_when_text_follows() {
+    let rows = wrap_spans(&[Span::raw("a word   ")], 6);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(Row::read(&rows[0]).wrapped, None);
+    let far = format!("a word{}next", " ".repeat(200));
+    let rows: Vec<Row> = wrap_spans(&[Span::raw(far.as_str())], 6)
+        .iter()
+        .map(Row::read)
+        .collect();
+    assert_eq!(source::text(&rows, 0, usize::MAX), far, "a gap wider than the row");
+    let rows = wrap_spans(&[Span::raw("a word next")], 6);
+    assert_eq!(Row::read(&rows[0]).wrapped.as_deref(), Some(" "));
+    assert_eq!(Row::read(&rows[1]).wrapped, None);
 }

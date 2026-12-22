@@ -352,6 +352,14 @@ impl Component for Card {
                 .unwrap_or_default();
             self.selected = 0;
         }
+        // the button highlighted at first, so enter gives that answer
+        if let Some(default) = get(p, "default").map(display) {
+            self.selected = self
+                .actions
+                .iter()
+                .position(|(id, _)| *id == default)
+                .unwrap_or(0);
+        }
         Ok(())
     }
 

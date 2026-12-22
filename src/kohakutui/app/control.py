@@ -125,7 +125,8 @@ class ControlMixin:
             path.unlink(missing_ok=True)
 
     def copy(self, text: str) -> None:
-        """Puts ``text`` on the system clipboard (OSC 52, on a real terminal) with a notice."""
+        """Copies ``text``: to the system clipboard, or through tmux or the terminal (OSC 52)
+        where that is the only way. A notice says which."""
         self.send([{"op": "copy", "text": text}])
 
     def print(
@@ -211,7 +212,8 @@ class ControlMixin:
         """Synthetic input for a ``backend="test"`` app: ``{"text": s}`` types at human pace,
         ``{"burst": s}`` at paste pace, ``{"key": "ctrl+t"}``, ``{"paste": s}``,
         ``{"resize": (cols, rows)}``, ``{"click": (col, row)}`` (press and release, full
-        screen), ``{"drag": (from_col, row, to_col)}``, ``{"middle": (col, row)}``,
+        screen), ``{"drag": (from_col, row, to_col)}`` (a fourth number is the row it
+        ends on), ``{"middle": (col, row)}``,
         ``{"scroll": n}`` (wheel steps, positive is up; ``"at": (col, row)`` places the
         pointer)."""
         self._session.inject(list(events))

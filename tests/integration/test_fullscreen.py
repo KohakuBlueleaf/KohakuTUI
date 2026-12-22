@@ -1,7 +1,21 @@
 """Full-screen chrome end to end on the test backend: documents, panes, the head tab strip,
 trees, follow with "↓ N new", the sticky prompt and pane focus keys."""
 
-from kohakutui import App, Cell, Composer, Pane, Prompt, TabStrip, Text, Tree
+from kohakutui import (
+    App,
+    Button,
+    Cell,
+    Composer,
+    Confirm,
+    Field,
+    Markdown,
+    Pane,
+    Prompt,
+    Stack,
+    TabStrip,
+    Text,
+    Tree,
+)
 from tests.conftest import until
 
 
@@ -201,3 +215,78 @@ class TestFullscreen:
             app.inject({"click": (x, y)})
             until(app, lambda: ("select", tree.id, "b") in events)
             assert ("close", prompt.id, "escape") in events
+
+    def test_a_page_shows_which_control_has_the_keys(self):
+        """Tab over a document's own fields, tree and buttons: the frame always changes, and
+        a control below the view is scrolled into it."""
+        with App(
+            backend="test", size=(60, 14), interrupt="event", mode="fullscreen"
+        ) as app:
+            app.bottom.add(Composer())
+            page = app.add_document()
+            name = page.add(Field(control="text", label="Name", value="abc"))
+            group = page.add(Stack())
+            group.add(Field(control="select", label="Kind", options=["a", "b"]))
+            page.add(
+                Tree(
+                    items=[
+                        {"value": "x", "label": "one"},
+                        {"value": "y", "label": "two"},
+                    ]
+                )
+            )
+            for i in range(20):
+                page.add(Text(f"row {i}"))
+            page.add(Button("Save it", value="save"))
+            app.show_document(page, top=True)
+            until(app, lambda: any("Name" in line for line in app.screen()))
+
+            frames = [app.screen_cells()]
+            name.focus()
+            until(app, lambda: app.screen_cells() != frames[-1])
+            for _ in range(2):
+                frames.append(app.screen_cells())
+                app.inject({"key": "tab"})
+                until(app, lambda: app.screen_cells() != frames[-1])
+            assert not any("Save it" in line for line in app.screen())
+            app.inject({"key": "tab"})
+            until(app, lambda: any("Save it" in line for line in app.screen()))
+
+    def test_selected_text_is_copied_as_source_and_takes_one_ctrl_c_or_esc(self):
+        source = "Some prose that wraps at this width.\n\n```python\nif x:\n\treturn 1\n```"
+        with App(
+            backend="test", size=(30, 14), interrupt="event", mode="fullscreen"
+        ) as app:
+            seen: list[tuple[str, dict]] = []
+            for kind in ("copy", "interrupt", "action"):
+                app.on(kind)(lambda ev, k=kind: seen.append((k, dict(ev.data))))
+            app.bottom.add(Composer())
+            app.transcript.add(Cell(role="assistant", children=[Markdown(source)]))
+            until(app, lambda: "return 1" in _screen(app))
+
+            (x0, y0), (x1, y1) = _row(app, "Some"), _row(app, "return 1")
+            app.inject({"drag": (x0, y0, x1 + 7, y1)})
+            until(app, lambda: seen)
+            text = "Some prose that wraps at this width.\n\nif x:\n\treturn 1"
+            assert seen == [("copy", {"text": text, "to": "clipboard"})]
+            until(app, lambda: f"copied {len(text)} characters" in _screen(app))
+
+            # ctrl+c copies once more and ends the selection; the next one interrupts
+            app.inject({"key": "ctrl+c"})
+            until(app, lambda: len(seen) == 2)
+            app.inject({"key": "ctrl+c"})
+            until(app, lambda: len(seen) == 3)
+            assert [k for k, _ in seen] == ["copy", "copy", "interrupt"]
+            assert seen[1][1]["text"] == text
+
+            # a dialog: its text can be taken without answering it
+            answers: list[object] = []
+            dialog = app.overlays.add(Confirm("Really delete it?"))
+            app.on("submit", dialog)(lambda ev: answers.append(ev.value))
+            until(app, lambda: "Really" in _screen(app))
+            x, y = _row(app, "Really")
+            app.inject({"drag": (x, y, x + 16)})
+            until(app, lambda: len(seen) == 4)
+            assert seen[-1][1]["text"] == "Really delete it?" and not answers
+            app.inject({"click": _row(app, "Yes")})
+            until(app, lambda: answers == [True])

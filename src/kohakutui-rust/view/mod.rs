@@ -8,6 +8,7 @@ mod input;
 mod layout;
 mod panes;
 mod render;
+mod select;
 #[cfg(test)]
 mod tests;
 
@@ -19,9 +20,10 @@ use ratatui::text::Line;
 use crate::proto::{Level, Mode, NodeId};
 
 pub use chord::Chord;
-pub use flush::{flush_all, take_flushable};
+pub use flush::{flush_all, take_flushable, Backlog};
 pub use input::{handle_input, handle_mouse, Outcome};
 pub use layout::{fullscreen, hover_link, inline, input_target, link_hits, Screen};
+pub use select::{at_edge, autoscroll, settle};
 
 /// A transient notice shown above the bottom region.
 #[derive(Debug, Clone)]
@@ -29,6 +31,8 @@ pub struct Toast {
     pub text: String,
     pub level: Level,
     pub until: Instant,
+    /// About a copy: the next one takes its place.
+    pub copied: bool,
 }
 
 /// The top line of a scrolled-up full-screen view: `offset` lines into top-level `node`, while
@@ -42,6 +46,11 @@ pub(crate) struct Anchor {
 }
 
 impl ViewState {
+    /// Ends a text selection.
+    pub(crate) fn deselect(&mut self) {
+        select::clear(self);
+    }
+
     /// Moves the per-document view state to the model's shown document, when it changed: the
     /// old one keeps its scroll for later, the new one gets its own back; navigation,
     /// selection, follow and a focus left in the old document end.
@@ -58,6 +67,8 @@ impl ViewState {
         self.shown = now;
         self.nav = None;
         self.selection = None;
+        self.hold = None;
+        self.follow_top = None;
         self.anchor = None;
         self.unseen = 0;
         if self
@@ -83,8 +94,14 @@ pub struct ViewState {
     /// The open dialog the user typed away from: keys go to the input until a submit, tab or
     /// esc there hands them back.
     pub overlay_blur: Option<NodeId>,
+    /// The key that opens the oldest held dialog, and its name as shown.
+    pub answer_key: Option<(Chord, String)>,
+    /// The held dialog the announcement offers, and since when.
+    pub(crate) offered: Option<(NodeId, Instant)>,
     /// Where the top overlay's content was last drawn: (overlay, row, col, width, height).
     pub(crate) overlay_hit: Option<(NodeId, i32, u16, u16, u16)>,
+    /// Full screen: the node that had the keys on the last frame.
+    pub(crate) shown_focus: Option<NodeId>,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
     /// Foldable headers on the last full-screen frame: (row, width, node).
@@ -122,6 +139,7 @@ pub struct ViewState {
     pub(crate) unseen: usize,
     /// The screen width on the last full-screen frame (caps pane widths).
     pub(crate) screen_width: u16,
+    pub(crate) screen_height: u16,
     /// Every foldable header of the transcript in order, for keyboard navigation.
     pub(crate) heads: Vec<NodeId>,
     /// The header under the mouse pointer (full screen).
@@ -130,8 +148,18 @@ pub struct ViewState {
     pub(crate) link_hover: Option<u32>,
     /// The header focused in transcript navigation (ctrl+↑ in full screen); keys go to it.
     pub(crate) nav: Option<NodeId>,
-    /// Full-screen text selection: drag to select, copied on release.
-    pub(crate) selection: Option<Selection>,
+    /// Full-screen text selection (see `select`), the areas it can start in as drawn on the
+    /// last frame, and the last click.
+    pub(crate) selection: Option<select::Selection>,
+    pub(crate) surfaces: Vec<select::Drawn>,
+    pub(crate) last_click: Option<select::LastClick>,
+    /// The click just given to a node did something there.
+    pub(crate) pressed: bool,
+    /// The view follows new lines but is held still for a selection: its scroll meanwhile.
+    pub(crate) hold: Option<usize>,
+    /// Where the top of the view was on the last frame that followed, and the number of
+    /// top-level nodes then.
+    pub(crate) follow_top: Option<(NodeId, usize, usize)>,
     /// Selected text waiting for the engine to put it on the clipboard.
     pub(crate) copied: Option<String>,
     /// Rendered sealed cells for the full-screen transcript.
@@ -152,57 +180,6 @@ pub(crate) struct Find {
     pub jump: bool,
     /// Matches on the last frame (shown as `current + 1 / total`).
     pub total: usize,
-}
-
-/// A drag selection on the full-screen frame, in screen cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Selection {
-    pub anchor: (u16, u16),
-    pub head: (u16, u16),
-    /// The button was released: the text is copied once, the highlight stays until next press.
-    pub done: bool,
-    pub copied: bool,
-    /// The area the press was in (the transcript, a pane, the input, a dialog): the selection
-    /// stays inside it, so borders and neighbouring columns are never part of it.
-    pub bounds: ratatui::layout::Rect,
-}
-
-impl Selection {
-    /// A selection starting at the press `(col, row)`, kept inside `bounds`.
-    pub fn new(at: (u16, u16), bounds: ratatui::layout::Rect) -> Self {
-        Selection { anchor: at, head: at, done: false, copied: false, bounds }
-    }
-
-    /// A point moved inside the bounds (a drag past the edge selects up to it).
-    pub fn clamp(&self, (col, row): (u16, u16)) -> (u16, u16) {
-        let b = self.bounds;
-        (
-            col.clamp(b.x, b.right().saturating_sub(1).max(b.x)),
-            row.clamp(b.y, b.bottom().saturating_sub(1).max(b.y)),
-        )
-    }
-
-    /// Start and end (col, row), in reading order.
-    pub fn ordered(&self) -> ((u16, u16), (u16, u16)) {
-        let key = |p: (u16, u16)| (p.1, p.0);
-        if key(self.anchor) <= key(self.head) {
-            (self.anchor, self.head)
-        } else {
-            (self.head, self.anchor)
-        }
-    }
-
-    pub fn contains(&self, col: u16, row: u16) -> bool {
-        let b = self.bounds;
-        if col < b.x || col >= b.right() || row < b.y || row >= b.bottom() {
-            return false;
-        }
-        let ((c0, r0), (c1, r1)) = self.ordered();
-        if row < r0 || row > r1 {
-            return false;
-        }
-        (row > r0 || col >= c0) && (row < r1 || col <= c1)
-    }
 }
 
 /// One sealed cell rendered for full screen: width, version and expand-all it was drawn at,
@@ -226,7 +203,10 @@ impl ViewState {
             toasts: Vec::new(),
             expand_all: false,
             overlay_blur: None,
+            answer_key: Chord::parse("f2").map(|c| (c, "f2".to_owned())),
+            offered: None,
             overlay_hit: None,
+            shown_focus: None,
             seen_top: None,
             hits: Vec::new(),
             scroll_hits: Vec::new(),
@@ -247,11 +227,17 @@ impl ViewState {
             anchor: None,
             unseen: 0,
             screen_width: 80,
+            screen_height: 24,
             heads: Vec::new(),
             hover: None,
             link_hover: None,
             nav: None,
             selection: None,
+            surfaces: Vec::new(),
+            last_click: None,
+            pressed: false,
+            hold: None,
+            follow_top: None,
             copied: None,
             cache: HashMap::new(),
             find: None,
@@ -265,6 +251,14 @@ impl ViewState {
         if top != self.seen_top {
             self.seen_top = top;
             self.overlay_blur = None;
+        }
+    }
+
+    /// Notes which held dialog the frame being drawn at `now` offers.
+    pub(crate) fn track_held(&mut self, m: &crate::model::Model, now: Instant) {
+        let next = m.held().next();
+        if next != self.offered.map(|(id, _)| id) {
+            self.offered = next.map(|id| (id, now));
         }
     }
 

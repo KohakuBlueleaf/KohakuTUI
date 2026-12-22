@@ -16,6 +16,7 @@ use ratatui::text::{Line, Span};
 
 use super::input::to_event;
 use super::render::node_lines;
+use super::select::{self, Surface};
 use super::ViewState;
 use crate::model::{Model, PANELS};
 use crate::proto::value::map;
@@ -45,20 +46,6 @@ pub(crate) struct PaneHit {
     pub content_x: u16,
     /// The title row (a click there collapses the pane).
     pub title_row: Option<u16>,
-}
-
-impl PaneHit {
-    /// Where its content is drawn: no divider, no padding (what a selection in it covers).
-    pub fn content(&self) -> Rect {
-        let a = self.area;
-        let right = if self.left {
-            a.x + a.width - 1
-        } else {
-            a.x + a.width
-        };
-        let x = self.content_x.min(right);
-        Rect::new(x, a.y, right - x, a.height)
-    }
 }
 
 /// An in-progress divider drag.
@@ -221,6 +208,9 @@ pub(crate) fn draw(
         buf.set_line(inner.x + 1, y + i as u16, line, content_w);
     }
     hit.rows = visible_rows(&rows, top, room, y);
+    let starts = rows.iter().map(|&(at, _, id)| (at, id)).collect();
+    let content = Rect::new(inner.x + 1, y, content_w, room as u16);
+    select::paint(vs, Surface::Pane(hit.id), &lines, starts, content, top, buf);
     if top > 0 {
         buf.set_string(inner.x + inner.width - 1, y, "↑", theme::faint());
     }
@@ -366,9 +356,30 @@ fn click(
     if node.comp.focusable() {
         vs.focus = Some(id);
     }
+    vs.pressed |= used;
     m.bump(id);
     events.extend(emits.into_iter().map(|e| to_event(id, e)));
     used
+}
+
+/// Whether a control or a pane's or page's node that takes clicks is at `(col, row)`.
+pub(crate) fn control_at(m: &Model, vs: &ViewState, (col, row): (u16, u16)) -> bool {
+    let takes = |id: NodeId| m.comp(id).is_some_and(|c| c.focusable());
+    let control = vs
+        .control_rows
+        .iter()
+        .any(|(y, h, _, x)| row >= *y && row < y + h && col >= *x);
+    let page = node_at(&vs.doc_rows, vs.main_area.x, col, row);
+    let pane = vs
+        .pane_hits
+        .iter()
+        .find(|h| h.area.contains((col, row).into()))
+        .and_then(|h| node_at(&h.rows, h.content_x, col, row));
+    control
+        || page
+            .filter(|_| vs.main_area.contains((col, row).into()))
+            .or(pane)
+            .is_some_and(|(id, _, _)| takes(id))
 }
 
 /// Mouse on a pane, its divider or the head row (full screen, no dialog). None: not theirs.
@@ -413,11 +424,6 @@ pub(crate) fn mouse(
             _ => {}
         }
     }
-    // a selection being dragged goes on across (and is kept inside its own area)
-    let selecting = vs.selection.is_some_and(|s| !s.done);
-    if selecting && matches!(kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
-        return None;
-    }
     let inside = |r: Rect| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height;
     if let Some(hit) = vs.pane_hits.iter().find(|h| inside(h.area)).cloned() {
         let content_w = hit.area.width.saturating_sub(3);
@@ -446,10 +452,7 @@ pub(crate) fn mouse(
                 true
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                // the press clicks what is under it and may start a selection of the pane's text
-                let had = vs.selection.take().is_some_and(|s| s.anchor != s.head);
-                vs.selection = Some(super::Selection::new((col, row), hit.content()));
-                click(m, vs, at, MouseAct::Click, content_w, events) || had
+                click(m, vs, at, MouseAct::Click, content_w, events)
             }
             MouseEventKind::Down(MouseButton::Middle) => {
                 click(m, vs, at, MouseAct::Middle, content_w, events)
@@ -472,7 +475,6 @@ pub(crate) fn mouse(
             .map(|&(y, _, id, x)| (id, row - y, col - x));
         if let Some(at) = hit {
             let width = vs.main_area.width;
-            vs.selection = None;
             click(m, vs, Some(at), MouseAct::Click, width, events);
             return Some(true);
         }
@@ -481,7 +483,6 @@ pub(crate) fn mouse(
     if inside(vs.main_area) && kind == MouseEventKind::Down(MouseButton::Left) {
         if let Some(at) = node_at(&vs.doc_rows, vs.main_area.x, col, row) {
             let width = vs.main_area.width;
-            vs.selection = None;
             return Some(click(m, vs, Some(at), MouseAct::Click, width, events));
         }
     }
@@ -490,13 +491,9 @@ pub(crate) fn mouse(
         if kind != MouseEventKind::Down(MouseButton::Left) {
             return None;
         }
-        // the press clicks what is under it and may start a selection of its text
-        let had = vs.selection.take().is_some_and(|s| s.anchor != s.head);
-        let bounds = super::input::selection_bounds(m, vs, col, row);
-        vs.selection = Some(super::Selection::new((col, row), bounds));
         let at = node_at(&vs.bottom_rows, vs.bottom_area.x, col, row);
         let width = vs.bottom_area.width;
-        return Some(click(m, vs, at, MouseAct::Click, width, events) || at.is_some() || had);
+        return Some(click(m, vs, at, MouseAct::Click, width, events) || at.is_some());
     }
     let head = vs.head_area;
     if inside(head) {

@@ -14,7 +14,7 @@ use super::props::{upd_opt_num, upd_opt_str, upd_str, upd_usize};
 use super::text::truncate;
 use super::{Component, Ctx, WidgetError};
 use crate::proto::Value;
-use crate::text::{display_width, theme};
+use crate::text::{clip, display_width, source, theme};
 
 /// Above this many cells in the comparison table the middle is shown as replaced whole.
 const MAX_TABLE: usize = 4_000_000;
@@ -291,15 +291,27 @@ impl Component for Diff {
             };
             let gutter = format!("{num:>digits$} {mark} ");
             let room = width.saturating_sub(display_width(&gutter));
-            let text = text.replace('\t', "    ");
-            out.push(Line::from(vec![
-                Span::styled(gutter, theme::muted().patch(style)),
-                Span::styled(truncate(&text, room), style),
-            ]));
+            let code = [Span::styled(text.clone(), style)];
+            let code = source::expand_tabs(&code);
+            let wide = code
+                .iter()
+                .map(|s| display_width(&s.content))
+                .sum::<usize>()
+                > room;
+            let mut spans = vec![Span::styled(
+                gutter,
+                source::decor(theme::muted().patch(style)),
+            )];
+            let shown = if wide { room.saturating_sub(1) } else { room };
+            spans.extend(clip(Line::from(code.into_owned()), shown).spans);
+            if wide {
+                spans.push(Span::styled("…", style));
+            }
+            out.push(Line::from(spans));
         }
         if self.rows.len() > limit {
             let more = format!("… {} more lines", self.rows.len() - limit);
-            out.push(Line::from(Span::styled(more, theme::muted())));
+            out.push(Line::from(Span::styled(more, source::rule(theme::muted()))));
         }
         out
     }

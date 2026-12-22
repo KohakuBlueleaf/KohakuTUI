@@ -116,6 +116,10 @@ pub enum Op {
         /// following its end (a conversation).
         top: bool,
     },
+    /// Overlay `id` arrived unasked: it is announced and takes no key until the answer key.
+    Hold {
+        id: NodeId,
+    },
     /// Links as OSC 8 hyperlinks (true, the default on a terminal) or written as "text (url)".
     /// Send it before drawing: text already laid out keeps its form.
     SetLinks {
@@ -128,6 +132,27 @@ pub enum Op {
         overrides: Vec<(String, String)>,
         truecolor: Option<bool>,
     },
+}
+
+/// Where copied text went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyTo {
+    /// The system clipboard: it is there.
+    Clipboard,
+    /// A tmux buffer, passed on to the terminal.
+    Tmux,
+    /// The terminal was asked to take it; whether it did cannot be known.
+    Terminal,
+}
+
+impl CopyTo {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CopyTo::Clipboard => "clipboard",
+            CopyTo::Tmux => "tmux",
+            CopyTo::Terminal => "terminal",
+        }
+    }
 }
 
 /// One semantic event from the engine to Python. Raw keys never cross unless bound.
@@ -169,9 +194,10 @@ pub enum Event {
     ModeChanged {
         mode: Mode,
     },
-    /// Text the user selected in full screen, copied to the clipboard.
+    /// Text the user selected in full screen, and where it went.
     Copy {
         text: String,
+        to: CopyTo,
     },
     /// The terminal window gained or lost focus (where the terminal reports it).
     Focus {

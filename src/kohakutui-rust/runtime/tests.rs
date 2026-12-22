@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
 use super::{Config, InputEv, Session};
 use crate::proto::value::map;
-use crate::proto::{Event, Mode, Op, Value};
+use crate::proto::{CopyTo, Event, Mode, Op, Value};
 use crate::term::{Backend, TestScreen};
 
 const WAIT: Duration = Duration::from_secs(2);
@@ -165,7 +165,7 @@ fn ctrl_o_is_a_round_trip_and_a_drag_in_full_screen_copies_what_it_covers() {
     ])
     .unwrap();
     assert!(s.sync(WAIT));
-    assert_eq!(events(&s), vec![Event::Copy { text: "copy me".into() }]);
+    assert_eq!(events(&s), vec![Event::Copy { text: "copy me".into(), to: CopyTo::Clipboard }]);
     assert!(s.sync(WAIT), "the toast's frame");
     let screen = s.screen().unwrap().screen();
     assert!(screen.iter().any(|l| l.contains("copied 7 characters")), "{screen:#?}");
@@ -198,7 +198,7 @@ fn ctrl_o_is_a_round_trip_and_a_drag_in_full_screen_copies_what_it_covers() {
     .unwrap();
     assert!(s.sync(WAIT));
     let copied = events(&s);
-    let Some(Event::Copy { text }) = copied.first() else {
+    let Some(Event::Copy { text, .. }) = copied.first() else {
         panic!("a copy: {copied:?}");
     };
     assert!(text.starts_with("copy me please"), "{text:?}");
@@ -224,7 +224,7 @@ fn ctrl_o_is_a_round_trip_and_a_drag_in_full_screen_copies_what_it_covers() {
     assert!(
         copied
             .iter()
-            .any(|e| matches!(e, Event::Copy { text } if text == "notes")),
+            .any(|e| matches!(e, Event::Copy { text, .. } if text == "notes")),
         "the pane's word, its edge not included: {copied:?}"
     );
 
@@ -252,7 +252,7 @@ fn ctrl_o_is_a_round_trip_and_a_drag_in_full_screen_copies_what_it_covers() {
     assert!(
         copied
             .iter()
-            .any(|e| matches!(e, Event::Copy { text } if text == "draft")),
+            .any(|e| matches!(e, Event::Copy { text, .. } if text == "draft")),
         "inside the box only: {copied:?} {screen:#?}"
     );
 }

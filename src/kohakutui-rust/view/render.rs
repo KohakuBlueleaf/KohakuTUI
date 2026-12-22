@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 
 use crate::model::Model;
 use crate::proto::NodeId;
-use crate::text::{clip, display_width, theme, MdLine};
+use crate::text::{clip, display_width, source, theme, MdLine};
 use crate::widgets::{Cell, Columns, Ctx, Markdown, Role, Stack};
 
 /// Input controls drawn: (first line, lines, node, column).
@@ -223,7 +223,8 @@ fn side_by_side(
             .iter()
             .map(|child| {
                 let mut sink = None;
-                node_lines(m, *child, col_w as u16, ctx, target, &mut sink)
+                let lines = node_lines(m, *child, col_w as u16, ctx, target, &mut sink);
+                lines.into_iter().map(source::unwrapped).collect()
             })
             .collect();
         let height = cols.iter().map(Vec::len).max().unwrap_or(0);
@@ -271,7 +272,10 @@ fn packed(
     let mut used = 0;
     for child in children {
         let mut sink = None;
-        let lines = node_lines(m, *child, width, ctx, target, &mut sink);
+        let lines: Vec<_> = node_lines(m, *child, width, ctx, target, &mut sink)
+            .into_iter()
+            .map(source::unwrapped)
+            .collect();
         let own = lines.iter().map(line_w).max().unwrap_or(0).min(w);
         let need = if used == 0 { own } else { used + gap + own };
         if need > w && used > 0 {
@@ -376,10 +380,11 @@ pub(crate) fn cell_parts(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellPa
             };
             if let Some(line) = first {
                 if let Some(lead) = line.spans.first_mut() {
-                    *lead = Span::raw(" ".repeat(indent.saturating_sub(2)));
+                    *lead = source::blank(indent.saturating_sub(2));
                 }
-                line.spans.insert(1, icon);
-                line.spans.insert(2, Span::raw(" "));
+                let mark = source::decor(Default::default());
+                line.spans.insert(1, icon.patch_style(mark));
+                line.spans.insert(2, source::blank(1));
             }
         }
     }
@@ -527,8 +532,8 @@ fn batch_header(
         Span::styled("✓", theme::ok())
     };
     let mut spans = vec![
-        icon,
-        Span::raw(" "),
+        icon.patch_style(source::decor(Default::default())),
+        source::blank(1),
         Span::styled(
             format!("{} {noun}", kids.len()),
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
@@ -544,9 +549,10 @@ fn batch_header(
             spans.push(Span::styled(format!("  {n} {mark}"), style));
         }
     }
-    spans.push(Span::styled(crate::widgets::fold_marker(folded), theme::muted()));
+    let marker = crate::widgets::fold_marker(folded);
+    spans.push(Span::styled(marker, source::decor(theme::muted())));
     if folded {
-        spans.push(Span::styled("  ctrl+o expands", theme::faint()));
+        spans.push(Span::styled("  ctrl+o expands", source::decor(theme::faint())));
     }
     crate::text::wrap_spans(&spans, width as usize)
 }
@@ -564,7 +570,7 @@ fn banded(line: Line<'static>, width: usize, band: ratatui::style::Style) -> Lin
         })
         .collect();
     if used < width {
-        spans.push(Span::styled(" ".repeat(width - used), band));
+        spans.push(Span::styled(" ".repeat(width - used), source::decor(band)));
     }
     Line::from(spans).style(line.style)
 }
@@ -579,7 +585,7 @@ pub(crate) fn separator(m: &Model, id: NodeId) -> Vec<Line<'static>> {
 }
 
 fn indent_line(line: Line<'static>, indent: usize) -> Line<'static> {
-    let mut spans = vec![Span::raw(" ".repeat(indent))];
+    let mut spans = vec![source::blank(indent)];
     spans.extend(line.spans);
     Line::from(spans).style(line.style)
 }

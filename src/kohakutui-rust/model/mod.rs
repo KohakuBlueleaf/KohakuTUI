@@ -21,7 +21,7 @@ pub const LIVE: NodeId = 2;
 pub const BOTTOM: NodeId = 3;
 /// Side panes in full-screen mode.
 pub const PANELS: NodeId = 4;
-/// Modal stack; the last child takes input.
+/// Modal stack; the last child that is not held takes input.
 pub const OVERLAYS: NodeId = 5;
 /// Further transcripts ("documents", one per conversation): never drawn as a region; the shown
 /// document takes the transcript's place (see `Model::doc`).
@@ -62,6 +62,8 @@ pub struct Model {
     /// Foldable nodes the user opened (or closed under expand-all): view state, kept here so
     /// every level of the tree renders it.
     open: HashSet<NodeId>,
+    /// Overlays that arrived unasked, oldest first; true while one waits for the answer key.
+    held: Vec<(NodeId, bool)>,
     /// The document shown as the transcript: `TRANSCRIPT` or a child of `DOCS`.
     shown: NodeId,
 }
@@ -81,6 +83,8 @@ pub enum ModelError {
     NotContainer(NodeId),
     #[error("node {0} or its position is already in scrollback")]
     Frozen(NodeId),
+    #[error("node {0} is not an overlay")]
+    NotOverlay(NodeId),
     #[error("node {0} cannot move under itself")]
     Cycle(NodeId),
     #[error("{0} is not a tree op")]

@@ -87,6 +87,7 @@ impl Op {
             Op::Suspend => map(vec![("op", "suspend".into())]),
             Op::Resume => map(vec![("op", "resume".into())]),
             Op::Scroll { top } => map(vec![("op", "scroll".into()), ("top", (*top).into())]),
+            Op::Hold { id } => map(vec![("op", "hold".into()), ("id", (*id).into())]),
             Op::Copy { text } => map(vec![("op", "copy".into()), ("text", text.as_str().into())]),
             Op::ShowDoc { id, note, top } => {
                 let mut m = vec![("op", "show_doc".into()), ("id", (*id).into())];
@@ -171,9 +172,11 @@ impl Event {
                 ("ev", "mode_changed".into()),
                 ("mode", mode.as_str().into()),
             ]),
-            Event::Copy { text } => {
-                map(vec![("ev", "copy".into()), ("text", text.as_str().into())])
-            }
+            Event::Copy { text, to } => map(vec![
+                ("ev", "copy".into()),
+                ("text", text.as_str().into()),
+                ("to", to.as_str().into()),
+            ]),
             Event::Link { url } => map(vec![("ev", "link".into()), ("url", url.as_str().into())]),
             Event::Pane { id, width, collapsed } => map(vec![
                 ("ev", "pane".into()),

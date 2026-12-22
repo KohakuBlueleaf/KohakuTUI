@@ -3,6 +3,7 @@
 
 pub mod link;
 mod markdown;
+pub mod source;
 mod stream;
 #[cfg(test)]
 mod tests;

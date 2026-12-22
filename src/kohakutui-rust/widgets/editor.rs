@@ -4,7 +4,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::text::display_width;
+use crate::text::{display_width, source};
 
 /// Text plus a caret at a byte offset that always sits on a grapheme boundary.
 #[derive(Debug, Default, Clone)]
@@ -162,7 +162,8 @@ impl TextEditor {
     /// Lines wrapped by grapheme at `width`, and the caret as (row, col).
     pub fn render(&self, width: usize, style: Style) -> (Vec<Line<'static>>, (u16, u16)) {
         let width = width.max(1);
-        let mut rows: Vec<String> = Vec::new();
+        // (text, whether it goes on in the next row)
+        let mut rows: Vec<(String, bool)> = Vec::new();
         let mut caret = (0usize, 0usize);
         let mut offset = 0;
         for logical in self.text.split('\n') {
@@ -171,7 +172,7 @@ impl TextEditor {
             for (i, g) in logical.grapheme_indices(true) {
                 let gw = display_width(g);
                 if w + gw > width && w > 0 {
-                    rows.push(std::mem::take(&mut row));
+                    rows.push((std::mem::take(&mut row), true));
                     w = 0;
                 }
                 if offset + i == self.cursor {
@@ -182,17 +183,23 @@ impl TextEditor {
             }
             if offset + logical.len() == self.cursor {
                 if w >= width {
-                    rows.push(std::mem::take(&mut row));
+                    rows.push((std::mem::take(&mut row), true));
                     w = 0;
                 }
                 caret = (rows.len(), w);
             }
-            rows.push(row);
+            rows.push((row, false));
             offset += logical.len() + 1;
         }
         let lines = rows
             .into_iter()
-            .map(|r| Line::from(Span::styled(r, style)))
+            .map(|(text, goes_on)| {
+                let mut spans = vec![Span::styled(text, style)];
+                if goes_on {
+                    spans.extend(source::wrapped(&[]));
+                }
+                Line::from(spans)
+            })
             .collect();
         (lines, (caret.0 as u16, caret.1 as u16))
     }

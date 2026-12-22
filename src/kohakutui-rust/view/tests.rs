@@ -10,7 +10,8 @@ use ratatui::layout::Rect;
 
 use super::render::cell_parts;
 use super::{
-    fullscreen, handle_input, handle_mouse, inline, take_flushable, Chord, Outcome, ViewState,
+    fullscreen, handle_input, handle_mouse, inline, take_flushable, Backlog, Chord, Outcome,
+    ViewState,
 };
 use crate::model::{FlushState, Model, BOTTOM, LIVE, OVERLAYS, TRANSCRIPT};
 use crate::proto::value::map;
@@ -59,6 +60,12 @@ fn key(code: KeyCode, mods: KeyModifiers) -> Input {
     Input::Key { code, mods, at }
 }
 
+/// A whole left click: press and release at one place.
+fn click(m: &mut Model, vs: &mut ViewState, col: u16, row: u16, events: &mut Vec<Event>) -> bool {
+    let pressed = handle_mouse(m, vs, MouseEventKind::Down(MouseButton::Left), col, row, events);
+    handle_mouse(m, vs, MouseEventKind::Up(MouseButton::Left), col, row, events) || pressed
+}
+
 #[test]
 fn a_streaming_cell_reaches_scrollback_line_by_line_and_exactly_once() {
     let mut m = chat();
@@ -70,20 +77,20 @@ fn a_streaming_cell_reaches_scrollback_line_by_line_and_exactly_once() {
             .map(|l| l.trim_end().to_owned())
             .collect()
     };
-    let mut flushed = take_flushable(&mut m, 40, &c);
+    let mut flushed = take_flushable(&mut m, 40, &c, None);
     assert_eq!(trimmed(&flushed), vec!["› hi there"], "the open cell has nothing stable yet");
 
     let reply = "First line\nsecond line\n\n- item one\n- item two\nlast par";
     for chunk in reply.as_bytes().chunks(5) {
         let data = std::str::from_utf8(chunk).unwrap().into();
         m.apply(Op::Append { id: 23, data }).unwrap();
-        flushed.extend(take_flushable(&mut m, 40, &c));
+        flushed.extend(take_flushable(&mut m, 40, &c, None));
     }
     assert!(matches!(m.flush_state(22), Some(FlushState::Partial { .. })));
     assert!(!texts(&flushed).iter().any(|l| l.contains("last par")), "the open line waits");
 
     m.apply(Op::Seal { id: 22 }).unwrap();
-    flushed.extend(take_flushable(&mut m, 40, &c));
+    flushed.extend(take_flushable(&mut m, 40, &c, None));
     assert_eq!(m.flush_state(22), Some(FlushState::Full));
 
     let mut expected = vec!["› hi there".to_owned(), String::new()];
@@ -98,11 +105,11 @@ fn an_open_cell_holds_back_every_cell_after_it() {
     create(&mut m, 20, "cell", TRANSCRIPT, map(vec![("title", "tool".into())]));
     create(&mut m, 21, "cell", TRANSCRIPT, map(vec![("title", "after".into())]));
     m.apply(Op::Seal { id: 21 }).unwrap();
-    assert!(take_flushable(&mut m, 40, &ctx()).is_empty());
+    assert!(take_flushable(&mut m, 40, &ctx(), None).is_empty());
 
     m.apply(Op::Move { id: 20, parent: LIVE, index: None })
         .unwrap();
-    let flushed = texts(&take_flushable(&mut m, 40, &ctx()));
+    let flushed = texts(&take_flushable(&mut m, 40, &ctx(), None));
     assert_eq!(flushed, vec!["• after"], "moving the open cell out unblocks the flush");
 }
 
@@ -116,7 +123,7 @@ fn the_inline_viewport_shows_only_the_unflushed_tail_and_stays_capped() {
     m.apply(Op::Append { id: 23, data: body.as_str().into() })
         .unwrap();
     create(&mut m, 40, "composer", BOTTOM, Value::Map(vec![]));
-    take_flushable(&mut m, 60, &c);
+    take_flushable(&mut m, 60, &c, None);
     let screen = inline(&m, &vs, 60, 12, &c);
     assert_eq!(texts(&screen.lines), vec!["  partial", "", "› "], "a gap above the input");
     assert_eq!(screen.cursor, Some((2, 2)));
@@ -124,7 +131,7 @@ fn the_inline_viewport_shows_only_the_unflushed_tail_and_stays_capped() {
     // live content keeps a blank line from whatever is above it, scrollback included
     create(&mut m, 41, "text", LIVE, map(vec![("value", "working".into())]));
     m.apply(Op::Seal { id: 22 }).unwrap();
-    take_flushable(&mut m, 60, &c);
+    take_flushable(&mut m, 60, &c, None);
     let screen = inline(&m, &vs, 60, 12, &c);
     assert_eq!(texts(&screen.lines), vec!["", "working", "", "› "]);
 
@@ -150,9 +157,13 @@ fn a_notice_keeps_a_blank_line_from_what_is_above_it() {
     create(&mut m, 40, "composer", BOTTOM, Value::Map(vec![]));
     let mut vs = ViewState::new(Mode::Inline);
     let until = Instant::now() + Duration::from_secs(5);
-    vs.toasts
-        .push(super::Toast { text: "saved".into(), level: crate::proto::Level::Info, until });
-    take_flushable(&mut m, 60, &c);
+    vs.toasts.push(super::Toast {
+        text: "saved".into(),
+        level: crate::proto::Level::Info,
+        until,
+        copied: false,
+    });
+    take_flushable(&mut m, 60, &c, None);
 
     let screen = inline(&m, &vs, 60, 12, &c);
     assert_eq!(texts(&screen.lines), vec!["", "● done", "", "ℹ saved", "", "› "]);
@@ -182,7 +193,7 @@ fn a_folded_cell_shows_one_summary_line_until_opened() {
     let open = texts(&cell_parts(&m, 20, 60, &c.expanded(true)).all());
     assert!(open.iter().any(|l| l.contains("rg pattern")), "{open:?}");
 
-    let flushed = texts(&take_flushable(&mut m, 60, &c));
+    let flushed = texts(&take_flushable(&mut m, 60, &c, None));
     assert_eq!(flushed, folded, "scrollback gets the folded form");
 }
 
@@ -216,7 +227,7 @@ fn a_hidden_node_is_not_drawn_or_focused_until_shown_again() {
     m.apply(Op::Seal { id: 22 }).unwrap();
     create(&mut m, 40, "composer", BOTTOM, map(vec![("placeholder", "say hi".into())]));
     create(&mut m, 41, "footer", BOTTOM, map(vec![("left", "model x".into())]));
-    take_flushable(&mut m, 60, &c);
+    take_flushable(&mut m, 60, &c, None);
     let mut vs = ViewState::new(Mode::Inline);
     let shown = |m: &Model, vs: &ViewState| texts(&inline(m, vs, 60, 20, &c).lines).join("\n");
     assert!(shown(&m, &vs).contains("say hi"));
@@ -249,7 +260,7 @@ fn a_docked_dialog_takes_the_input_box_place_and_keeps_every_key() {
         ("title", "Pick".into()),
     ]);
     create(&mut m, 50, "picker", OVERLAYS, picker);
-    take_flushable(&mut m, 60, &c);
+    take_flushable(&mut m, 60, &c, None);
 
     // inline: the picker is drawn where the input and footer were, nothing above them
     let mut vs = ViewState::new(Mode::Inline);
@@ -548,13 +559,12 @@ fn full_screen_clicks_open_one_folded_cell_and_ctrl_o_opens_all() {
     let second = rows.iter().rposition(|r| r == "◆ grep  ▸").unwrap() as u16;
     assert_eq!(rows.iter().filter(|r| r.contains("rg pattern")).count(), 0);
 
-    let click = MouseEventKind::Down(MouseButton::Left);
     let mut events = Vec::new();
-    assert!(handle_mouse(&mut m, &mut vs, click, 2, second, &mut events));
+    assert!(click(&mut m, &mut vs, 2, second, &mut events));
     let rows = draw(&m, &mut vs);
     assert_eq!(rows.iter().filter(|r| r.contains("rg pattern")).count(), 1, "{rows:#?}");
-    let off = handle_mouse(&mut m, &mut vs, click, 2, 11, &mut events);
-    assert!(!off, "a click off any header does nothing");
+    click(&mut m, &mut vs, 2, 11, &mut events);
+    assert_eq!(draw(&m, &mut vs), rows, "a click off any header does nothing");
 
     vs.expand_all = true;
     let rows = draw(&m, &mut vs);
@@ -565,7 +575,7 @@ fn full_screen_clicks_open_one_folded_cell_and_ctrl_o_opens_all() {
     );
 
     let mut inline_vs = ViewState::new(Mode::Inline);
-    let inline_click = handle_mouse(&mut m, &mut inline_vs, click, 2, second, &mut events);
+    let inline_click = click(&mut m, &mut inline_vs, 2, second, &mut events);
     assert!(!inline_click, "inline mode has no transcript mouse");
 }
 
@@ -679,10 +689,9 @@ fn a_click_on_an_inline_dialog_reaches_the_row_it_landed_on() {
 
     // the viewport starts at screen row 3
     vs.overlay_hit = screen.overlay.map(|(id, r, c, w, h)| (id, 3 + r, c, w, h));
-    let click = MouseEventKind::Down(MouseButton::Left);
     let mut events = Vec::new();
-    assert!(!handle_mouse(&mut m, &mut vs, click, 0, 3 + beta, &mut events), "the gutter");
-    assert!(handle_mouse(&mut m, &mut vs, click, 4, 3 + beta, &mut events));
+    assert!(!click(&mut m, &mut vs, 0, 3 + beta, &mut events), "the gutter");
+    assert!(click(&mut m, &mut vs, 4, 3 + beta, &mut events));
     assert_eq!(events, vec![Event::Select { id: 50, index: 1, value: "beta".into() }]);
 
     // typed away from the dialog: a click on the input below it leaves the keys in the input
@@ -691,7 +700,7 @@ fn a_click_on_an_inline_dialog_reaches_the_row_it_landed_on() {
     handle_input(&mut m, &mut vs, key(KeyCode::Esc, KeyModifiers::NONE), &mut events);
     vs.overlay_blur = Some(50);
     let input_row = 3 + rows.len() as u16 - 1;
-    assert!(!handle_mouse(&mut m, &mut vs, click, 4, input_row, &mut events));
+    assert!(!click(&mut m, &mut vs, 4, input_row, &mut events));
     assert_eq!(vs.overlay_blur, Some(50));
 }
 
@@ -834,8 +843,7 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
     let col = line.find("Reset").unwrap() as u16;
 
     let mut events = Vec::new();
-    let press = MouseEventKind::Down(MouseButton::Left);
-    handle_mouse(&mut m, &mut vs, press, col + 1, row, &mut events);
+    click(&mut m, &mut vs, col + 1, row, &mut events);
     assert!(
         events.iter().any(
             |e| matches!(e, Event::Select { id: 52, value, .. } if *value == Value::from("reset"))
@@ -847,7 +855,7 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
     m.apply(Op::Seal { id: 50 }).unwrap();
     fullscreen(&m, &mut vs, &mut buf, &ctx());
     events.clear();
-    handle_mouse(&mut m, &mut vs, press, col + 1, row, &mut events);
+    click(&mut m, &mut vs, col + 1, row, &mut events);
     assert!(!events.iter().any(|e| matches!(e, Event::Select { .. })), "{events:?}");
 }
 
@@ -1047,4 +1055,163 @@ fn a_cell_with_actions_is_navigable_and_its_keys_become_actions() {
     assert!(screen.contains("c copy"), "{screen}");
     handle_input(&mut m, &mut vs, key(KeyCode::Char('c'), KeyModifiers::NONE), &mut events);
     assert_eq!(events, vec![Event::Action { name: "copy".into(), focus: Some(20) }]);
+}
+
+/// A composer, and a card held over it that offers `deny` first.
+fn held() -> (Model, ViewState) {
+    let mut m = Model::new();
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let mut vs = ViewState::new(Mode::Inline);
+    hold_card(&mut m, 40, "Run it?");
+    vs.track_held(&m, Instant::now() - Duration::from_secs(1));
+    (m, vs)
+}
+
+fn hold_card(m: &mut Model, id: NodeId, title: &str) {
+    let actions = Value::Array(vec!["allow".into(), "deny".into()]);
+    let props = map(vec![
+        ("title", title.into()),
+        ("actions", actions),
+        ("default", "deny".into()),
+        ("dock", "input".into()),
+    ]);
+    create(m, id, "card", OVERLAYS, props);
+    m.apply(Op::Hold { id }).unwrap();
+}
+
+fn press(m: &mut Model, vs: &mut ViewState, code: KeyCode) -> Vec<Event> {
+    let mut events = Vec::new();
+    handle_input(m, vs, key(code, KeyModifiers::NONE), &mut events);
+    events
+}
+
+#[test]
+fn a_held_dialog_takes_no_key_and_the_input_keeps_its_place() {
+    let (mut m, mut vs) = held();
+    let screen = texts(&inline(&m, &vs, 40, 30, &ctx()).lines).join("\n");
+    assert!(screen.contains("! 1 waiting · f2 to answer"), "{screen}");
+    assert!(screen.contains("Run it?"), "{screen}");
+
+    let mut events = Vec::new();
+    for c in "1y2".chars() {
+        events.extend(press(&mut m, &mut vs, KeyCode::Char(c)));
+    }
+    handle_input(&mut m, &mut vs, Input::Paste("2".into()), &mut events);
+    events.extend(press(&mut m, &mut vs, KeyCode::Tab));
+    events.extend(press(&mut m, &mut vs, KeyCode::Enter));
+    assert!(events.iter().all(|e| !matches!(e, Event::Select { .. })), "{events:?}");
+    let sent =
+        |e: &Event| matches!(e, Event::Submit { id: 30, value } if value.as_str() == Some("1y22"));
+    assert!(events.iter().any(sent), "{events:?}");
+    assert_eq!(m.held().collect::<Vec<_>>(), [40]);
+}
+
+#[test]
+fn the_answer_key_opens_it_on_its_default_and_esc_holds_it_again() {
+    let (mut m, mut vs) = held();
+    press(&mut m, &mut vs, KeyCode::Char('d'));
+    assert!(press(&mut m, &mut vs, KeyCode::F(2)).is_empty());
+    assert_eq!(m.top_overlay(), Some(40));
+
+    assert!(press(&mut m, &mut vs, KeyCode::Esc).is_empty(), "held again, not closed");
+    assert_eq!((m.top_overlay(), m.held().next()), (None, Some(40)));
+    press(&mut m, &mut vs, KeyCode::Char('e'));
+
+    press(&mut m, &mut vs, KeyCode::F(2));
+    let answer = press(&mut m, &mut vs, KeyCode::Enter);
+    assert!(
+        matches!(&answer[..], [Event::Select { id: 40, value, .. }] if value.as_str() == Some("deny"))
+    );
+    m.apply(Op::Remove { id: 40 }).unwrap();
+    let submitted = press(&mut m, &mut vs, KeyCode::Enter);
+    assert!(
+        submitted.contains(&Event::Submit { id: 30, value: "de".into() }),
+        "the draft stayed: {submitted:?}"
+    );
+}
+
+#[test]
+fn a_key_meant_for_the_dialog_before_does_not_open_the_next_one() {
+    let (mut m, mut vs) = held();
+    hold_card(&mut m, 41, "And this?");
+    press(&mut m, &mut vs, KeyCode::F(2));
+    press(&mut m, &mut vs, KeyCode::Enter);
+    m.apply(Op::Remove { id: 40 }).unwrap();
+    assert_eq!(m.top_overlay(), None, "the next one is announced, not opened");
+
+    // not drawn yet, then only just drawn
+    press(&mut m, &mut vs, KeyCode::F(2));
+    vs.track_held(&m, Instant::now());
+    press(&mut m, &mut vs, KeyCode::F(2));
+    assert_eq!(m.top_overlay(), None);
+
+    vs.offered = Some((41, Instant::now() - Duration::from_secs(1)));
+    press(&mut m, &mut vs, KeyCode::F(2));
+    assert_eq!(m.top_overlay(), Some(41));
+}
+
+#[test]
+fn a_dialog_the_user_opened_keeps_the_keys_when_one_is_held() {
+    let mut m = Model::new();
+    create(&mut m, 50, "prompt", OVERLAYS, map(vec![("question", "Name?".into())]));
+    let mut vs = ViewState::new(Mode::Inline);
+    hold_card(&mut m, 40, "Run it?");
+    vs.track_held(&m, Instant::now() - Duration::from_secs(1));
+    press(&mut m, &mut vs, KeyCode::Char('x'));
+    press(&mut m, &mut vs, KeyCode::F(2));
+    assert_eq!(m.top_overlay(), Some(50));
+    let screen = texts(&inline(&m, &vs, 60, 30, &ctx()).lines).join("\n");
+    assert!(screen.contains("after this dialog"), "{screen}");
+    let events = press(&mut m, &mut vs, KeyCode::Enter);
+    assert_eq!(events, [Event::Submit { id: 50, value: "x".into() }]);
+}
+
+#[test]
+fn only_an_overlay_can_be_held() {
+    let mut m = chat();
+    assert!(m.apply(Op::Hold { id: 22 }).is_err());
+    assert!(m.apply(Op::Hold { id: 999 }).is_err());
+}
+
+/// `n` sealed one-line cells, then an open one.
+fn long_chat(n: u64) -> Model {
+    let mut m = Model::new();
+    for i in 0..n {
+        let id = 100 + 2 * i;
+        create(&mut m, id, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+        create(&mut m, id + 1, "text", id, map(vec![("value", format!("line {i}.").into())]));
+        m.apply(Op::Seal { id }).unwrap();
+    }
+    create(&mut m, 90, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+    m
+}
+
+#[test]
+fn a_backlog_writes_the_newest_cells_under_a_note() {
+    let mut m = long_chat(100);
+    let backlog = Backlog { lines: 10, note: "{n} left out".into() };
+    let out = texts(&take_flushable(&mut m, 40, &ctx(), Some(&backlog)));
+    assert_eq!(out[0], "95 left out", "{out:?}");
+    assert!(out.len() <= 11, "{out:?}");
+    assert!(
+        out.iter().any(|l| l.contains("line 95.")) && out.iter().any(|l| l.contains("line 99."))
+    );
+    assert!(!out.iter().any(|l| l.contains("line 94.")));
+
+    assert_eq!(m.flush_state(100), Some(FlushState::Full));
+    assert_eq!(m.flush_state(90), None, "the open cell still flushes when it seals");
+    assert!(take_flushable(&mut m, 40, &ctx(), Some(&backlog)).is_empty());
+}
+
+#[test]
+fn a_backlog_leaves_a_short_transcript_alone_and_keeps_one_long_cell() {
+    let mut m = long_chat(3);
+    let backlog = Backlog { lines: 10, note: "{n} left out".into() };
+    let out = texts(&take_flushable(&mut m, 40, &ctx(), Some(&backlog))).join("\n");
+    assert!(out.contains("line 0.") && !out.contains("left out"), "{out}");
+
+    let mut m = long_chat(3);
+    let tight = Backlog { lines: 1, note: "{n} left out".into() };
+    let out = texts(&take_flushable(&mut m, 40, &ctx(), Some(&tight))).join("\n");
+    assert!(out.starts_with("2 left out") && out.contains("line 2."), "{out}");
 }
