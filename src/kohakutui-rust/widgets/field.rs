@@ -15,7 +15,7 @@ use std::any::Any;
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode, KeyModifiers};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::editor::TextEditor as Editor;
@@ -204,7 +204,7 @@ impl Field {
         let style = if focused {
             theme::accent().add_modifier(Modifier::BOLD)
         } else {
-            theme::bold()
+            theme::muted()
         };
         Some(Span::styled(format!("{text}{}", " ".repeat(pad)), style))
     }
@@ -228,12 +228,24 @@ impl Field {
                 };
                 let cells = SLIDER_CELLS.min(width.saturating_sub(10)).max(5);
                 let at = (share * (cells - 1) as f64).round() as usize;
+                // the value keeps the room of the longest one, so the track stays where it is
+                let widest = [low, high, low + self.step].map(|n| fmt_num(n).len());
+                let shown = fmt_num(self.number());
+                let pad = widest
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_sub(shown.len());
+                let value = match focused {
+                    true => theme::selection(),
+                    false => Style::default(),
+                };
                 vec![
-                    Span::styled("━".repeat(at), theme::accent()),
-                    hot("●".into()),
+                    Span::styled(shown, value.add_modifier(Modifier::BOLD)),
+                    Span::raw(" ".repeat(pad + 2)),
+                    Span::styled(format!("{}●", "━".repeat(at)), theme::accent()),
                     Span::styled("─".repeat(cells - 1 - at), theme::faint()),
-                    Span::raw("  "),
-                    Span::styled(fmt_num(self.number()), theme::bold()),
+                    Span::styled(format!("  {}–{}", fmt_num(low), fmt_num(high)), theme::faint()),
                 ]
             }
             Control::Number => {
@@ -262,21 +274,23 @@ impl Field {
                         spans.push(Span::raw("  "));
                     }
                     if Some(i) == at {
-                        spans.push(hot(format!("◉ {label}")));
+                        spans.push(hot(format!("● {label}")));
                     } else {
                         spans.push(Span::styled(format!("○ {label}"), theme::muted()));
                     }
                 }
                 spans
             }
-            Control::Toggle => {
-                if self.value.as_bool().unwrap_or(false) {
-                    vec![hot("● on".into())]
-                } else {
-                    vec![hot("○ off".into())]
-                }
+            Control::Toggle | Control::Checkbox => {
+                let (shown, style) = match self.value.as_bool().unwrap_or(false) {
+                    true => ("[✓] on", theme::accent()),
+                    false => ("[ ] off", theme::muted()),
+                };
+                vec![match focused {
+                    true => hot(shown.into()),
+                    false => Span::styled(shown, style),
+                }]
             }
-            Control::Checkbox => vec![],
             Control::Rating => {
                 let max = self.max.unwrap_or(5.0).max(1.0) as usize;
                 let n = (self.number().max(0.0) as usize).min(max);
@@ -348,25 +362,7 @@ impl Component for Field {
         let w = width as usize;
         let focused = ctx.focused && !self.disabled;
         let mut spans: Vec<Span<'static>> = Vec::new();
-        if self.control == Control::Checkbox {
-            let on = self.value.as_bool().unwrap_or(false);
-            let mark = if on { "☑" } else { "☐" };
-            let style = if focused {
-                theme::selection().add_modifier(Modifier::BOLD)
-            } else {
-                theme::accent()
-            };
-            spans.push(Span::styled(mark.to_string(), style));
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(
-                self.label.clone(),
-                if focused {
-                    theme::accent()
-                } else {
-                    theme::bold()
-                },
-            ));
-        } else if matches!(self.control, Control::Text | Control::Date) {
+        if matches!(self.control, Control::Text | Control::Date) {
             spans.extend(self.label_span(focused, ctx.label_width));
             let used = spans
                 .iter()
@@ -379,7 +375,14 @@ impl Component for Field {
                 0
             };
             let room = w.saturating_sub(used + 2 + hint).clamp(4, 60);
-            spans.push(Span::styled("[", theme::faint()));
+            // where text can be typed: a box one layer up, or in brackets without layers
+            let layer = theme::inked(theme::layer("raised"));
+            let ends = match layer.bg {
+                Some(_) => [" ", " "],
+                None => ["[", "]"],
+            };
+            let start = spans.len();
+            spans.push(Span::styled(ends[0], theme::faint()));
             if focused {
                 // the caret is drawn (a reversed cell): a control in a transcript cell has no
                 // terminal cursor
@@ -391,18 +394,22 @@ impl Component for Field {
                     .get(at + 1..)
                     .map_or(String::new(), |r| r.iter().collect());
                 let used = display_width(&before) + display_width(&under) + display_width(&after);
-                spans.push(Span::styled(before, theme::accent()));
+                spans.push(Span::styled(before, Style::default()));
                 spans.push(Span::styled(under, theme::accent().add_modifier(Modifier::REVERSED)));
-                spans.push(Span::styled(after, theme::accent()));
+                spans.push(Span::styled(after, Style::default()));
                 spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
             } else if self.editor.is_empty() {
                 let hint = self.placeholder.clone().unwrap_or_default();
                 spans.push(Span::styled(format!("{hint:<room$}", room = room), theme::faint()));
             } else {
                 let text = self.editor.text().replace('\n', " ");
-                spans.push(Span::styled(format!("{text:<room$}", room = room), theme::accent()));
+                let style = Style::default();
+                spans.push(Span::styled(format!("{text:<room$}", room = room), style));
             }
-            spans.push(Span::styled("]", theme::faint()));
+            spans.push(Span::styled(ends[1], theme::faint()));
+            for span in &mut spans[start..] {
+                span.style = layer.patch(span.style);
+            }
         } else {
             spans.extend(self.label_span(focused, ctx.label_width));
             spans.extend(self.value_spans(focused, w));
@@ -419,7 +426,6 @@ impl Component for Field {
 
     fn label_width(&self) -> usize {
         match self.control {
-            Control::Checkbox => 0,
             _ if self.label.is_empty() => 0,
             _ => display_width(&self.label) + GAP,
         }

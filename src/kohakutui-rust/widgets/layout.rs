@@ -11,7 +11,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::get;
 use crate::proto::Value;
-use crate::text::{clip, display_width, source, theme};
+use crate::text::{clip, display_width, source, theme, wrap_text};
 
 /// Vertical container; children are laid out by the view with `gap` blank lines between them.
 #[derive(Debug, Default)]
@@ -67,11 +67,14 @@ pub struct Frame {
     tone: Option<String>,
     note_tone: Option<String>,
     align_labels: bool,
+    bar: bool,
 }
 
 impl Frame {
     /// Columns the edge and the air after it take.
     const EDGE: u16 = 3;
+    /// The same with only a bar at the left.
+    const BAR: u16 = 2;
 
     fn edge(&self) -> Style {
         source::decor(self.tone.as_deref().map_or_else(theme::border, theme::tone))
@@ -89,10 +92,19 @@ impl Component for Frame {
         upd_opt_str(p, "tone", &mut self.tone);
         upd_opt_str(p, "note_tone", &mut self.note_tone);
         upd_bool(p, "align_labels", &mut self.align_labels, false);
+        upd_bool(p, "bar", &mut self.bar, false);
         Ok(())
     }
 
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
+        if self.bar {
+            let tone = self.tone.as_deref().map(theme::tone).unwrap_or_default();
+            let style = tone.add_modifier(Modifier::BOLD);
+            let title = self.title.as_deref().filter(|t| !t.is_empty());
+            let room = (width as usize).saturating_sub(Self::BAR as usize);
+            let wrapped = title.map(|t| wrap_text(t, style, room)).unwrap_or_default();
+            return self.frame_children(wrapped, width);
+        }
         // the corner and its dash, and at least one dash after the title
         let room = (width as usize).saturating_sub(3);
         let padded = |text: &Option<String>, room: usize| match text.as_deref() {
@@ -127,10 +139,22 @@ impl Component for Frame {
     }
 
     fn inset(&self) -> u16 {
-        Self::EDGE
+        match self.bar {
+            true => Self::BAR,
+            false => Self::EDGE,
+        }
     }
 
     fn frame_children(&self, children: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+        if self.bar {
+            return children
+                .into_iter()
+                .map(|mut line| {
+                    line.spans.insert(0, Span::styled("▌ ", self.edge()));
+                    clip(line, width as usize)
+                })
+                .collect();
+        }
         let foot = Line::from(Span::styled("╰─", source::rule(self.edge())));
         children
             .into_iter()
@@ -152,10 +176,11 @@ impl Component for Frame {
     }
 }
 
-/// A horizontal rule with an optional label.
+/// A horizontal rule with an optional label: written into it, or (`heading`) before it.
 #[derive(Debug, Default)]
 pub struct Divider {
     label: Option<String>,
+    heading: bool,
 }
 
 impl Component for Divider {
@@ -165,11 +190,21 @@ impl Component for Divider {
 
     fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
         upd_opt_str(p, "label", &mut self.label);
+        upd_bool(p, "heading", &mut self.heading, false);
         Ok(())
     }
 
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
         let width = width as usize;
+        if let (true, Some(label)) = (self.heading, &self.label) {
+            let label = truncate(label, width);
+            let rest = width.saturating_sub(display_width(&label) + 1);
+            return vec![Line::from(vec![
+                Span::styled(label, theme::bold()),
+                source::blank(usize::from(rest > 0)),
+                Span::styled("─".repeat(rest), source::decor(theme::border())),
+            ])];
+        }
         let text = match &self.label {
             Some(l) if display_width(l) + 6 <= width => {
                 let rest = width - display_width(l) - 4;
@@ -248,9 +283,13 @@ impl Tabs {
         for (i, label) in self.labels.iter().enumerate() {
             let style = match (i == self.active, focused) {
                 (true, true) => theme::selection().add_modifier(Modifier::BOLD),
-                (true, false) => {
-                    theme::accent().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-                }
+                (true, false) => match theme::layer("raised") {
+                    // a scheme without layers underlines it
+                    flat if flat.bg.is_none() => {
+                        theme::accent().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                    }
+                    raised => theme::inked(raised).add_modifier(Modifier::BOLD),
+                },
                 _ => theme::muted(),
             };
             out.push((i, Span::styled(format!(" {label} "), style)));

@@ -7,9 +7,9 @@ use ratatui::text::{Line, Span};
 
 use super::props::{upd_bool, upd_opt_str, upd_str, upd_usize};
 use super::{Component, Ctx, WidgetError};
-use crate::proto::value::display;
+use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
-use crate::text::{display_width, link, source, theme, wrap_text};
+use crate::text::{display_width, link, source, theme, wrap_spans, wrap_text};
 
 fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
     match data {
@@ -21,10 +21,13 @@ fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
     }
 }
 
-/// Wrapped text in one style; with `link`, the whole text is a link to that URL.
+/// Wrapped text in one style; with `link`, the whole text is a link to that URL. `spans` are
+/// runs with a style each, drawn instead of `value`; `hang` indents the rows after the first.
 #[derive(Debug, Default)]
 pub struct Text {
     value: String,
+    spans: Vec<(Text, Option<String>)>,
+    hang: usize,
     tone: String,
     bold: bool,
     dim: bool,
@@ -61,6 +64,44 @@ impl Text {
             _ => self.value.clone(),
         }
     }
+
+    /// Every run on its background, if it has one.
+    fn runs(&self) -> Vec<Span<'static>> {
+        if self.spans.is_empty() {
+            return vec![Span::styled(self.shown(), self.style())];
+        }
+        let base = self.style();
+        self.spans
+            .iter()
+            .map(|(run, background)| {
+                let under = background.as_deref().map(theme::layer).unwrap_or_default();
+                let style = base.patch(theme::inked(under)).patch(run.style());
+                Span::styled(run.shown(), style)
+            })
+            .collect()
+    }
+}
+
+/// The first `columns` of `spans`, and the rest.
+fn split_at(spans: Vec<Span<'static>>, columns: usize) -> [Vec<Span<'static>>; 2] {
+    let (mut head, mut rest, mut used) = (Vec::new(), Vec::new(), 0);
+    for span in spans {
+        let mut cut = 0;
+        for (at, c) in span.content.char_indices() {
+            if used >= columns {
+                break;
+            }
+            cut = at + c.len_utf8();
+            used += display_width(&span.content[at..cut]);
+        }
+        let (a, b) = span.content.split_at(cut);
+        for (part, text) in [(&mut head, a), (&mut rest, b)] {
+            if !text.is_empty() {
+                part.push(Span::styled(text.to_owned(), span.style));
+            }
+        }
+    }
+    [head, rest]
 }
 
 impl Component for Text {
@@ -75,6 +116,22 @@ impl Component for Text {
         upd_bool(p, "dim", &mut self.dim, false);
         upd_bool(p, "italic", &mut self.italic, false);
         upd_opt_str(p, "link", &mut self.link);
+        upd_usize(p, "hang", &mut self.hang, 0);
+        if let Some(v) = get(p, "spans") {
+            self.spans.clear();
+            for run in v.as_array().into_iter().flatten() {
+                let mut text = Text::default();
+                match run {
+                    Value::Map(_) => {
+                        text.update(run)?;
+                        text.value = get(run, "text").map(display).unwrap_or_default();
+                    }
+                    plain => text.value = display(plain),
+                }
+                let background = str_of(run, "background").map(str::to_owned);
+                self.spans.push((text, background));
+            }
+        }
         Ok(())
     }
 
@@ -84,7 +141,21 @@ impl Component for Text {
     }
 
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
-        wrap_text(&self.shown(), self.style(), width as usize)
+        let width = width as usize;
+        if self.spans.is_empty() && self.hang == 0 {
+            return wrap_text(&self.shown(), self.style(), width);
+        }
+        let hang = if self.hang * 2 > width { 0 } else { self.hang };
+        let [head, rest] = split_at(self.runs(), hang);
+        let mut lines = wrap_spans(&rest, width.saturating_sub(hang));
+        for (i, line) in lines.iter_mut().enumerate().filter(|_| hang > 0) {
+            let lead = match i {
+                0 => head.clone(),
+                _ => vec![source::blank(hang)],
+            };
+            line.spans.splice(0..0, lead);
+        }
+        lines
     }
 
     fn as_any(&self) -> &dyn Any {

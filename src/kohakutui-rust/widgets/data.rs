@@ -2,11 +2,13 @@
 
 use std::any::Any;
 
+use crossterm::event::KeyCode;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_str, upd_usize};
+use super::props::{upd_bool, upd_str, upd_usize};
 use super::text::truncate;
-use super::{Component, Ctx, WidgetError};
+use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
 use crate::text::{display_width, source, theme, wrap_spans};
@@ -81,22 +83,72 @@ impl Component for Kv {
     }
 }
 
-/// Rows under a header; rows are arrays or maps keyed by column key.
-#[derive(Debug, Default)]
+/// One column: its key and header, and whether its cells stand at the right.
+#[derive(Debug, Default, Clone)]
+struct TableColumn {
+    key: String,
+    label: String,
+    right: bool,
+}
+
+/// Rows under a header; rows are arrays or maps keyed by column key. `borders: false` leaves
+/// blanks between the columns. `sortable` makes the header focusable: ←/→ move over the names,
+/// enter or a click emits `select` with the column's key; `sorted` (`{key, desc}`) marks the
+/// column the owner sorted by.
+#[derive(Debug)]
 pub struct Table {
-    columns: Vec<(String, String)>,
+    columns: Vec<TableColumn>,
     rows: Vec<Vec<String>>,
     max_rows: usize,
+    borders: bool,
+    sortable: bool,
+    sorted: Option<(String, bool)>,
+    /// The column name the keys are on.
+    at: usize,
+    /// Where each column was drawn last (clicks map from it).
+    drawn: std::cell::RefCell<Vec<usize>>,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            max_rows: 0,
+            borders: true,
+            sortable: false,
+            sorted: None,
+            at: 0,
+            drawn: Default::default(),
+        }
+    }
 }
 
 impl Table {
+    /// A header with room for the sort mark where it can appear.
+    fn header(&self, column: &TableColumn) -> String {
+        let mark = match &self.sorted {
+            Some((key, desc)) if *key == column.key => [" ▴", " ▾"][usize::from(*desc)],
+            _ if self.sortable => "  ",
+            _ => "",
+        };
+        format!("{}{mark}", column.label)
+    }
+
+    fn pick(&self, out: &mut Vec<Emit>) {
+        if let Some(column) = self.columns.get(self.at) {
+            let value = Value::from(column.key.as_str());
+            out.push(Emit::Select { index: self.at as u32, value });
+        }
+    }
+
     fn row_of(&self, row: &Value) -> Vec<String> {
         match row {
             Value::Array(cells) => cells.iter().map(display).collect(),
             Value::Map(_) => self
                 .columns
                 .iter()
-                .map(|(key, _)| get(row, key).map(display).unwrap_or_default())
+                .map(|c| get(row, &c.key).map(display).unwrap_or_default())
                 .collect(),
             other => vec![display(other)],
         }
@@ -118,9 +170,14 @@ impl Component for Table {
                             Value::Map(_) => {
                                 let key = str_of(c, "key").unwrap_or_default().to_owned();
                                 let label = str_of(c, "label").map_or(key.clone(), str::to_owned);
-                                (key, label)
+                                let right = str_of(c, "align") == Some("right");
+                                TableColumn { key, label, right }
                             }
-                            other => (display(other), display(other)),
+                            other => TableColumn {
+                                key: display(other),
+                                label: display(other),
+                                right: false,
+                            },
                         })
                         .collect()
                 })
@@ -131,7 +188,45 @@ impl Component for Table {
             self.rows = rows.iter().map(|r| self.row_of(r)).collect();
         }
         upd_usize(p, "max_rows", &mut self.max_rows, 0);
+        upd_bool(p, "borders", &mut self.borders, true);
+        upd_bool(p, "sortable", &mut self.sortable, false);
+        if let Some(v) = get(p, "sorted") {
+            let desc = get(v, "desc").and_then(Value::as_bool).unwrap_or(false);
+            self.sorted = str_of(v, "key").map(|key| (key.to_owned(), desc));
+        }
+        self.at = self.at.min(self.columns.len().saturating_sub(1));
         Ok(())
+    }
+
+    fn focusable(&self) -> bool {
+        self.sortable && !self.columns.is_empty()
+    }
+
+    fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
+        let Input::Key { code, .. } = input else {
+            return false;
+        };
+        match code {
+            KeyCode::Left => self.at = self.at.saturating_sub(1),
+            KeyCode::Right => self.at = (self.at + 1).min(self.columns.len().saturating_sub(1)),
+            KeyCode::Enter | KeyCode::Char(' ') => self.pick(out),
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_mouse(&mut self, m: &Mouse, out: &mut Vec<Emit>) -> bool {
+        if !self.sortable || m.act != MouseAct::Click || m.row != 0 {
+            return false;
+        }
+        let at = self
+            .drawn
+            .borrow()
+            .iter()
+            .rposition(|x| *x <= m.col as usize);
+        self.at = at.unwrap_or(0).min(self.columns.len().saturating_sub(1));
+        self.pick(out);
+        true
     }
 
     fn append(&mut self, data: &Value) -> Result<(), WidgetError> {
@@ -148,7 +243,7 @@ impl Component for Table {
         Ok(())
     }
 
-    fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
+    fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
         let ncols = self
             .columns
             .len()
@@ -157,7 +252,12 @@ impl Component for Table {
             return Vec::new();
         }
         let header: Vec<String> = (0..ncols)
-            .map(|i| self.columns.get(i).map(|c| c.1.clone()).unwrap_or_default())
+            .map(|i| {
+                self.columns
+                    .get(i)
+                    .map(|c| self.header(c))
+                    .unwrap_or_default()
+            })
             .collect();
         let skip = match self.max_rows {
             0 => 0,
@@ -178,31 +278,51 @@ impl Component for Table {
             }
             widths[i] -= 1;
         }
-        let render = |cells: &[String], style| {
+        *self.drawn.borrow_mut() = widths
+            .iter()
+            .scan(0, |x, w| Some(std::mem::replace(x, *x + w + 3)))
+            .collect();
+        // `on`: the column whose cell is drawn as the selection
+        let render = |cells: &[String], style: Style, on: Option<usize>| {
             let mut spans = Vec::new();
             for (i, w) in widths.iter().enumerate() {
-                if i > 0 {
-                    spans.extend(source::column_border(theme::muted()));
+                match i {
+                    0 => {}
+                    _ if self.borders => spans.extend(source::column_border(theme::muted())),
+                    _ => spans.push(source::blank(3)),
                 }
                 let cell = truncate(cells.get(i).map(String::as_str).unwrap_or(""), *w);
-                let pad = w.saturating_sub(display_width(&cell));
-                spans.push(Span::styled(cell, style));
-                spans.push(source::blank(pad));
+                let pad = source::blank(w.saturating_sub(display_width(&cell)));
+                let style = match on == Some(i) {
+                    true => style.patch(theme::selection()),
+                    false => style,
+                };
+                let cell = Span::styled(cell, style);
+                match self.columns.get(i).is_some_and(|c| c.right) {
+                    true => spans.extend([pad, cell]),
+                    false => spans.extend([cell, pad]),
+                }
             }
             Line::from(spans)
         };
-        let mut out = vec![render(&header, theme::bold())];
+        let on = (ctx.focused && self.sortable).then_some(self.at);
+        let mut out = vec![render(&header, theme::bold(), on)];
+        let join = if self.borders {
+            "─┼─"
+        } else {
+            "───"
+        };
         let sep = widths
             .iter()
             .map(|w| "─".repeat(*w))
             .collect::<Vec<_>>()
-            .join("─┼─");
+            .join(join);
         out.push(Line::from(Span::styled(sep, source::rule(theme::muted()))));
         if skip > 0 {
             out.push(Line::from(Span::styled(format!("… {skip} earlier rows"), theme::muted())));
         }
         for row in rows {
-            out.push(render(row, Default::default()));
+            out.push(render(row, Style::default(), None));
         }
         out
     }

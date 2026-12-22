@@ -924,7 +924,7 @@ fn tab_reaches_a_control_in_an_open_reply_and_esc_gives_the_keys_back() {
     // the control draws as focused (its key hint) though it sits inside a cell
     let ctx = ctx().with_focus(super::layout::input_target(&m, &vs));
     let rows = texts(&cell_parts(&m, 50, 60, &ctx).all());
-    assert!(rows[0].ends_with("2  ←/→"), "{rows:?}");
+    assert!(rows[0].starts_with("● 2  ━") && rows[0].ends_with("0–9  ←/→"), "{rows:?}");
     press(&mut m, &mut vs, KeyCode::Esc, &mut events);
     assert_eq!(super::layout::input_target(&m, &vs), Some(40), "esc: back to the input");
     assert_eq!(events, vec![Event::Change { id: 51, value: 2.into() }], "no escape action");
@@ -1634,8 +1634,8 @@ fn a_frame_holds_a_form_behind_its_edge() {
         rows[..6],
         [
             "╭─ Settings ───────────────── tab to use",
-            "│  Web search  ○ off",
-            "│  ☐ I agree",
+            "│  Web search  [ ] off",
+            "│  I agree  [ ] off",
             "│  Model  ‹ gpt ›",
             "│  分數  ☆☆☆☆☆",
             "╰─",
@@ -1645,8 +1645,8 @@ fn a_frame_holds_a_form_behind_its_edge() {
     let align = map(vec![("align_labels", true.into())]);
     m.apply(Op::Update { id: 40, props: align }).unwrap();
     let rows = drawn(&m, &mut vs, 40, 8);
-    assert_eq!(rows[1], "│  Web search  ○ off");
-    assert_eq!(rows[2], "│  ☐ I agree");
+    assert_eq!(rows[1], "│  Web search  [ ] off");
+    assert_eq!(rows[2], "│  I agree     [ ] off");
     assert_eq!(rows[3], "│  Model       ‹ gpt ›");
     assert_eq!(rows[4], "│  分數        ☆☆☆☆☆");
 
@@ -1665,7 +1665,7 @@ fn a_frame_holds_a_form_behind_its_edge() {
     assert_eq!(rows[0], "╭─ Settings ────────");
     let long = map(vec![("label", "A label longer than half of it".into())]);
     m.apply(Op::Update { id: 41, props: long }).unwrap();
-    assert_eq!(drawn(&m, &mut vs, 33, 8)[1], "│  A label long…  ● on");
+    assert_eq!(drawn(&m, &mut vs, 33, 8)[1], "│  A label long…  [✓] on");
     for width in 4..60 {
         for row in drawn(&m, &mut vs, width, 8) {
             assert!(crate::text::display_width(&row) <= width as usize, "{width}: {row}");
@@ -1736,6 +1736,6 @@ fn a_label_column_stays_with_the_fields_directly_in_it() {
     create(&mut m, 71, "field", 70, inner("Ce"));
     let rows = drawn(&m, &mut ViewState::new(Mode::Fullscreen), 40, 14).join("\n");
     for label in ["In", "Co", "Ce"] {
-        assert!(rows.contains(&format!("{label}  ○ off")), "{label}:\n{rows}");
+        assert!(rows.contains(&format!("{label}  [ ] off")), "{label}:\n{rows}");
     }
 }

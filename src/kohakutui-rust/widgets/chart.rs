@@ -4,7 +4,8 @@
 //! Each series keeps every value until `max_points`, then halves itself by averaging pairs, so
 //! memory stays bounded while the curve still spans step 1 to now. Rendering buckets the values
 //! into two dot columns per cell and joins neighbouring columns with vertical strokes. A scatter
-//! draws one mark per cell, a heavier one where several points share it.
+//! draws one mark per cell, a heavier one where several points share it. An area
+//! (`mode: "area"`) fills what is under each line, in eighths of a cell.
 //!
 //! `labels` names the places under the plot; `end_labels` writes each series' name and last value
 //! at the end of its line instead of in the legend, while the plot leaves room for them.
@@ -24,6 +25,17 @@ use crate::text::{clip, display_width, source, theme};
 
 /// Braille dot bits for (column 0..2, row 0..4) inside one cell.
 const DOT: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Line,
+    Area,
+    Scatter,
+}
+
+/// A cell filled from below, by eighths.
+const FILL: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
 #[derive(Debug, Default)]
 struct Series {
@@ -123,7 +135,7 @@ pub struct Chart {
     y_min: Option<f64>,
     y_max: Option<f64>,
     series: Vec<Series>,
-    scatter: bool,
+    mode: Mode,
     labels: Vec<String>,
     end_labels: bool,
     colors: Palette,
@@ -147,7 +159,7 @@ impl Default for Chart {
             y_min: None,
             y_max: None,
             series: Vec::new(),
-            scatter: false,
+            mode: Mode::Line,
             labels: Vec::new(),
             end_labels: false,
             colors: Palette::default(),
@@ -169,7 +181,7 @@ impl Chart {
     }
 
     fn push(&mut self, name: &str, data: &Value) -> Result<(), WidgetError> {
-        let scatter = self.scatter;
+        let scatter = self.mode == Mode::Scatter;
         let bad = || WidgetError::BadProp {
             prop: "data",
             reason: match scatter {
@@ -179,7 +191,7 @@ impl Chart {
             .into(),
         };
         let cap = self.max_points;
-        if self.scatter {
+        if scatter {
             let points = &mut self.series_mut(name).points;
             // one [x, y], or a list of them
             let items = data.as_array().ok_or_else(bad)?;
@@ -257,12 +269,14 @@ impl Chart {
     fn y_range(&self) -> Option<(f64, f64)> {
         let lines = self.series.iter().flat_map(|s| s.values.iter().copied());
         let points = self.series.iter().flat_map(|s| s.points.iter());
-        match self.scatter {
-            true => {
+        match self.mode {
+            Mode::Scatter => {
                 let drawn = points.filter(|(x, y)| x.is_finite() && y.is_finite());
                 range(drawn.map(|p| p.1), self.y_min, self.y_max)
             }
-            false => range(lines, self.y_min, self.y_max),
+            // the filled part is read from zero
+            Mode::Area => range(lines.chain([0.0]), self.y_min, self.y_max),
+            Mode::Line => range(lines, self.y_min, self.y_max),
         }
     }
 
@@ -275,7 +289,7 @@ impl Chart {
         (lo, hi): (f64, f64),
     ) -> Vec<(usize, usize, String)> {
         let mut out: Vec<(usize, usize, String)> = Vec::new();
-        if !self.end_labels || self.scatter || self.series.len() > height {
+        if !self.end_labels || self.mode == Mode::Scatter || self.series.len() > height {
             return out;
         }
         for (i, s) in self.series.iter().enumerate() {
@@ -320,6 +334,27 @@ impl Chart {
                     plot.cells[cy][cx] = Some((glyph, si));
                 }
                 prev = Some(y);
+            }
+        }
+    }
+
+    /// Fills what is under each series, the highest one first, so a lower one stays in sight.
+    fn draw_areas(&self, plot: &mut Plot, y_range: (f64, f64)) {
+        let mut order: Vec<usize> = (0..self.series.len()).collect();
+        let height = |i: &usize| mean(&self.series[*i].values);
+        order.sort_by(|a, b| height(b).total_cmp(&height(a)));
+        let eighths = plot.height * 8;
+        for si in order {
+            let values = Self::columns(&self.series[si].values, plot.width);
+            for (x, v) in values.into_iter().enumerate() {
+                let Some(v) = v else { continue };
+                let filled = eighths - row_of(v, y_range, eighths);
+                for (row, cells) in plot.cells.iter_mut().rev().enumerate() {
+                    let here = filled.saturating_sub(row * 8).min(8);
+                    if here > 0 {
+                        cells[x] = Some((FILL[here - 1], si));
+                    }
+                }
             }
         }
     }
@@ -420,7 +455,11 @@ impl Component for Chart {
         upd_opt_num(p, "y_min", &mut self.y_min);
         upd_opt_num(p, "y_max", &mut self.y_max);
         if let Some(v) = get(p, "mode") {
-            self.scatter = v.as_str() == Some("scatter");
+            self.mode = match v.as_str() {
+                Some("scatter") => Mode::Scatter,
+                Some("area") => Mode::Area,
+                _ => Mode::Line,
+            };
         }
         upd_strings(p, "labels", &mut self.labels);
         upd_bool(p, "end_labels", &mut self.end_labels, false);
@@ -465,13 +504,12 @@ impl Component for Chart {
         let ends_w = ends.iter().map(|(_, _, t)| display_width(t) + 1).max();
         let plot_w = room - ends_w.unwrap_or(0);
         let mut plot = Plot { width: plot_w, height, cells: vec![vec![None; plot_w]; height] };
-        let x_range = match self.scatter {
-            true => Some(self.draw_points(&mut plot, (lo, hi))),
-            false => {
-                self.draw_lines(&mut plot, (lo, hi));
-                None
-            }
-        };
+        let mut x_range = None;
+        match self.mode {
+            Mode::Scatter => x_range = Some(self.draw_points(&mut plot, (lo, hi))),
+            Mode::Area => self.draw_areas(&mut plot, (lo, hi)),
+            Mode::Line => self.draw_lines(&mut plot, (lo, hi)),
+        }
 
         let mut out = vec![self.header(width, ends.is_empty())];
         for (row, cells) in plot.cells.iter().enumerate() {
