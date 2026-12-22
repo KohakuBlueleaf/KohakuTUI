@@ -43,8 +43,9 @@ the same names.
 
 ## Layers
 
-`surface` is one step from the page, `raised` one step further. Used as `background`, they
-separate areas by tone instead of rules:
+`surface` is one step from the page, `raised` one step further (the "↓ N more" mark over a
+scrolled transcript is on it). Used as `background`, they separate areas by tone instead of
+rules:
 
 ```python
 app.panels.add(Pane(side="left", title="Agents", background="surface"))

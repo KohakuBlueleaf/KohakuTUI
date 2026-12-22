@@ -637,6 +637,13 @@ fn ctrl_home_and_ctrl_end_jump_the_full_screen_transcript_past_a_focused_input()
     let top = draw(&m, &mut vs);
     assert!(top.contains("line 0") && top.contains("ctrl+end"), "{top}");
     assert!(vs.scroll > 0);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
+    fullscreen(&m, &mut vs, &mut buf, &c);
+    let selected = crate::text::theme::selection_bg().bg.unwrap();
+    assert!(
+        buf.content().iter().all(|cell| cell.bg != selected),
+        "the keys are in the input"
+    );
 
     handle_input(&mut m, &mut vs, key(KeyCode::End, ctrl), &mut events);
     let bottom = draw(&m, &mut vs);

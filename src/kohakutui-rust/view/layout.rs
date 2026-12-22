@@ -664,7 +664,9 @@ pub fn fullscreen(
         } else {
             format!(" ↓ {} more · ctrl+end ", vs.scroll)
         };
-        let note = Line::from(Span::styled(text, theme::selection()));
+        // a mark, not a selection: the keys are elsewhere
+        let style = theme::accent().add_modifier(Modifier::BOLD);
+        let note = Line::from(Span::styled(text, theme::layer("raised").patch(style)));
         // on the top row instead when the bottom one holds the navigated header
         let bottom = main.y + main_h - 1;
         let covers = vs
