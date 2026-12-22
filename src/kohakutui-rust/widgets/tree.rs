@@ -247,10 +247,15 @@ impl Component for Tree {
             .map(|(i, r)| {
                 let at = start + i;
                 let mut line = self.row_line(r, at == self.cursor, ctx.focused, width as usize);
-                if at == self.cursor && ctx.focused {
-                    line = line.style(theme::selection());
-                } else if at == self.cursor {
-                    line = line.style(theme::inked(theme::current_row()));
+                if at == self.cursor {
+                    let style = match ctx.focused {
+                        true => theme::selection(),
+                        false => theme::inked(theme::current_row()),
+                    };
+                    // on its own text: what a container draws before it is not of the row
+                    for span in &mut line.spans {
+                        span.style = style.patch(span.style);
+                    }
                 }
                 line
             })

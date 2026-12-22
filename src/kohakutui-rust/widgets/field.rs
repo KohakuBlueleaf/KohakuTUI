@@ -27,6 +27,9 @@ use crate::proto::Value;
 use crate::text::{clip, display_width, theme};
 
 const SLIDER_CELLS: usize = 20;
+/// The most columns of the box a text and a date are written in.
+const TEXT_BOX: usize = 60;
+const DATE_BOX: usize = 12;
 /// Columns between a label and its control.
 const GAP: usize = 2;
 /// Echoes kept to recognise: values emitted but not yet echoed back.
@@ -369,12 +372,12 @@ impl Component for Field {
                 .map(|s| display_width(&s.content))
                 .sum::<usize>();
             // the box leaves room for the key hint drawn after it while focused
-            let hint = if focused {
-                display_width(self.control.hint()) + 2
-            } else {
-                0
+            let hint = display_width(self.control.hint()) + 2;
+            let widest = match self.control {
+                Control::Date => DATE_BOX,
+                _ => TEXT_BOX,
             };
-            let room = w.saturating_sub(used + 2 + hint).clamp(4, 60);
+            let room = w.saturating_sub(used + 2 + hint).clamp(4, widest);
             // where text can be typed: a box one layer up, or in brackets without layers
             let layer = theme::inked(theme::layer("raised"));
             let ends = match layer.bg {

@@ -975,6 +975,30 @@ fn what_can_be_typed_into_and_the_open_tab_stand_on_a_layer_not_the_selection() 
 }
 
 #[test]
+fn a_text_box_keeps_its_width_when_it_takes_the_keys_and_a_date_is_a_short_one() {
+    let raised = crate::text::theme::layer("raised").bg;
+    let width = |control: &str, focused: bool| {
+        let field = build("field", &map(vec![("control", control.into())])).unwrap();
+        let line = field.lines(50, &ctx().focused(focused)).remove(0);
+        let boxed = line.spans.iter().filter(|s| s.style.bg == raised);
+        boxed.map(|s| display_width(&s.content)).sum::<usize>()
+    };
+    assert_eq!(width("text", false), width("text", true));
+    assert_eq!((width("date", false), width("date", true)), (14, 14));
+}
+
+#[test]
+fn the_current_row_of_a_tree_is_marked_on_its_own_text() {
+    let items = Value::Array(vec!["a".into(), "b".into()]);
+    let tree = build("tree", &map(vec![("items", items)])).unwrap();
+    for focused in [true, false] {
+        let line = tree.lines(20, &ctx().focused(focused)).remove(0);
+        assert_eq!(line.style.bg, None, "an edge before it stays as it is");
+        assert!(line.spans.iter().any(|s| s.style.bg.is_some()) || !focused, "{line:?}");
+    }
+}
+
+#[test]
 fn a_button_takes_a_tone_and_its_segments_a_separator() {
     let segments = Value::Array(vec!["[ a ]".into(), "[ b ]".into()]);
     let props = map(vec![
