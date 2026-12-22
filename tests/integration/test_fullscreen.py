@@ -252,7 +252,7 @@ class TestFullscreen:
             app.inject({"key": "tab"})
             until(app, lambda: any("Save it" in line for line in app.screen()))
 
-    def test_selected_text_is_copied_as_source_and_keeps_ctrl_c_and_esc(self):
+    def test_selected_text_is_copied_as_source_and_takes_one_ctrl_c_or_esc(self):
         source = "Some prose that wraps at this width.\n\n```python\nif x:\n\treturn 1\n```"
         with App(
             backend="test", size=(30, 14), interrupt="event", mode="fullscreen"
@@ -271,11 +271,13 @@ class TestFullscreen:
             assert seen == [("copy", {"text": text, "to": "clipboard"})]
             until(app, lambda: f"copied {len(text)} characters" in _screen(app))
 
+            # ctrl+c copies once more and ends the selection; the next one interrupts
             app.inject({"key": "ctrl+c"})
             until(app, lambda: len(seen) == 2)
-            app.inject({"key": "esc"}, {"key": "ctrl+c"})
+            app.inject({"key": "ctrl+c"})
             until(app, lambda: len(seen) == 3)
             assert [k for k, _ in seen] == ["copy", "copy", "interrupt"]
+            assert seen[1][1]["text"] == text
 
             # a dialog: its text can be taken without answering it
             answers: list[object] = []

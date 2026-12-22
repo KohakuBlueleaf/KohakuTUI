@@ -107,6 +107,8 @@ pub(crate) struct Selection {
     follow: bool,
     /// The next frame reads the text out.
     copy: bool,
+    /// That copy was the last thing asked of it: it ends with the next frame.
+    ending: bool,
 }
 
 impl Selection {
@@ -170,7 +172,7 @@ fn drawn(vs: &ViewState, surface: Surface) -> Option<&Drawn> {
 
 /// Whether text is selected (a press alone selects nothing).
 pub(crate) fn active(vs: &ViewState) -> bool {
-    vs.selection.is_some_and(|s| s.visible())
+    vs.selection.is_some_and(|s| s.visible() && !s.ending)
 }
 
 /// Whether the surface the selection is in was drawn on this frame (true without one).
@@ -179,10 +181,10 @@ pub(crate) fn drawn_now(vs: &ViewState) -> bool {
         .is_none_or(|s| vs.surfaces.iter().any(|d| d.surface == s.surface))
 }
 
-/// Asks the next frame to copy the selected text again.
-pub(crate) fn copy_again(vs: &mut ViewState) {
+/// Asks the next frame to copy the selected text again, and ends the selection.
+pub(crate) fn copy_and_end(vs: &mut ViewState) {
     if let Some(sel) = vs.selection.as_mut() {
-        sel.copy = true;
+        (sel.held, sel.copy, sel.ending) = (false, true, true);
     }
 }
 
@@ -313,6 +315,7 @@ fn press(m: &mut Model, vs: &mut ViewState, at: (u16, u16), events: &mut Vec<Eve
         moved: false,
         follow: false,
         copy: false,
+        ending: false,
     });
     vs.last_click = Some(LastClick { at, since: now, count, used: false });
     if count > 1 {
@@ -467,7 +470,7 @@ pub(crate) fn cover(vs: &mut ViewState, main: Rect, y: u16, buf: &mut Buffer) {
     }
 }
 
-/// Draws `sel`; None when what it covered is gone.
+/// Draws `sel`; None when it ended, or what it covered is gone.
 fn draw(
     mut sel: Selection,
     hit: &Drawn,
@@ -488,6 +491,21 @@ fn draw(
     }
     let range = covered(lines, anchor, head, sel.unit);
 
+    if std::mem::take(&mut sel.copy) {
+        let rows: Vec<Row> = lines[range.first..=range.last]
+            .iter()
+            .map(Row::read)
+            .collect();
+        let text = source::text(&rows, range.from, range.to);
+        if text.trim().is_empty() {
+            return None;
+        }
+        *copied = Some(text);
+    }
+    if sel.ending {
+        return None;
+    }
+
     let shown = hit.top..(hit.top + usize::from(hit.area.height)).min(lines.len());
     for i in shown {
         let Some((from, to)) = range.columns(i) else {
@@ -500,18 +518,6 @@ fn draw(
                 cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
             }
         }
-    }
-
-    if std::mem::take(&mut sel.copy) {
-        let rows: Vec<Row> = lines[range.first..=range.last]
-            .iter()
-            .map(Row::read)
-            .collect();
-        let text = source::text(&rows, range.from, range.to);
-        if text.trim().is_empty() {
-            return None;
-        }
-        *copied = Some(text);
     }
     Some(sel)
 }

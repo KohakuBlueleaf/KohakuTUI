@@ -136,7 +136,7 @@ answer = app.run_dialog(ktui.Scroll(
 | pgup/pgdn, ctrl+home/ctrl+end | scroll the full-screen transcript, jump to its top or back to following its end |
 | ctrl+↑ (full screen) | keyboard navigation over foldable headers: ↑↓ or j/k move, enter or space toggle, esc leaves |
 | mouse (full screen) | wheel scrolls (a scroll box under the pointer first), click toggles a header, hover highlights it, drag, double- and triple-click select and copy (a click acts on release) |
-| `ctrl+c` / `esc` with text selected (full screen) | copies it again / ends the selection |
+| `ctrl+c` / `esc` with text selected (full screen) | copies it once more and ends the selection / only ends it |
 | F6 / shift+F6 (full screen) | move the keys to the next / previous area: document, head row, panes, bottom |
 | esc / click on the input (full screen) | with the keys in the head row or a pane, gives them back to the input |
 | alt+←/→ (full screen, keys in a pane) | move that pane's divider |

@@ -227,7 +227,7 @@ fn a_double_click_takes_a_word_over_its_wrap_and_a_triple_click_the_line() {
 }
 
 #[test]
-fn a_selection_takes_ctrl_c_and_esc_until_it_ends() {
+fn a_selection_takes_one_ctrl_c_or_esc_and_ends() {
     let mut ui = Ui::rows(3, 30, 10);
     let ctrl_c = (KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(matches!(ui.key(ctrl_c.0, ctrl_c.1), Outcome::Interrupt));
@@ -235,10 +235,31 @@ fn a_selection_takes_ctrl_c_and_esc_until_it_ends() {
     ui.drag("row 01", "row 01");
     assert!(matches!(ui.key(ctrl_c.0, ctrl_c.1), Outcome::Redraw), "copies, not stops");
     assert_eq!(ui.copied(), "row 01");
-    assert_eq!(ui.marked(), ["row 01"], "and stays");
+    assert!(ui.marked().is_empty(), "and ends it");
+    assert!(matches!(ui.key(ctrl_c.0, ctrl_c.1), Outcome::Interrupt), "the next one stops");
+    assert!(ui.vs.copied.is_none());
+
+    // two presses before a frame: the first copies, the second is not lost
+    ui.drag("row 02", "row 02");
+    let press = Input::Key { code: ctrl_c.0, mods: ctrl_c.1, at: Instant::now() };
+    let mut send = || handle_input(&mut ui.m, &mut ui.vs, press.clone(), &mut ui.events);
+    assert!(matches!((send(), send()), (Outcome::Redraw, Outcome::Interrupt)));
+    ui.draw();
+    assert_eq!(ui.copied(), "row 02");
+
+    // with the button still down: letting go copies nothing more
+    let (from, to) = (ui.find("row 00"), ui.find("row 01"));
+    ui.mouse(MouseEventKind::Down(LEFT), from);
+    ui.mouse(MouseEventKind::Drag(LEFT), to);
+    assert!(matches!(ui.key(ctrl_c.0, ctrl_c.1), Outcome::Redraw));
+    ui.copied();
+    ui.mouse(MouseEventKind::Up(LEFT), to);
+    assert!(ui.vs.copied.is_none() && ui.marked().is_empty());
+
+    ui.drag("row 01", "row 01");
     ui.key(KeyCode::Esc, KeyModifiers::NONE);
     assert!(ui.marked().is_empty() && ui.events.is_empty(), "esc only ends it");
-    assert!(matches!(ui.key(ctrl_c.0, ctrl_c.1), Outcome::Interrupt));
+    assert!(ui.vs.copied.is_none());
 
     ui.drag("row 01", "row 02");
     let at = ui.find("row 00");

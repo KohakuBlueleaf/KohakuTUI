@@ -134,7 +134,8 @@ tool calls and background tasks under the input.</td>
   rows, pickers (filter, sections, multi-select, options), prompts (also secret input),
   confirmations, cards.
 - **Full screen**: wheel scrolling, clickable and keyboard-navigable folds, hover, drag, double-
-  and triple-click to select and copy source text, a side panel.
+  and triple-click to select and copy source text (while text is selected, ctrl+c copies it
+  and ends the selection; the next ctrl+c interrupts), a side panel.
 - **Themes**: eight schemes (`kohaku-dark`, `kohaku-light`, `tokyo-night`, `solarized-*`,
   `colorblind-*`, `terminal`), truecolor with a 256-colour fallback, switchable at runtime.
 - **Capture**: `print` and `logging` output goes into the transcript instead of tearing the

@@ -1,7 +1,9 @@
-//! Key routing (design §7.1): ctrl+c (copies while text is selected) and bound chords first, then the answer key (it opens the
+//! Key routing (design §7.1): ctrl+c and bound chords first, then the answer key (it opens the
 //! oldest held dialog; nothing else reaches one), then the top overlay (esc closes it, or holds
 //! it again), then the focused input, then the built-in keys (mode toggle, scrolling, focus
 //! cycling).
+//! While text is selected, ctrl+c copies it and esc does not; both end the selection and do
+//! nothing else, so the next ctrl+c interrupts.
 //! A character or paste the dialog does not take goes to the page's input instead, which keeps
 //! the keys until a submit, tab or esc there hands them back to the dialog.
 //! Mouse events exist only in full screen: the wheel scrolls, a click opens a folded cell.
@@ -44,10 +46,10 @@ pub fn handle_input(
 
     if let Input::Key { code, mods, .. } = &input {
         let (code, mods) = (*code, *mods);
-        // selected text takes ctrl+c (copy) and esc (deselect) before anything else does
+        // selected text takes one ctrl+c (copy) or esc before anything else does; both end it
         if code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL) {
             if select::active(vs) {
-                select::copy_again(vs);
+                select::copy_and_end(vs);
                 return Outcome::Redraw;
             }
             return Outcome::Interrupt;

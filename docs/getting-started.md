@@ -72,8 +72,8 @@ select and copy).
 In full screen a drag selects text and copies it on release; a double-click takes a word (a path
 or URL counts as one), a triple-click the line, and holding the last press extends the selection
 by words or lines. Dragging past the top or bottom of the transcript or a pane scrolls it. The
-selection stays while text streams in; `ctrl+c` copies it again instead of interrupting, `esc` or
-a click ends it. It keeps to the area it started in: the transcript, a pane, the input or a dialog.
+selection stays while text streams in, until `ctrl+c` (which copies it once more), `esc` or a click
+ends it; the next `ctrl+c` interrupts as always. It keeps to the area it started in: the transcript, a pane, the input or a dialog.
 
 What is copied is the source text: wrapped lines are joined, and icons, gutters, borders and
 padding are left out. List items copy with `-`, tabs as tabs, table columns separated by tabs. Text
