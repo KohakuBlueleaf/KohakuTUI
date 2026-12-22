@@ -19,7 +19,7 @@ use ratatui::text::Line;
 use crate::proto::{Level, Mode, NodeId};
 
 pub use chord::Chord;
-pub use flush::{flush_all, take_flushable};
+pub use flush::{flush_all, take_flushable, Backlog};
 pub use input::{handle_input, handle_mouse, Outcome};
 pub use layout::{fullscreen, hover_link, inline, input_target, link_hits, Screen};
 
@@ -83,6 +83,10 @@ pub struct ViewState {
     /// The open dialog the user typed away from: keys go to the input until a submit, tab or
     /// esc there hands them back.
     pub overlay_blur: Option<NodeId>,
+    /// The key that opens the oldest held dialog, and its name as shown.
+    pub answer_key: Option<(Chord, String)>,
+    /// The held dialog the announcement offers, and since when.
+    pub(crate) offered: Option<(NodeId, Instant)>,
     /// Where the top overlay's content was last drawn: (overlay, row, col, width, height).
     pub(crate) overlay_hit: Option<(NodeId, i32, u16, u16, u16)>,
     /// The top overlay when last seen; a change clears `overlay_blur`.
@@ -226,6 +230,8 @@ impl ViewState {
             toasts: Vec::new(),
             expand_all: false,
             overlay_blur: None,
+            answer_key: Chord::parse("f2").map(|c| (c, "f2".to_owned())),
+            offered: None,
             overlay_hit: None,
             seen_top: None,
             hits: Vec::new(),
@@ -265,6 +271,14 @@ impl ViewState {
         if top != self.seen_top {
             self.seen_top = top;
             self.overlay_blur = None;
+        }
+    }
+
+    /// Notes which held dialog the frame being drawn at `now` offers.
+    pub(crate) fn track_held(&mut self, m: &crate::model::Model, now: Instant) {
+        let next = m.held().next();
+        if next != self.offered.map(|(id, _)| id) {
+            self.offered = next.map(|id| (id, now));
         }
     }
 

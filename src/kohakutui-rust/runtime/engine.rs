@@ -13,7 +13,7 @@ use crate::model::{Model, OVERLAYS};
 use crate::proto::{Event, Mode, Op, Value};
 use crate::term::{install_panic_hook, Term};
 use crate::text::clip;
-use crate::view::{self, Chord, Outcome, Toast, ViewState};
+use crate::view::{self, Backlog, Chord, Outcome, Toast, ViewState};
 use crate::widgets::{Ctx, Input};
 
 /// How often animated components (spinners, elapsed time) redraw.
@@ -91,6 +91,9 @@ struct Engine {
     virt: Instant,
     /// Inline: lines for scrollback that belong to no node (a document switch's divider).
     notes: Vec<String>,
+    /// The next inline flush is a catch-up (the transcript is shown inline again), so
+    /// `Config::backlog` bounds it.
+    catching_up: bool,
     /// Shared with the input thread: set while the terminal is suspended for another program.
     paused: Arc<AtomicBool>,
     /// Suspended: Some(whether full screen was on). Nothing is drawn meanwhile.
@@ -101,13 +104,16 @@ impl Engine {
     fn new(cfg: Config, term: Term, tx: Sender<Outbound>) -> Engine {
         let now = Instant::now();
         let fps = cfg.max_fps.clamp(1, 240);
+        let mut vs = ViewState::new(Mode::Inline);
+        vs.answer_key = Chord::parse(&cfg.answer_key).map(|c| (c, cfg.answer_key.clone()));
         Engine {
-            vs: ViewState::new(Mode::Inline),
+            vs,
             frame: Duration::from_secs(1) / fps,
             cfg,
             term,
             model: Model::new(),
             notes: Vec::new(),
+            catching_up: false,
             paused: Arc::new(AtomicBool::new(false)),
             suspended: None,
             tx,
@@ -320,6 +326,7 @@ impl Engine {
                     if let Some(n) = note.filter(|_| self.vs.mode == Mode::Inline) {
                         self.notes.push(n);
                     }
+                    self.catching_up = true;
                     self.vs.switch_doc(&self.model);
                     if top && !seen {
                         // the layout clamps this to the top of the document
@@ -386,6 +393,7 @@ impl Engine {
         self.vs.scroll = 0;
         self.expand_return = false;
         if mode == Mode::Inline {
+            self.catching_up = true;
             self.vs.expand_all = false;
         }
         self.dirty = true;
@@ -511,6 +519,7 @@ impl Engine {
 
     fn try_draw(&mut self) -> std::io::Result<()> {
         self.vs.track_overlay(self.model.top_overlay());
+        self.vs.track_held(&self.model, Instant::now());
         let focus = view::input_target(&self.model, &self.vs);
         let ctx = Ctx::new(Instant::now(), self.epoch).with_focus(focus);
         let (cols, rows) = self.term.size();
@@ -523,7 +532,9 @@ impl Engine {
                 .into_iter()
                 .map(|n| ratatui::text::Line::styled(n, crate::text::theme::muted()))
                 .collect();
-            lines.extend(view::take_flushable(&mut self.model, cols, &ctx));
+            let backlog = self.backlog().filter(|_| self.catching_up);
+            self.catching_up = false;
+            lines.extend(view::take_flushable(&mut self.model, cols, &ctx, backlog.as_ref()));
             let lines: Vec<_> = lines.into_iter().map(|l| clip(l, cols as usize)).collect();
             self.term.insert_history(&lines)?;
         }
@@ -589,12 +600,18 @@ impl Engine {
         Ok(())
     }
 
-    /// Writes every remaining transcript line to scrollback and restores the terminal.
+    fn backlog(&self) -> Option<Backlog> {
+        let lines = self.cfg.backlog.filter(|_| !self.term.is_plain())?;
+        Some(Backlog { lines, note: self.cfg.backlog_note.clone() })
+    }
+
+    /// Writes the remaining transcript lines to scrollback and restores the terminal.
     fn shutdown(&mut self) {
         let ctx = Ctx::new(Instant::now(), self.epoch);
         let (cols, _) = self.term.size();
         let _ = self.term.leave_fullscreen();
-        let lines = view::flush_all(&mut self.model, cols, &ctx);
+        let backlog = self.backlog();
+        let lines = view::flush_all(&mut self.model, cols, &ctx, backlog.as_ref());
         let lines: Vec<_> = lines.into_iter().map(|l| clip(l, cols as usize)).collect();
         let _ = self.term.begin_frame();
         let _ = self.term.insert_history(&lines);

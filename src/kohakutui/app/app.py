@@ -36,6 +36,11 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     ``"auto"`` (OSC 8 hyperlinks on a terminal, ``text (url)`` on plain output), ``"osc8"`` or
     ``"text"`` (for terminals that drop OSC 8). With ``open_links``, a link clicked in full
     screen (a ``link`` event) opens in the browser: http, https and mailto only.
+
+    ``answer_key`` opens the oldest dialog that arrived unasked (``run_dialog(grab=False)``).
+    ``backlog`` bounds what is written at once when the transcript is shown inline again (from
+    full screen, or another document) and at the stop: the newest cells, about that many lines,
+    under ``backlog_note`` (``{n}``: how many were left out). None writes everything.
     """
 
     def __init__(
@@ -49,6 +54,9 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         theme: str | None = None,
         links: str = "auto",
         open_links: bool = True,
+        answer_key: str = "f2",
+        backlog: int | None = None,
+        backlog_note: str | None = None,
     ):
         if interrupt == "auto":
             interrupt = "signal" if os.name == "posix" else "raise"
@@ -59,6 +67,9 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
             interrupt=interrupt,
             max_fps=max_fps,
             links=links,
+            answer_key=answer_key,
+            backlog=backlog,
+            backlog_note=backlog_note,
         )
         self._init_core_state(
             session, raise_on_interrupt=interrupt == "raise", open_links=open_links

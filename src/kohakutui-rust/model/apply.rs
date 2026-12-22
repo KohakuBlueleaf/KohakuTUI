@@ -104,6 +104,7 @@ impl Model {
                 self.bump(id);
                 Ok(id)
             }
+            Op::Hold { id } => self.hold(id),
             Op::Focus { .. } => Err(ModelError::NotTreeOp("focus")),
             Op::SetMode { .. } => Err(ModelError::NotTreeOp("set_mode")),
             Op::Bind { .. } | Op::Unbind { .. } => Err(ModelError::NotTreeOp("bind")),
@@ -166,8 +167,53 @@ impl Model {
         Ok(())
     }
 
-    /// The overlay that takes input: the last child of the overlay region.
+    /// The overlay that takes input: the last child of the overlay region that is not held.
     pub fn top_overlay(&self) -> Option<NodeId> {
-        self.children(OVERLAYS).last().copied()
+        self.children(OVERLAYS)
+            .iter()
+            .rfind(|id| !self.held.contains(&(**id, true)))
+            .copied()
+    }
+
+    /// Holds overlay `id`: it takes no input until `answer_held`.
+    fn hold(&mut self, id: NodeId) -> Result<NodeId, ModelError> {
+        if !self.contains(id) {
+            return Err(ModelError::Unknown(id));
+        }
+        if !self.children(OVERLAYS).contains(&id) {
+            return Err(ModelError::NotOverlay(id));
+        }
+        if !self.held.iter().any(|(h, _)| *h == id) {
+            self.held.push((id, true));
+        }
+        Ok(id)
+    }
+
+    /// The overlays still waiting for the answer key, oldest first.
+    pub fn held(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.held
+            .iter()
+            .filter(|(_, waiting)| *waiting)
+            .map(|(id, _)| *id)
+    }
+
+    /// Lets a held overlay take input, over the others.
+    pub(crate) fn answer_held(&mut self, id: NodeId) {
+        if let Some(h) = self.held.iter_mut().find(|(h, _)| *h == id) {
+            h.1 = false;
+            self.detach(id);
+            self.attach(id, OVERLAYS, None);
+        }
+    }
+
+    /// Holds an overlay again that `answer_held` opened, behind the others; false for one that
+    /// was never held.
+    pub(crate) fn hold_again(&mut self, id: NodeId) -> bool {
+        let Some(at) = self.held.iter().position(|(h, _)| *h == id) else {
+            return false;
+        };
+        self.held.remove(at);
+        self.held.push((id, true));
+        true
     }
 }

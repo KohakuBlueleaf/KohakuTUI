@@ -8,11 +8,61 @@ use ratatui::text::Line;
 use super::render::{cell_parts, node_lines, separator};
 use crate::model::{FlushState, Model};
 use crate::proto::NodeId;
+use crate::text::theme;
 use crate::widgets::{Cell, Ctx};
 
+/// Bounds one flush: at most `lines` lines of whole cells, the newest; `note` (`{n}`: how many)
+/// stands for the cells left out.
+#[derive(Debug, Clone)]
+pub struct Backlog {
+    pub lines: usize,
+    pub note: String,
+}
+
+/// Marks the oldest unwritten cells as written when the ones ready to flush (`all`: every one)
+/// exceed the backlog, without laying them out; returns the line that stands for them. The
+/// newest cell is kept however long it is, unless the backlog is 0.
+fn leave_out(
+    m: &mut Model,
+    width: u16,
+    ctx: &Ctx,
+    backlog: Option<&Backlog>,
+    all: bool,
+) -> Option<Line<'static>> {
+    let backlog = backlog?;
+    let ready: Vec<NodeId> = m
+        .children(m.doc())
+        .iter()
+        .copied()
+        .filter(|id| m.flush_state(*id).is_none())
+        .take_while(|id| all || m.node(*id).is_some_and(|n| n.sealed))
+        .collect();
+    let (mut kept, mut used) = (0, 0);
+    for &id in ready.iter().rev() {
+        let mut sink = None;
+        used += separator(m, id).len() + node_lines(m, id, width, ctx, None, &mut sink).len();
+        if used > backlog.lines && (kept > 0 || backlog.lines == 0) {
+            break;
+        }
+        kept += 1;
+    }
+    let older = &ready[..ready.len() - kept];
+    for &id in older {
+        m.set_flush(id, FlushState::Full);
+    }
+    let note = backlog.note.replace("{n}", &older.len().to_string());
+    (!older.is_empty()).then(|| Line::styled(note, theme::muted()))
+}
+
 /// Takes every line that became final since the last call, advancing flush state.
-pub fn take_flushable(m: &mut Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
+pub fn take_flushable(
+    m: &mut Model,
+    width: u16,
+    ctx: &Ctx,
+    backlog: Option<&Backlog>,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
+    let mut note = leave_out(m, width, ctx, backlog, false);
     // only the shown document reaches scrollback; another one flushes when it is shown
     let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
 
@@ -20,6 +70,9 @@ pub fn take_flushable(m: &mut Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>
         let state = m.flush_state(id);
         if state == Some(FlushState::Full) {
             continue;
+        }
+        if state.is_none() {
+            out.extend(note.take());
         }
         let sealed = m.node(id).is_some_and(|n| n.sealed);
         let is_cell = m.comp_as::<Cell>(id).is_some();
@@ -77,12 +130,19 @@ pub fn take_flushable(m: &mut Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>
             (Some(FlushState::Full), _) => unreachable!("full cells are skipped above"),
         }
     }
+    out.extend(note);
     out
 }
 
 /// Takes every remaining transcript line as if each cell had sealed, for shutdown.
-pub fn flush_all(m: &mut Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
+pub fn flush_all(
+    m: &mut Model,
+    width: u16,
+    ctx: &Ctx,
+    backlog: Option<&Backlog>,
+) -> Vec<Line<'static>> {
     let mut out = Vec::new();
+    let mut note = leave_out(m, width, ctx, backlog, true);
     let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
 
     for id in cells {
@@ -101,6 +161,7 @@ pub fn flush_all(m: &mut Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
                 out.extend(parts.trailer);
             }
             None => {
+                out.extend(note.take());
                 out.extend(separator(m, id));
                 let mut sink = None;
                 out.extend(node_lines(m, id, width, ctx, None, &mut sink));

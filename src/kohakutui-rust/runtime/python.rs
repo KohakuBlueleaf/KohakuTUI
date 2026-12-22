@@ -51,7 +51,8 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto"))]
+    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", backlog=None, backlog_note=None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         backend: &str,
         mode: &str,
@@ -59,7 +60,13 @@ impl PySession {
         interrupt: &str,
         max_fps: u32,
         links: &str,
+        answer_key: &str,
+        backlog: Option<usize>,
+        backlog_note: Option<String>,
     ) -> PyResult<Self> {
+        if Chord::parse(answer_key).is_none() {
+            return Err(PyValueError::new_err(format!("unknown key {answer_key:?}")));
+        }
         let links = match links {
             "auto" | "osc8" => true,
             "text" => false,
@@ -83,7 +90,17 @@ impl PySession {
             "exit" => Interrupt::Exit,
             other => return Err(PyValueError::new_err(format!("unknown interrupt {other:?}"))),
         };
-        let cfg = Config { backend, mode, interrupt, max_fps, links };
+        let defaults = Config::default();
+        let cfg = Config {
+            backend,
+            mode,
+            interrupt,
+            max_fps,
+            links,
+            answer_key: answer_key.to_owned(),
+            backlog,
+            backlog_note: backlog_note.unwrap_or(defaults.backlog_note),
+        };
         Ok(PySession { cfg: Mutex::new(Some(cfg)), session: Mutex::new(None), screen })
     }
 

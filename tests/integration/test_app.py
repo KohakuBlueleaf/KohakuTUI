@@ -5,6 +5,7 @@ emulated terminal.
 """
 
 import sys
+import time
 import asyncio
 import logging
 import threading
@@ -203,6 +204,90 @@ class TestApp:
         app.inject({"key": "right"}, {"key": "enter"})
         t.join(3)
         assert answer == {"v": "no"}
+
+    def test_a_dialog_nobody_asked_for_waits_for_the_answer_key(self, app: App):
+        """Announced while the user types: no key of theirs answers it, the draft stays."""
+        app.bottom.add(Composer())
+        sent = []
+        app.on("submit")(lambda ev: sent.append(ev.value))
+        answers = {}
+
+        def ask(name: str) -> threading.Thread:
+            spec = Card(
+                title=f"Allow {name}?",
+                actions=["allow", "deny"],
+                default="deny",
+                dock="input",
+            )
+            run = lambda: answers.update({name: app.run_dialog(spec, 20, grab=False)})
+            thread = threading.Thread(target=run)
+            thread.start()
+            return thread
+
+        app.inject({"text": "half a"})
+        first = ask("one")
+        until(app, lambda: "Allow one?" in "\n".join(app.screen()))
+        app.inject({"text": " 1y"}, {"paste": "2"}, {"key": "enter"}, {"text": "draft"})
+        until(app, lambda: sent == ["half a 1y2"])
+        assert answers == {} and "! 1 waiting · f2 to answer" in app.screen()
+
+        second = ask("two")
+        until(app, lambda: any("2 waiting" in line for line in app.screen()))
+        time.sleep(0.5)
+        app.inject({"key": "f2"}, {"key": "enter"})
+        until(app, lambda: answers == {"one": "deny"})
+        # the second one is announced; the same keys again, too soon, open and answer nothing
+        app.inject({"key": "f2"}, {"text": "!"})
+        until(app, lambda: any("draft!" in line for line in app.screen()))
+        time.sleep(0.5)
+        app.inject({"key": "f2"}, {"key": "left"}, {"key": "enter"})
+        until(app, lambda: answers == {"one": "deny", "two": "allow"})
+        until(app, lambda: any("draft!" in line for line in app.screen()))
+        first.join(5)
+        second.join(5)
+
+    def test_a_backlog_bounds_what_reaches_scrollback_at_once(self):
+        """Back from full screen, on another document and at the stop: the newest cells under
+        the note; what is written while inline is not touched."""
+
+        def fill(doc, name: str, count: int) -> None:
+            with app.batch():
+                for i in range(count):
+                    cell = Cell(role="assistant", children=[Text(f"{name} {i}.")])
+                    doc.add(cell).seal()
+
+        def seen() -> str:
+            return "\n".join(app.history())
+
+        app = App(
+            backend="test",
+            size=(60, 16),
+            interrupt="event",
+            backlog=10,
+            backlog_note="{n} more in the log",
+        ).start()
+        app.bottom.add(Composer())
+        fill(app.transcript, "live", 30)
+        until(app, lambda: "live 29." in seen())
+        assert "live 0." in seen() and "in the log" not in seen()
+
+        app.set_mode("fullscreen")
+        fill(app.transcript, "full", 100)
+        app.set_mode("inline")
+        until(app, lambda: "full 99." in seen())
+        assert "95 more in the log" in seen() and "full 94." not in seen()
+
+        other = app.add_document()
+        fill(other, "other", 50)
+        app.show_document(other)
+        until(app, lambda: "other 49." in seen())
+        assert "45 more in the log" in seen() and "other 0." not in seen()
+
+        app.set_mode("fullscreen")
+        fill(other, "last", 20)
+        app.stop()
+        assert "15 more in the log" in seen() and "last 19." in seen()
+        assert "last 0." not in seen()
 
     def test_dialogs_refuse_to_block_the_pump(self, app: App):
         errors = []

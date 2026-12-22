@@ -67,6 +67,7 @@ impl Op {
                 note: get(v, "note").and_then(Value::as_str).map(str::to_owned),
                 top: get(v, "top").and_then(Value::as_bool).unwrap_or(false),
             },
+            "hold" => Op::Hold { id: req_id(v, "id")? },
             "copy" => Op::Copy { text: req_str(v, "text")?.to_owned() },
             "set_links" => {
                 Op::SetLinks { osc8: get(v, "osc8").and_then(Value::as_bool).unwrap_or(true) }

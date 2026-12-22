@@ -80,6 +80,42 @@ fn toast_lines(vs: &ViewState, width: u16) -> Vec<Line<'static>> {
         .collect()
 }
 
+/// The announcement of held dialogs: how many wait and the key that answers, over the oldest
+/// one as it will open (muted, at most `cap` rows) unless a dialog is open already.
+fn held_lines(m: &Model, vs: &ViewState, width: u16, ctx: &Ctx, cap: usize) -> Vec<Line<'static>> {
+    let Some(first) = m.held().next() else {
+        return Vec::new();
+    };
+    let key = vs.answer_key.as_ref().map_or("", |(_, name)| name.as_str());
+    let when = if m.top_overlay().is_some() {
+        " after this dialog"
+    } else {
+        ""
+    };
+    let head = format!("! {} waiting · {key} to answer{when}", m.held().count());
+    let mut out = vec![clip(
+        Line::from(Span::styled(head, theme::warn())),
+        width as usize,
+    )];
+    if m.top_overlay().is_some() {
+        return out;
+    }
+    let (body, _) = region(m, first, width.saturating_sub(2).max(1), ctx, None);
+    let more = body.len() > cap;
+    let shown = if more { cap.saturating_sub(1) } else { cap };
+    for line in body.into_iter().take(shown) {
+        let text = crate::text::plain(&line);
+        out.push(clip(
+            Line::from(Span::styled(format!("  {}", text.trim_end()), theme::muted())),
+            width as usize,
+        ));
+    }
+    if more {
+        out.push(Line::from(Span::styled("  …", theme::muted())));
+    }
+    out
+}
+
 fn region(
     m: &Model,
     id: NodeId,
@@ -170,7 +206,8 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
         upper.push(Line::default());
     }
     upper.extend(live);
-    let toasts = toast_lines(vs, width);
+    let mut toasts = held_lines(m, vs, width, ctx, max_h / 3);
+    toasts.extend(toast_lines(vs, width));
     if !toasts.is_empty() {
         upper.push(Line::default());
     }
@@ -424,7 +461,8 @@ pub fn fullscreen(
     let mut room = (column.height as usize).saturating_sub(bottom.len());
     live.truncate(room);
     room -= live.len();
-    let mut toasts = toast_lines(vs, cw);
+    let mut toasts = held_lines(m, vs, cw, ctx, (area.height / 3) as usize);
+    toasts.extend(toast_lines(vs, cw));
     toasts.truncate(room);
     let fixed = (bottom.len() + live.len() + toasts.len()) as u16;
     let main_h = column.height.saturating_sub(fixed);

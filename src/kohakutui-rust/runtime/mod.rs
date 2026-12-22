@@ -45,6 +45,13 @@ pub struct Config {
     /// OSC 8 hyperlinks (true) or links written as "text (url)"; plain output always writes
     /// them as text.
     pub links: bool,
+    /// The key that opens the oldest held dialog.
+    pub answer_key: String,
+    /// The most lines written at once when the transcript is shown inline again or the app
+    /// stops (None: all it has); older cells are left out under `backlog_note`.
+    pub backlog: Option<usize>,
+    /// The line written for cells left out; `{n}` is their number.
+    pub backlog_note: String,
 }
 
 impl Default for Config {
@@ -55,6 +62,9 @@ impl Default for Config {
             interrupt: Interrupt::Event,
             max_fps: 60,
             links: true,
+            answer_key: "f2".into(),
+            backlog: None,
+            backlog_note: "⋯ {n} earlier entries are not shown here".into(),
         }
     }
 }
