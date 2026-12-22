@@ -590,6 +590,30 @@ class Tree(Component):
 
 
 @dataclass
+class Matrix(Component):
+    """Who belongs to what: ``columns`` crossed by ``rows``, each row's cells joined by a line.
+
+    Both are lists of strings or ``{"label", "value", "detail", "icon", "tone", "icon_tone"}``;
+    a row also has ``cells`` (``{column value: glyph}``) and ``line`` (default ``"━"``). The
+    arrows move over the cells, the rows' names and the columns' names. Enter, or a click where
+    the cursor is, sends ``select`` with ``{"row": value, "column": value}``, ``None`` for the
+    one the cursor is not on. Columns that do not fit scroll sideways with the cursor.
+
+    ``report_cursor`` and ``keys`` work as in ``Tree``, with ``row`` and ``column`` in place of
+    the value; ``selected`` (``{"row", "column"}``) moves the cursor; ``gap`` is the number of
+    lines between rows (default 1).
+    """
+
+    kind: ClassVar[str] = "matrix"
+    columns: list[Any] = field(default_factory=list)
+    rows: list[Any] = field(default_factory=list)
+    selected: dict[str, str | None] | None = None
+    gap: int | None = None
+    report_cursor: bool | None = None
+    keys: dict[str, str] | None = None
+
+
+@dataclass
 class Diff(Component):
     """A file change as coloured lines with line numbers.
 

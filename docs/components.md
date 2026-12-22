@@ -311,6 +311,27 @@ moves the cursor to a value. When `items` change, the cursor stays on its item.
 
 ![A tree with details after the labels, and at the right edge with a cursor mark](images/components/tree.png)
 
+### `Matrix`
+
+Who belongs to what, such as the members of channels: `columns` crossed by `rows`, each row's
+cells joined by a line. ↑↓←→ move over the cells, the rows' names and the columns' names; home
+and end go to the row's name and its last column. Enter, or a click where the cursor already is,
+sends `select` with `{"row": value, "column": value}`; the one the cursor is not on (on a name)
+is `None`. When there are more columns than fit, they scroll sideways with the cursor and the
+head row says how many are out of view.
+
+| Prop | Meaning |
+| ---- | ------- |
+| `columns`, `rows` | strings, or `{"label", "value", "detail", "icon", "tone", "icon_tone"}`; a column's `detail` is below its name (one row per line), a row's at the right end when there is room. A row's line and cells take its `tone`, else its `icon_tone`, else the accent |
+| `cells` (on a row) | `{column value: glyph}`, such as `{"coder": "●"}` |
+| `line` (on a row) | what joins its cells, default `━` |
+| `selected` | `{"row", "column"}`: moves the cursor; when rows or columns change it stays on its own |
+| `gap` | lines between rows, default 1 |
+| `report_cursor` | `change` with `{"cursor": {"row", "column"}}`, at most once per frame |
+| `keys` | `{"d": "remove"}`: `change` with `{"key": "remove", "row": …, "column": …}` |
+
+![Channel members as a table, and as a matrix](images/components/matrix.png)
+
 ### Follow and focus
 
 Scrolled up, the full-screen transcript stays where it is while messages arrive below, and

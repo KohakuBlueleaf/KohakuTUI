@@ -1317,13 +1317,13 @@ fn a_value_the_app_sets_leaves_the_composers_history() {
     assert_eq!(texts(c.as_ref(), 20), ["› one"]);
     c.update(&map(vec![("value", "".into())])).unwrap();
     // ↓ has nowhere to go, and ↑ starts at the newest again
-    assert!(!c.on_input(&down(), &mut Vec::new()));
+    assert!(!c.on_input(&pressed(KeyCode::Down), &mut Vec::new()));
     keys(c.as_mut(), &[key(KeyCode::Up)], TYPED);
     assert_eq!(texts(c.as_ref(), 20), ["› two"]);
 }
 
-fn down() -> Input {
-    Input::Key { code: KeyCode::Down, mods: KeyModifiers::NONE, at: Instant::now() }
+fn pressed(code: KeyCode) -> Input {
+    Input::Key { code, mods: KeyModifiers::NONE, at: Instant::now() }
 }
 
 #[test]
@@ -1493,4 +1493,172 @@ fn a_heatmap_shades_each_value_and_leaves_gaps_empty() {
         let rows = texts(c.as_ref(), width);
         assert!(rows.iter().all(|r| display_width(r) <= width as usize), "{width}: {rows:?}");
     }
+}
+
+/// Three creatures and their two channels; `ops` is between the first and the last.
+fn channels(extra: Vec<(&str, Value)>) -> Box<dyn Component> {
+    let column = |name: &str, detail: &str| {
+        map(vec![
+            ("label", name.into()),
+            ("detail", detail.into()),
+            ("icon", "●".into()),
+        ])
+    };
+    let row = |name: &str, cells: Vec<(&str, Value)>| {
+        map(vec![
+            ("label", format!("# {name}").into()),
+            ("value", name.into()),
+            ("cells", map(cells)),
+        ])
+    };
+    let columns = vec![
+        column("lead", "idle\nctx 3%"),
+        column("coder", "bash"),
+        column("critic", ""),
+    ];
+    let rows = vec![
+        row("ops", vec![("lead", "◉".into()), ("critic", "○".into())]),
+        row("log", vec![("coder", "●".into())]),
+    ];
+    let mut props = vec![
+        ("columns", Value::Array(columns)),
+        ("rows", Value::Array(rows)),
+    ];
+    props.extend(extra);
+    build("matrix", &map(props)).unwrap()
+}
+
+fn spot(row: Option<&str>, column: Option<&str>) -> Value {
+    let or_nil = |v: Option<&str>| v.map_or(Value::Nil, Value::from);
+    map(vec![("row", or_nil(row)), ("column", or_nil(column))])
+}
+
+#[test]
+fn a_matrix_joins_each_rows_cells_across_the_columns() {
+    let rows = texts(channels(vec![]).as_ref(), 50);
+    let rows: Vec<&str> = rows.iter().map(|r| r.trim_end()).collect();
+    assert_eq!(
+        rows,
+        [
+            "       ● lead        ● coder       ● critic",
+            "         idle          bash",
+            "         ctx 3%",
+            "         │             │             │",
+            "# ops    ◉━━━━━━━━━━━━━━━━━━━━━━━━━━━○",
+            "         │             │             │",
+            "# log    │             ●             │",
+        ]
+    );
+    for width in 1..70 {
+        let c = channels(vec![("gap", 0.into())]);
+        let rows = texts(c.as_ref(), width);
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|r| display_width(r) <= width as usize), "{width}: {rows:?}");
+    }
+    assert_eq!(texts(build("matrix", &map(vec![])).unwrap().as_ref(), 20), ["(empty)"]);
+}
+
+#[test]
+fn the_cursor_of_a_matrix_goes_over_cells_and_names_and_reports_itself() {
+    let mut keys_of = vec![("report_cursor", true.into())];
+    keys_of.push(("keys", map(vec![("d", "remove".into())])));
+    let mut c = channels(keys_of);
+    let seq = [
+        KeyCode::Right,
+        KeyCode::Up,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Down,
+    ];
+    let seq: Vec<_> = seq.into_iter().map(key).collect();
+    let cursor = |row, column| map(vec![("cursor", spot(row, column))]);
+    let got = changes(&keys(c.as_mut(), &seq, TYPED));
+    // the second ↑ had nowhere to go
+    assert_eq!(
+        got,
+        [
+            cursor(Some("ops"), Some("lead")),
+            cursor(None, Some("lead")),
+            cursor(Some("ops"), Some("lead")),
+            cursor(Some("log"), Some("lead")),
+        ]
+    );
+    let got = keys(c.as_mut(), &[key(KeyCode::End), key(KeyCode::Char('d'))], TYPED);
+    let removed = map(vec![
+        ("key", "remove".into()),
+        ("row", "log".into()),
+        ("column", "critic".into()),
+    ]);
+    assert_eq!(changes(&got)[1], removed);
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    let chosen = |row, column, index| Emit::Select { index, value: spot(row, column) };
+    assert_eq!(got, [chosen(Some("log"), Some("critic"), 1)]);
+    // the corner is no place: from a row's name ↑ at the top and ← do nothing
+    let home = [key(KeyCode::Home), key(KeyCode::Up)];
+    keys(c.as_mut(), &home, TYPED);
+    assert!(!c.on_input(&pressed(KeyCode::Up), &mut Vec::new()));
+    assert!(!c.on_input(&pressed(KeyCode::Left), &mut Vec::new()));
+
+    // rows and columns come and go under the cursor: it stays on its own, else on the nearest
+    c.update(&map(vec![("selected", spot(Some("log"), Some("coder")))]))
+        .unwrap();
+    let heads = |names: &[&str]| Value::Array(names.iter().map(|n| (*n).into()).collect());
+    c.update(&map(vec![("rows", heads(&["new", "ops", "log"]))]))
+        .unwrap();
+    c.update(&map(vec![("columns", heads(&["coder", "critic"]))]))
+        .unwrap();
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    assert_eq!(got, [chosen(Some("log"), Some("coder"), 2)]);
+    c.update(&map(vec![("rows", heads(&["new"]))])).unwrap();
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    assert_eq!(got, [chosen(Some("new"), Some("coder"), 0)]);
+    c.update(&map(vec![("rows", heads(&[])), ("columns", heads(&[]))]))
+        .unwrap();
+    keys(c.as_mut(), &seq, TYPED);
+}
+
+#[test]
+fn a_click_on_a_matrix_moves_the_cursor_and_a_second_one_selects() {
+    let mut c = channels(vec![("report_cursor", true.into())]);
+    texts(c.as_ref(), 50);
+    let mut at = |row, col| {
+        let mut out = Vec::new();
+        let used = c.on_mouse(&click(row, col, 50), &mut out);
+        (used, out)
+    };
+    let cursor = |row, column| Emit::Change(map(vec![("cursor", spot(row, column))]));
+    assert_eq!(at(6, 22), (true, vec![cursor(Some("log"), Some("coder"))]));
+    let select = Emit::Select { index: 1, value: spot(Some("log"), Some("coder")) };
+    assert_eq!(at(6, 22), (true, vec![select]));
+    assert_eq!(at(0, 9), (true, vec![cursor(None, Some("lead"))]));
+    assert_eq!(at(4, 1), (true, vec![cursor(Some("ops"), None)]));
+    for nowhere in [(5, 20), (0, 1), (4, 49)] {
+        assert_eq!(at(nowhere.0, nowhere.1), (false, vec![]), "{nowhere:?}");
+    }
+}
+
+#[test]
+fn a_matrix_scrolls_sideways_with_the_cursor() {
+    let names: Vec<String> = (0..12).map(|i| format!("worker-{i:02}")).collect();
+    let ends = map(vec![
+        (names[0].as_str(), "●".into()),
+        (names[11].as_str(), "●".into()),
+    ]);
+    let row = map(vec![("label", "# all".into()), ("cells", ends)]);
+    let columns = Value::Array(names.iter().map(|n| n.as_str().into()).collect());
+    let props = map(vec![("columns", columns), ("rows", Value::Array(vec![row]))]);
+    let mut c = build("matrix", &props).unwrap();
+    let rows = texts(c.as_ref(), 60);
+    assert!(rows[0].contains("worker-00") && rows[0].contains("+9 →"), "{rows:#?}");
+    for name in &names {
+        keys(c.as_mut(), &[key(KeyCode::Right)], TYPED);
+        let rows = texts(c.as_ref(), 60);
+        assert!(rows[0].contains(name.as_str()), "{name}: {rows:#?}");
+        // the row runs through every column on its way to the last
+        assert!(rows[2].starts_with("# all") && rows[2].contains("━━━━━━━━━━"), "{rows:#?}");
+    }
+    let rows = texts(c.as_ref(), 60);
+    assert!(rows[0].starts_with("← 9") && !rows[0].contains('→'), "{rows:#?}");
+    keys(c.as_mut(), &[key(KeyCode::Home), key(KeyCode::Right)], TYPED);
+    assert!(texts(c.as_ref(), 60)[0].contains("worker-00"));
 }

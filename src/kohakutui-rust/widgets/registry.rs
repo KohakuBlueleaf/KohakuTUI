@@ -2,8 +2,8 @@
 
 use super::{
     Bars, Button, Card, Cell, Chart, Code, Columns, Component, Composer, Confirm, Diff, Divider,
-    Field, Footer, Frame, Heatmap, Image, Kv, Log, Markdown, Pane, Picker, Progress, Prompt,
-    Scroll, Sparkline, Stack, Status, TabStrip, Table, Tabs, Text, Tree, WidgetError,
+    Field, Footer, Frame, Heatmap, Image, Kv, Log, Markdown, Matrix, Pane, Picker, Progress,
+    Prompt, Scroll, Sparkline, Stack, Status, TabStrip, Table, Tabs, Text, Tree, WidgetError,
 };
 use crate::proto::Value;
 
@@ -40,6 +40,7 @@ pub const KINDS: &[&str] = &[
     "pane",
     "tabstrip",
     "tree",
+    "matrix",
     "diff",
     "image",
 ];
@@ -78,6 +79,7 @@ pub fn build(kind: &str, props: &Value) -> Result<Box<dyn Component>, WidgetErro
         "pane" => Box::<Pane>::default(),
         "tabstrip" => Box::<TabStrip>::default(),
         "tree" => Box::<Tree>::default(),
+        "matrix" => Box::<Matrix>::default(),
         "diff" => Box::<Diff>::default(),
         "image" => Box::<Image>::default(),
         "scroll" => Box::<Scroll>::default(),

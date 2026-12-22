@@ -9,7 +9,9 @@ from kohakutui import (
     Confirm,
     Field,
     Footer,
+    Frame,
     Markdown,
+    Matrix,
     Pane,
     Prompt,
     Stack,
@@ -410,3 +412,62 @@ class TestFullscreen:
             assert row_background() == "#1e1a2e"
             app.set_theme("kohaku-dark", {"current_bg": "raised"}, truecolor=True)
             until(app, lambda: row_background() == "#2d2823")
+
+    def test_a_page_with_a_matrix_and_a_reply_with_a_form_are_worked_by_keys(self):
+        with App(
+            backend="test", size=(90, 24), interrupt="event", mode="fullscreen"
+        ) as app:
+            seen: list[tuple[str, object]] = []
+
+            def watch(name: str, node: object, kind: str) -> None:
+                app.on(kind, node)(lambda ev: seen.append((name, ev.value)))
+
+            app.transcript.update(tab_order="newest")
+            old = app.transcript.add(Frame(title="Older", note="tab to use"))
+            old.add(Field(control="toggle", label="Loud"))
+            new = app.transcript.add(Frame(title="Newer", align_labels=True))
+            size = new.add(Field(control="rating", label="Size"))
+            new.add(Field(control="toggle", label="Web search"))
+            box = app.bottom.add(
+                Composer(boxed=True, title="coder", title_right="luna")
+            )
+            box.focus()
+            watch("size", size, "change")
+            until(app, lambda: "Newer" in _screen(app) and "luna" in _screen(app))
+            assert " coder " in _screen(app)
+
+            # tab goes to the newest form first; its stars start at the shared label column
+            app.inject({"key": "tab"}, {"key": "right"})
+            until(app, lambda: seen == [("size", 1)])
+            x, y = _row(app, "★")
+            search = next(line for line in app.screen() if "Web search" in line)
+            assert search.index("○ off") == x
+            app.inject({"click": (x + 3, y)})
+            until(app, lambda: seen[1:] == [("size", 4)])
+
+            seen.clear()
+            page = app.add_document()
+            grid = page.add(
+                Matrix(
+                    columns=["lead", "coder"],
+                    rows=[{"label": "ops", "cells": {"lead": "●", "coder": "○"}}],
+                    report_cursor=True,
+                    keys={"d": "remove"},
+                )
+            )
+            app.show_document(page)
+            grid.focus()
+            watch("cell", grid, "change")
+            watch("chosen", grid, "select")
+            until(app, lambda: "━" in _screen(app))
+            app.inject({"key": "right"}, {"key": "right"}, {"key": "d"})
+            app.inject({"key": "up"}, {"key": "enter"})
+            until(app, lambda: len(seen) == 4)
+            here = {"row": "ops", "column": "coder"}
+            above = {"row": None, "column": "coder"}
+            assert seen == [
+                ("cell", {"cursor": here}),
+                ("cell", {"key": "remove", **here}),
+                ("cell", {"cursor": above}),
+                ("chosen", above),
+            ]
