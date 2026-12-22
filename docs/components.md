@@ -175,7 +175,10 @@ The input box: multi-line editing, history (↑↓), a `/` command popup, paste 
 | `commands` | `[{"name", "desc"}]` for the `/` popup |
 | `history` | previous entries |
 | `rich_submit` | submit `{"text", "now"}`: `now` is true for ctrl+enter or ctrl+s |
-| `value` | set the text |
+| `value` | set the text (and leave the history: ↑ starts at the newest entry again) |
+| `title`, `title_right` | text in the box's top edge, at its left and right; the right one is left out where both do not fit |
+
+![A boxed input with a status line under it, and with both in its border](images/components/composer.png)
 
 Keys: enter submits; shift+enter, alt+enter, ctrl+j or `\` before enter insert a newline.
 

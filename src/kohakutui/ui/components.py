@@ -256,7 +256,8 @@ class Scroll(Component):
 class Composer(Component):
     """The chat input: history, multi-line editing, a slash-command popup. Emits ``submit``.
 
-    ``boxed=True`` draws it inside a rounded border. ``rich_submit=True`` makes ``submit`` carry
+    ``boxed=True`` draws it inside a rounded border, with ``title`` at the left of its top edge
+    and ``title_right`` at the right (left out where both do not fit). ``rich_submit=True`` makes ``submit`` carry
     ``{"text": ..., "now": bool}``, ``now`` set by ctrl+enter. ctrl+r searches the history.
 
     Opt-in, each emitting ``change`` with one key:
@@ -289,6 +290,8 @@ class Composer(Component):
     report_draft: bool | None = None
     modes: list[dict] | None = None
     attachments: list[str] | None = None
+    title: str | None = None
+    title_right: str | None = None
 
 
 @dataclass
@@ -310,6 +313,7 @@ class Picker(Component):
     shift+tab) move the focus across them, ↑↓ act on the focused one (section, item, option
     value), enter selects, typing filters. ``dock="input"`` (every dialog kind) draws the
     dialog where the input box is, in both modes, instead of over the content.
+    ``report_filter=True`` sends ``change`` with ``{"filter": text}`` as it is typed.
     """
 
     kind: ClassVar[str] = "picker"
@@ -322,6 +326,7 @@ class Picker(Component):
     dock: str | None = None
     multi: bool | None = None
     section: str | None = None
+    report_filter: bool | None = None
 
 
 @dataclass

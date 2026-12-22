@@ -1277,3 +1277,67 @@ fn a_trees_icon_has_its_own_tone() {
     assert_eq!(colour("●"), theme::tone("attention").fg);
     assert_eq!(colour("idle"), theme::tone("text").fg);
 }
+
+#[test]
+fn a_boxed_composer_writes_its_titles_into_the_top_edge() {
+    let titles = vec![
+        ("boxed", true.into()),
+        ("title", "coder".into()),
+        ("title_right", "gpt-5.6 · 18%".into()),
+        (
+            "modes",
+            Value::Array(vec![map(vec![("prefix", "!".into()), ("label", "shell".into())])]),
+        ),
+    ];
+    let mut c = build("composer", &map(titles)).unwrap();
+    let top = |c: &dyn Component, width| texts(c, width)[0].clone();
+    assert_eq!(top(c.as_ref(), 36), "╭─ coder ────────── gpt-5.6 · 18% ─╮");
+    // no room for both: the right one goes, then the left one is cut
+    assert_eq!(top(c.as_ref(), 24), "╭─ coder ──────────────╮");
+    assert_eq!(top(c.as_ref(), 10), "╭─ co… ──╮");
+    for width in 8..60 {
+        let rows = texts(c.as_ref(), width);
+        assert!(rows.iter().all(|r| display_width(r) == width as usize), "{width}: {rows:?}");
+    }
+
+    // a mode takes the title's place while its prefix is typed
+    keys(c.as_mut(), &chars("!ls"), TYPED);
+    assert!(top(c.as_ref(), 40).starts_with("╭─ shell ─"));
+    assert!(top(c.as_ref(), 40).ends_with(" gpt-5.6 · 18% ─╮"));
+
+    let plain = build("composer", &map(vec![("boxed", true.into())])).unwrap();
+    assert_eq!(top(plain.as_ref(), 10), "╭────────╮");
+}
+
+#[test]
+fn a_value_the_app_sets_leaves_the_composers_history() {
+    let history = Value::Array(vec!["one".into(), "two".into()]);
+    let mut c = build("composer", &map(vec![("history", history)])).unwrap();
+    keys(c.as_mut(), &[key(KeyCode::Up), key(KeyCode::Up)], TYPED);
+    assert_eq!(texts(c.as_ref(), 20), ["› one"]);
+    c.update(&map(vec![("value", "".into())])).unwrap();
+    // ↓ has nowhere to go, and ↑ starts at the newest again
+    assert!(!c.on_input(&down(), &mut Vec::new()));
+    keys(c.as_mut(), &[key(KeyCode::Up)], TYPED);
+    assert_eq!(texts(c.as_ref(), 20), ["› two"]);
+}
+
+fn down() -> Input {
+    Input::Key { code: KeyCode::Down, mods: KeyModifiers::NONE, at: Instant::now() }
+}
+
+#[test]
+fn a_picker_reports_its_filter_only_when_asked() {
+    let items = || Value::Array(vec!["alpha".into(), "beta".into()]);
+    let typed = |mut props: Vec<(&str, Value)>| {
+        props.push(("items", items()));
+        let mut p = build("picker", &map(props)).unwrap();
+        let mut seq = chars("be");
+        seq.extend([key(KeyCode::Down), key(KeyCode::Backspace), ctrl('u')]);
+        changes(&keys(p.as_mut(), &seq, TYPED))
+    };
+    assert!(typed(vec![]).is_empty());
+    let filter = |t: &str| map(vec![("filter", t.into())]);
+    let asked = typed(vec![("report_filter", true.into())]);
+    assert_eq!(asked, [filter("b"), filter("be"), filter("b"), filter("")]);
+}

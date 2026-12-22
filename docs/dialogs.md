@@ -77,6 +77,7 @@ A fuzzy-filtered list.
 | `multi` | ☐/☑ rows: space ticks, the answer is the list of ticked values (the highlighted one when none is) |
 | `back` | ← with nothing to its left closes with reason `back`, for nested pickers |
 | `dock` | `"input"` |
+| `report_filter` | `change` with `{"filter": text}` as the user types, for items the app looks up |
 
 Items with `choices=[["reasoning", ["low", "high"]], ["speed", ["normal", "fast"]]]` show option
 chips; selecting one answers `{"value": ..., "choices": {"reasoning": "high", "speed": "fast"}}`.

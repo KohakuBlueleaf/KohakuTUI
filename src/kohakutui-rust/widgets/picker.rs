@@ -32,7 +32,7 @@ use super::editor::TextEditor;
 use super::props::{upd_bool, upd_opt_str, upd_str, upd_usize};
 use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
-use crate::proto::value::{display, get, str_of};
+use crate::proto::value::{display, get, map, str_of};
 use crate::proto::Value;
 use crate::text::{display_width, theme};
 
@@ -111,6 +111,8 @@ pub struct Picker {
     selected: usize,
     max_visible: usize,
     back: bool,
+    /// Report what is typed as `change` `{"filter": text}`.
+    report_filter: bool,
     sidebar: bool,
     dock: bool,
     /// Current category (index into `categories()`) when the sidebar is on.
@@ -139,6 +141,7 @@ impl Default for Picker {
             selected: 0,
             max_visible: 10,
             back: false,
+            report_filter: false,
             sidebar: false,
             dock: false,
             cat: 0,
@@ -228,7 +231,10 @@ impl Picker {
 
     /// After the filter changed: back to the top, and to a category with matches if this one
     /// has none.
-    fn refiltered(&mut self) {
+    fn refiltered(&mut self, out: &mut Vec<Emit>) {
+        if self.report_filter {
+            out.push(Emit::Change(map(vec![("filter", self.filter.text().into())])));
+        }
         self.selected = 0;
         if self.sidebar_on() && self.view().is_empty() {
             if let Some(&first) = self.filtered().first() {
@@ -531,6 +537,7 @@ impl Component for Picker {
         upd_opt_str(p, "placeholder", &mut self.placeholder);
         upd_usize(p, "max_visible", &mut self.max_visible, 10);
         upd_bool(p, "back", &mut self.back, false);
+        upd_bool(p, "report_filter", &mut self.report_filter, false);
         upd_bool(p, "sidebar", &mut self.sidebar, false);
         upd_bool(p, "multi", &mut self.multi, false);
         super::upd_dock(p, &mut self.dock);
@@ -692,7 +699,7 @@ impl Component for Picker {
             Input::Paste(s) => {
                 self.filter.insert(&s.replace('\n', " "));
                 self.zone = Zone::List;
-                self.refiltered();
+                self.refiltered(out);
             }
             Input::Key { code, mods, .. } => {
                 let ctrl = mods.contains(KeyModifiers::CONTROL);
@@ -736,16 +743,16 @@ impl Component for Picker {
                     (_, KeyCode::Backspace) => {
                         self.filter.backspace();
                         self.zone = Zone::List;
-                        self.refiltered();
+                        self.refiltered(out);
                     }
                     (_, KeyCode::Char('u')) if ctrl => {
                         self.filter.clear();
-                        self.refiltered();
+                        self.refiltered(out);
                     }
                     (_, KeyCode::Char(c)) if !ctrl || mods.contains(KeyModifiers::ALT) => {
                         self.filter.insert(c.encode_utf8(&mut [0; 4]));
                         self.zone = Zone::List;
-                        self.refiltered();
+                        self.refiltered(out);
                     }
                     _ => return false,
                 }

@@ -17,6 +17,8 @@
 //! * `attachments` (labels): chips above the text; backspace at the start of an empty input
 //!   asks to drop the last one with `change` `{"detach": index}`.
 //! * ctrl+g: `change` `{"edit": text}`, for an external editor (the app sets `value` back).
+//! * `title`, `title_right`: text in the top border of the box, at its left (a mode's label
+//!   takes that place) and its right (dropped first where the box is narrow).
 //! * `report_draft`: `change` `{"draft": text}` whenever the text changes, so the app can keep
 //!   a draft per conversation (a `value` it sets is not reported back).
 
@@ -24,6 +26,7 @@ use std::any::Any;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::editor::TextEditor;
@@ -69,6 +72,8 @@ pub struct Composer {
     popup_hidden: bool,
     last_char: Option<Instant>,
     pub(crate) boxed: bool,
+    title: Option<String>,
+    title_right: Option<String>,
     /// Submit `{text, now}` instead of the text, `now` set by ctrl+enter.
     rich_submit: bool,
     triggers: Vec<String>,
@@ -491,18 +496,8 @@ impl Composer {
             None => theme::muted(),
         };
         let (side, edge) = (source::decor(border), source::rule(border));
-        let top = match self.mode() {
-            Some((_, label))
-                if !label.is_empty() && (width as usize) > display_width(label) + 6 =>
-            {
-                let label = format!(" {label} ");
-                let rest = (width as usize - 2).saturating_sub(display_width(&label) + 1);
-                format!("╭─{label}{}╮", "─".repeat(rest))
-            }
-            _ => format!("╭{}╮", "─".repeat(width as usize - 2)),
-        };
         let rule = "─".repeat(width as usize - 2);
-        let mut out = vec![Line::from(Span::styled(top, edge))];
+        let mut out = vec![self.top_border(width as usize, border)];
         for line in rows {
             let pad = (inner as usize).saturating_sub(line.width());
             let mut spans = vec![Span::styled("│ ", side)];
@@ -513,6 +508,40 @@ impl Composer {
         }
         out.push(Line::from(Span::styled(format!("╰{rule}╯"), edge)));
         (out, (row + 1 + shift, col + 2))
+    }
+
+    /// The box's top edge with what is written into it: the mode's label or the title at the
+    /// left, `title_right` at the right.
+    fn top_border(&self, width: usize, border: Style) -> Line<'static> {
+        // the corners, a dash beside each, and one between the two texts
+        const EDGE: usize = 5;
+        let edge = source::rule(border);
+        let room = width.saturating_sub(EDGE);
+        let (left, left_style) = match self.mode() {
+            Some((_, label)) if display_width(label) + 1 < room => (label.as_str(), edge),
+            Some(_) => ("", edge),
+            None => (self.title.as_deref().unwrap_or(""), source::rule(theme::bold())),
+        };
+        let padded = |text: &str, room: usize| match text {
+            "" => String::new(),
+            _ if room < 4 => String::new(),
+            _ => format!(" {} ", truncate(text, room - 2)),
+        };
+        let left = padded(left, room);
+        let right = self.title_right.as_deref().unwrap_or("");
+        let left_w = display_width(&left);
+        let right = match left_w + display_width(right) + 2 <= room {
+            true => padded(right, room),
+            false => String::new(),
+        };
+        let dashes = room + 1 - left_w - display_width(&right);
+        Line::from(vec![
+            Span::styled("╭─", edge),
+            Span::styled(left, left_style),
+            Span::styled("─".repeat(dashes), edge),
+            Span::styled(right, source::rule(theme::muted())),
+            Span::styled("─╮", edge),
+        ])
     }
 
     /// The attachment chips as one row, or None without attachments.
@@ -625,6 +654,8 @@ impl Component for Composer {
         upd_opt_str(p, "placeholder", &mut self.placeholder);
         upd_strings(p, "history", &mut self.history);
         upd_bool(p, "boxed", &mut self.boxed, false);
+        upd_opt_str(p, "title", &mut self.title);
+        upd_opt_str(p, "title_right", &mut self.title_right);
         upd_bool(p, "rich_submit", &mut self.rich_submit, false);
         upd_strings(p, "triggers", &mut self.triggers);
         upd_usize(p, "fold_paste", &mut self.fold_paste, 0);
@@ -663,6 +694,7 @@ impl Component for Composer {
             self.editor.set(&display(v));
             self.pastes.clear();
             self.search = None;
+            self.hist_pos = None;
             // set by the app: not reported back
             self.reported = self.editor.text().to_owned();
         }
