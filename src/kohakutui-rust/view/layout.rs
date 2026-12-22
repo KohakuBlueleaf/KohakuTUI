@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use super::panes;
-use super::render::{cell_parts, collect_controls, navigable, node_lines, separator};
+use super::render::{cell_parts, collect_controls, navigable, node_lines, separator, Drawn};
 use super::select::{self, Surface};
 use super::ViewState;
 use super::{Anchor, Mode};
@@ -314,8 +314,8 @@ struct Transcript {
     /// Top-level nodes that are not cells and take input (a page's tree): (first line after
     /// the separator, lines, node).
     plain: Vec<(usize, usize, NodeId)>,
-    /// Input controls inside open cells: (first line, lines, node, column).
-    controls: Vec<(usize, usize, NodeId, u16)>,
+    /// Input controls inside open cells.
+    controls: Vec<Drawn>,
 }
 
 fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Transcript {
@@ -348,11 +348,8 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
                 let rendered = if m.comp_as::<Cell>(id).is_some() {
                     // an open cell's controls (a form in a reply) take clicks where drawn
                     let (mut parts, found) = collect_controls(|| cell_parts(m, id, width, &ctx));
-                    controls.extend(
-                        found
-                            .into_iter()
-                            .map(|(i, len, n, x)| (out.len() + i, len, n, x)),
-                    );
+                    let placed = |d: Drawn| Drawn { row: out.len() + d.row, ..d };
+                    controls.extend(found.into_iter().map(placed));
                     let mut h = std::mem::take(&mut parts.heads);
                     let sc = std::mem::take(&mut parts.scrolls);
                     if navigable(m, id) {
@@ -364,12 +361,8 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
                     let mut sink = None;
                     let (lines, found) =
                         collect_controls(|| node_lines(m, id, width, &ctx, ctx.focus, &mut sink));
-                    controls.extend(
-                        found
-                            .into_iter()
-                            .filter(|(_, _, n, _)| *n != id)
-                            .map(|(i, len, n, x)| (out.len() + i, len, n, x)),
-                    );
+                    let placed = |d: Drawn| Drawn { row: out.len() + d.row, ..d };
+                    controls.extend(found.into_iter().filter(|d| d.id != id).map(placed));
                     (lines, Vec::new(), Vec::new())
                 };
                 if node.sealed {
@@ -540,7 +533,7 @@ pub fn fullscreen(
     let reveal = vs.reveal(target);
     let spots = controls
         .iter()
-        .map(|&(i, len, id, _)| (i, len, id))
+        .map(|d| (d.row, d.rows, d.id))
         .chain(plain.iter().copied());
     if let Some(spot) = panes::spot(m, spots, target, reveal, h) {
         let start = total.saturating_sub(vs.scroll.min(total.saturating_sub(h)) + h);
@@ -612,7 +605,8 @@ pub fn fullscreen(
     if let Some(&at) = prompts.iter().rev().find(|&&at| at < start) {
         if main_h > 2 {
             select::cover(vs, main, main.y, buf);
-            buf.set_style(Rect::new(main.x, main.y, main.width, 1), theme::user_band());
+            let band = theme::inked(theme::user_band());
+            buf.set_style(Rect::new(main.x, main.y, main.width, 1), band);
             buf.set_line(main.x, main.y, &lines[at], main.width);
             vs.hits.retain(|&(y, _, _)| y != main.y);
             // a scroll box under the sticky row starts one row lower
@@ -663,7 +657,9 @@ pub fn fullscreen(
         } else {
             format!(" ↓ {} more · ctrl+end ", vs.scroll)
         };
-        let note = Line::from(Span::styled(text, theme::selection()));
+        // a mark, not a selection: the keys are elsewhere
+        let style = theme::accent().add_modifier(Modifier::BOLD);
+        let note = Line::from(Span::styled(text, theme::layer("raised").patch(style)));
         // on the top row instead when the bottom one holds the navigated header
         let bottom = main.y + main_h - 1;
         let covers = vs

@@ -15,7 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::input::to_event;
-use super::render::{collect_controls, controls_mark, node_lines, shift_since, Controls};
+use super::render::{collect_controls, controls_mark, node_lines, shift_since, Controls, Drawn};
 use super::select::{self, Surface};
 use super::{ControlSpot, Reveal, ViewState};
 use crate::model::{Model, PANELS};
@@ -176,7 +176,7 @@ pub(crate) fn draw(
         theme::border()
     };
     if let Some(name) = m.node(hit.id).and_then(|n| n.background.as_deref()) {
-        buf.set_style(a, theme::layer(name));
+        buf.set_style(a, theme::inked(theme::layer(name)));
     }
     for y in a.y..a.y + a.height {
         buf.set_string(hit.divider, y, "│", edge);
@@ -195,7 +195,7 @@ pub(crate) fn draw(
     let mut y = inner.y;
     if let Some(title) = pane.and_then(|p| p.title.clone()) {
         let style = if focused {
-            theme::focus_area()
+            theme::inked(theme::focus_area())
         } else {
             theme::bold()
         };
@@ -218,7 +218,7 @@ pub(crate) fn draw(
     let ((lines, rows), controls) = collect_controls(|| stacked(m, hit.id, content_w, ctx, target));
     let max = lines.len().saturating_sub(room);
     let mut top = vs.pane_scroll.get(&hit.id).copied().unwrap_or(0).min(max);
-    let spots = controls.iter().map(|&(i, len, id, _)| (i, len, id));
+    let spots = controls.iter().map(|d| (d.row, d.rows, d.id));
     if let Some(spot) = spot(m, spots, target, reveal, room) {
         top = into_view(top, room, spot).min(max);
     }
@@ -347,22 +347,20 @@ pub(crate) fn visible_controls(
     room: usize,
     (x, y): (u16, u16),
 ) -> Vec<ControlSpot> {
-    let rows: Vec<_> = controls
-        .iter()
-        .map(|&(at, len, id, _)| (at, len, id))
-        .collect();
-    let column = |id| controls.iter().find(|c| c.2 == id).map_or(0, |c| c.3);
-    visible_rows(&rows, top, room, y)
-        .into_iter()
-        .map(|(y, rows, id, skip)| ControlSpot { id, y, x: x + column(id), rows, skip })
-        .collect()
+    let shown = |c: &Drawn| {
+        let &(y, rows, id, skip) = visible_rows(&[(c.row, c.rows, c.id)], top, room, y).first()?;
+        Some(ControlSpot { id, y, x: x + c.x, rows, width: c.width, skip })
+    };
+    controls.iter().filter_map(shown).collect()
 }
 
 /// The control at screen `(col, row)`, with the row and column in its own coordinates.
 fn control_in(spots: &[ControlSpot], (col, row): (u16, u16)) -> Option<(NodeId, u16, u16)> {
     spots
         .iter()
-        .find(|s| (s.y..s.y + s.rows).contains(&row) && col >= s.x)
+        .find(|s| {
+            (s.y..s.y + s.rows).contains(&row) && (s.x..s.x.saturating_add(s.width)).contains(&col)
+        })
         .map(|s| (s.id, row - s.y + s.skip, col - s.x))
 }
 

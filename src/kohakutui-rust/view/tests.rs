@@ -637,6 +637,13 @@ fn ctrl_home_and_ctrl_end_jump_the_full_screen_transcript_past_a_focused_input()
     let top = draw(&m, &mut vs);
     assert!(top.contains("line 0") && top.contains("ctrl+end"), "{top}");
     assert!(vs.scroll > 0);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
+    fullscreen(&m, &mut vs, &mut buf, &c);
+    let selected = crate::text::theme::selection_bg().bg.unwrap();
+    assert!(
+        buf.content().iter().all(|cell| cell.bg != selected),
+        "the keys are in the input"
+    );
 
     handle_input(&mut m, &mut vs, key(KeyCode::End, ctrl), &mut events);
     let bottom = draw(&m, &mut vs);
@@ -917,7 +924,7 @@ fn tab_reaches_a_control_in_an_open_reply_and_esc_gives_the_keys_back() {
     // the control draws as focused (its key hint) though it sits inside a cell
     let ctx = ctx().with_focus(super::layout::input_target(&m, &vs));
     let rows = texts(&cell_parts(&m, 50, 60, &ctx).all());
-    assert!(rows[0].ends_with("2  ←/→"), "{rows:?}");
+    assert!(rows[0].starts_with("● 2  ━") && rows[0].ends_with("0–9  ←/→"), "{rows:?}");
     press(&mut m, &mut vs, KeyCode::Esc, &mut events);
     assert_eq!(super::layout::input_target(&m, &vs), Some(40), "esc: back to the input");
     assert_eq!(events, vec![Event::Change { id: 51, value: 2.into() }], "no escape action");
@@ -968,6 +975,68 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
     events.clear();
     click(&mut m, &mut vs, col + 1, row, &mut events);
     assert!(!events.iter().any(|e| matches!(e, Event::Select { .. })), "{events:?}");
+}
+
+#[test]
+fn a_click_reaches_a_control_in_columns_and_the_labels_of_tabs_in_a_reply() {
+    let mut m = Model::new();
+    create(&mut m, 40, "composer", BOTTOM, Value::Map(vec![]));
+    create(&mut m, 50, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+    let button = |l: &str| map(vec![("label", l.into())]);
+    // three to a band: the last wraps under the first
+    create(&mut m, 51, "columns", 50, map(vec![("pack", true.into()), ("gap", 2.into())]));
+    create(&mut m, 52, "text", 51, map(vec![("value", "aaaaaaaaaa".into())]));
+    create(&mut m, 53, "button", 51, button("[ go ]"));
+    create(&mut m, 54, "text", 51, map(vec![("value", "bbbbbbbbbb".into())]));
+    create(&mut m, 55, "button", 51, button("[ stay ]"));
+    create(
+        &mut m,
+        60,
+        "columns",
+        50,
+        map(vec![
+            ("count", 2.into()),
+            ("rule", true.into()),
+            ("min_width", 9.into()),
+        ]),
+    );
+    create(&mut m, 61, "text", 60, map(vec![("value", "left".into())]));
+    create(&mut m, 62, "button", 60, button("[ right ]"));
+    let labels = Value::Array(vec!["One".into(), "Two".into()]);
+    create(&mut m, 70, "tabs", 50, map(vec![("labels", labels)]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 36, 12));
+    fullscreen(&m, &mut vs, &mut buf, &ctx());
+    let rows: Vec<String> = (0..12u16)
+        .map(|y| (0..36u16).map(|x| buf[(x, y)].symbol()).collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("left            │ [ right ]")),
+        "{rows:#?}"
+    );
+    let mut hit = |word: &str| {
+        let y = rows
+            .iter()
+            .position(|r| r.contains(word))
+            .unwrap_or_else(|| panic!("{word}"));
+        let x = rows[y][..rows[y].find(word).unwrap()].chars().count();
+        let mut events = Vec::new();
+        click(&mut m, &mut vs, x as u16 + 1, y as u16, &mut events);
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Select { id, .. } | Event::Change { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (word, id) in [("go", 53), ("stay", 55), ("right", 62), ("Two", 70)] {
+        assert_eq!(hit(word), vec![id], "{word}");
+    }
+    for word in ["aaaa", "bbbb", "left"] {
+        assert!(hit(word).is_empty(), "{word} is no control");
+    }
 }
 
 #[test]
@@ -1393,6 +1462,59 @@ fn a_cell_with_a_background_keeps_it_while_streaming_into_scrollback() {
 }
 
 #[test]
+fn plain_text_on_a_colour_of_the_theme_takes_the_themes_ink() {
+    let mut m = Model::new();
+    create(
+        &mut m,
+        40,
+        "pane",
+        crate::model::PANELS,
+        map(vec![("background", "surface".into())]),
+    );
+    create(&mut m, 41, "text", 40, map(vec![("value", "side".into())]));
+    create(&mut m, 42, "tree", 40, map(vec![("items", Value::Array(vec!["row".into()]))]));
+    create(&mut m, 20, "cell", TRANSCRIPT, map(vec![("role", "user".into())]));
+    create(&mut m, 21, "text", 20, map(vec![("value", "mine".into())]));
+    create(&mut m, 22, "text", TRANSCRIPT, map(vec![("value", "page".into())]));
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let tabs = Value::Array(vec!["here".into(), "there".into()]);
+    let look = vec![
+        ("tabs", tabs),
+        ("look", "page".into()),
+        ("background", "surface".into()),
+    ];
+    create(&mut m, 31, "tabstrip", BOTTOM, map(look));
+    let columns = Value::Array(vec!["cell".into()]);
+    create(&mut m, 44, "matrix", TRANSCRIPT, map(vec![("columns", columns)]));
+    let red = map(vec![("value", "loud".into()), ("tone", "danger".into())]);
+    create(&mut m, 43, "text", 40, red);
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 80, 12));
+    fullscreen(&m, &mut vs, &mut buf, &ctx());
+    let ink = |word: &str| {
+        for y in 0..12 {
+            let row: String = (0..80).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(x) = row.find(word) {
+                let cell = &buf[(row[..x].chars().count() as u16, y)];
+                return (cell.fg, cell.bg != ratatui::style::Color::Reset);
+            }
+        }
+        panic!("{word} is not drawn");
+    };
+    let text = crate::text::theme::inked(crate::text::theme::user_band())
+        .fg
+        .unwrap();
+    for word in ["side", "row", "mine", "cell"] {
+        assert_eq!(ink(word), (text, true), "{word}");
+    }
+    let danger = crate::text::theme::danger().fg.unwrap();
+    assert_eq!(ink("loud"), (danger, true), "its own colour stays");
+    for word in ["page", "here"] {
+        assert_eq!(ink(word), (ratatui::style::Color::Reset, false), "{word}");
+    }
+}
+
+#[test]
 fn esc_is_the_apps_when_no_input_is_on_screen_to_take_the_keys() {
     let mut m = Model::new();
     create(&mut m, 40, "pane", crate::model::PANELS, map(vec![("side", "left".into())]));
@@ -1574,8 +1696,8 @@ fn a_frame_holds_a_form_behind_its_edge() {
         rows[..6],
         [
             "╭─ Settings ───────────────── tab to use",
-            "│  Web search  ○ off",
-            "│  ☐ I agree",
+            "│  Web search  [ ] off",
+            "│  I agree  [ ] off",
             "│  Model  ‹ gpt ›",
             "│  分數  ☆☆☆☆☆",
             "╰─",
@@ -1585,8 +1707,8 @@ fn a_frame_holds_a_form_behind_its_edge() {
     let align = map(vec![("align_labels", true.into())]);
     m.apply(Op::Update { id: 40, props: align }).unwrap();
     let rows = drawn(&m, &mut vs, 40, 8);
-    assert_eq!(rows[1], "│  Web search  ○ off");
-    assert_eq!(rows[2], "│  ☐ I agree");
+    assert_eq!(rows[1], "│  Web search  [ ] off");
+    assert_eq!(rows[2], "│  I agree     [ ] off");
     assert_eq!(rows[3], "│  Model       ‹ gpt ›");
     assert_eq!(rows[4], "│  分數        ☆☆☆☆☆");
 
@@ -1605,7 +1727,7 @@ fn a_frame_holds_a_form_behind_its_edge() {
     assert_eq!(rows[0], "╭─ Settings ────────");
     let long = map(vec![("label", "A label longer than half of it".into())]);
     m.apply(Op::Update { id: 41, props: long }).unwrap();
-    assert_eq!(drawn(&m, &mut vs, 33, 8)[1], "│  A label long…  ● on");
+    assert_eq!(drawn(&m, &mut vs, 33, 8)[1], "│  A label long…  [✓] on");
     for width in 4..60 {
         for row in drawn(&m, &mut vs, width, 8) {
             assert!(crate::text::display_width(&row) <= width as usize, "{width}: {row}");
@@ -1676,6 +1798,6 @@ fn a_label_column_stays_with_the_fields_directly_in_it() {
     create(&mut m, 71, "field", 70, inner("Ce"));
     let rows = drawn(&m, &mut ViewState::new(Mode::Fullscreen), 40, 14).join("\n");
     for label in ["In", "Co", "Ce"] {
-        assert!(rows.contains(&format!("{label}  ○ off")), "{label}:\n{rows}");
+        assert!(rows.contains(&format!("{label}  [ ] off")), "{label}:\n{rows}");
     }
 }

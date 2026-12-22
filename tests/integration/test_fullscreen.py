@@ -455,7 +455,7 @@ class TestFullscreen:
             until(app, lambda: seen == [("size", 1)])
             x, y = _row(app, "★")
             search = next(line for line in app.screen() if "Web search" in line)
-            assert search.index("○ off") == x
+            assert search.index("[ ] off") == x
             app.inject({"click": (x + 3, y)})
             until(app, lambda: seen[1:] == [("size", 4)])
 

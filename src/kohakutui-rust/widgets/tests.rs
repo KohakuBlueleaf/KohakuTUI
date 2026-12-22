@@ -3,6 +3,8 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::style::Modifier;
+use ratatui::text::Span;
 
 use super::{build, Component, Ctx, Emit, Input, Mouse, MouseAct, TextEditor, KINDS};
 use crate::proto::value::map;
@@ -791,6 +793,27 @@ fn progress_shows_value_total_and_percentage() {
 }
 
 #[test]
+fn a_still_progress_is_a_short_line_without_a_speed() {
+    let props = |v: i64| {
+        map(vec![
+            ("value", v.into()),
+            ("total", 50.into()),
+            ("label", "Moved".into()),
+            ("still", true.into()),
+        ])
+    };
+    let mut p = build("progress", &props(10)).unwrap();
+    std::thread::sleep(Duration::from_millis(70));
+    p.update(&props(34)).unwrap();
+    let line = texts(p.as_ref(), 100).remove(0);
+    assert!(line.ends_with(" 34/50  68%") && line.starts_with("Moved ━"), "{line}");
+    assert_eq!(line.matches(['━', '─']).count(), 40, "{line}");
+    p.update(&map(vec![("total", 100.into())])).unwrap();
+    let line = texts(p.as_ref(), 60).remove(0);
+    assert!(line.ends_with("─  34%"), "{line}");
+}
+
+#[test]
 fn table_reads_rows_as_arrays_or_maps() {
     let cols = Value::Array(vec![
         map(vec![("key", "n".into()), ("label", "Name".into())]),
@@ -805,6 +828,208 @@ fn table_reads_rows_as_arrays_or_maps() {
     assert_eq!(out[0], "Name │ v ");
     assert_eq!(out[2], "a    │ 1 ");
     assert_eq!(out[3], "bb   │ 22");
+}
+
+#[test]
+fn a_table_sets_numbers_right_and_its_header_chooses_a_column() {
+    let cols = Value::Array(vec![
+        "name".into(),
+        map(vec![
+            ("key", "n".into()),
+            ("label", "Count".into()),
+            ("align", "right".into()),
+        ]),
+    ]);
+    let rows = Value::Array(vec![
+        Value::Array(vec!["a".into(), 7.into()]),
+        Value::Array(vec!["b".into(), 123.into()]),
+    ]);
+    let props = vec![("columns", cols), ("rows", rows), ("borders", false.into())];
+    let mut t = build("table", &map(props)).unwrap();
+    assert_eq!(
+        texts(t.as_ref(), 40),
+        vec![
+            "name   Count",
+            "────────────",
+            "a          7",
+            "b        123"
+        ]
+    );
+    assert!(!t.focusable(), "nothing to choose");
+
+    t.update(&map(vec![
+        ("sortable", true.into()),
+        ("sorted", map(vec![("key", "n".into()), ("desc", true.into())])),
+    ]))
+    .unwrap();
+    assert!(t.focusable());
+    assert_eq!(texts(t.as_ref(), 40)[0], "name     Count ▾");
+    let none = KeyModifiers::NONE;
+    let got = keys(
+        t.as_mut(),
+        &[
+            (KeyCode::Right, none),
+            (KeyCode::Right, none),
+            (KeyCode::Enter, none),
+        ],
+        TYPED,
+    );
+    let count = Emit::Select { index: 1, value: "n".into() };
+    assert_eq!(got, vec![count], "the last column holds");
+    // a click on a name; one on a row is not the header's
+    let click = |t: &mut dyn Component, col, row| {
+        let mut out = Vec::new();
+        t.on_mouse(&Mouse { act: MouseAct::Click, col, row, width: 40 }, &mut out);
+        out
+    };
+    assert_eq!(click(t.as_mut(), 2, 0), vec![Emit::Select { index: 0, value: "name".into() }]);
+    assert_eq!(click(t.as_mut(), 10, 0), vec![Emit::Select { index: 1, value: "n".into() }]);
+    assert!(click(t.as_mut(), 2, 2).is_empty());
+}
+
+#[test]
+fn text_runs_keep_their_styles_and_later_rows_hang() {
+    let run = |text: &str, key: &'static str, v: Value| map(vec![("text", text.into()), (key, v)]);
+    let spans = Value::Array(vec![
+        run("✓ ", "tone", "ok".into()),
+        "one two".into(),
+        run(" three", "bold", true.into()),
+    ]);
+    let t = build("text", &map(vec![("spans", spans), ("hang", 2.into())])).unwrap();
+    assert_eq!(texts(t.as_ref(), 11), vec!["✓ one two", "  three"]);
+    let rows = t.lines(11, &ctx());
+    let bold = |line: &ratatui::text::Line| {
+        line.spans.iter().any(|s| {
+            s.style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        })
+    };
+    assert!(!bold(&rows[0]) && bold(&rows[1]));
+    let lines = Value::Array(vec!["a b".into(), "c\nd".into()]);
+    let two = build("text", &map(vec![("spans", lines), ("hang", 1.into())])).unwrap();
+    assert_eq!(texts(two.as_ref(), 20), vec!["a bc", "d"], "a run may end a line");
+    // too narrow for the hang: plain wrapping, nothing lost
+    assert_eq!(texts(t.as_ref(), 3).concat().replace(' ', ""), "✓onetwothree");
+}
+
+#[test]
+fn a_bar_stands_at_every_row_and_a_heading_before_its_rule() {
+    let bar = build("frame", &map(vec![("bar", true.into()), ("title", "Take care".into())]));
+    let bar = bar.unwrap();
+    assert_eq!(texts(bar.as_ref(), 8), vec!["▌ Take", "▌ care"]);
+    assert_eq!(bar.inset(), 2);
+    let body = vec![ratatui::text::Line::from("text")];
+    assert_eq!(plain(&bar.frame_children(body, 20)[0]), "▌ text");
+    let quote = build("frame", &map(vec![("bar", true.into())])).unwrap();
+    assert!(texts(quote.as_ref(), 20).is_empty(), "no row without a title");
+    let props = map(vec![("label", "Section".into()), ("heading", true.into())]);
+    let rule = build("divider", &props).unwrap();
+    assert_eq!(texts(rule.as_ref(), 12), vec!["Section ────"]);
+    assert_eq!(texts(rule.as_ref(), 7), vec!["Section"]);
+}
+
+#[test]
+fn an_area_is_filled_from_zero_with_the_lower_series_in_front() {
+    let props = map(vec![
+        ("mode", "area".into()),
+        ("height", 4.into()),
+        ("digits", 0.into()),
+        ("clear", true.into()),
+    ]);
+    let mut c = build("chart", &props).unwrap();
+    c.append(&map(vec![
+        ("low", numbers(&[2.0, 2.0])),
+        ("high", numbers(&[8.0, 4.0])),
+    ]))
+    .unwrap();
+    let rows = texts(c.as_ref(), 13);
+    let plot: Vec<String> = rows[1..5]
+        .iter()
+        .map(|r| r.chars().skip(3).collect())
+        .collect();
+    assert!(rows[4].starts_with("0 ┤"), "{rows:#?}");
+    assert!(plot[0].starts_with('█') && plot[0].ends_with(' '), "{rows:#?}");
+    assert!(plot[3].chars().all(|g| g != ' '), "{rows:#?}");
+    let foot = &c.lines(13, &ctx())[4];
+    let styles: Vec<_> = foot.spans[1..].iter().map(|s| s.style).collect();
+    assert!(styles.windows(2).all(|w| w[0] == w[1]), "one series covers the foot: {foot:?}");
+}
+
+#[test]
+fn what_can_be_typed_into_and_the_open_tab_stand_on_a_layer_not_the_selection() {
+    let raised = crate::text::theme::layer("raised").bg;
+    let selected = crate::text::theme::selection().bg;
+    assert!(raised.is_some() && raised != selected);
+    let background = |c: &dyn Component, word: &str, focused: bool| {
+        let line = c.lines(60, &ctx().focused(focused)).remove(0);
+        let span = line.spans.iter().find(|s| s.content.contains(word));
+        span.unwrap_or_else(|| panic!("{word}: {line:?}")).style.bg
+    };
+    let props = map(vec![("control", "text".into()), ("value", "Ann".into())]);
+    let text = build("field", &props).unwrap();
+    assert_eq!(background(text.as_ref(), "Ann", false), raised);
+    let labels = Value::Array(vec!["One".into(), "Two".into()]);
+    let tabs = build("tabs", &map(vec![("labels", labels)])).unwrap();
+    assert_eq!(background(tabs.as_ref(), "One", false), raised);
+    assert_eq!(background(tabs.as_ref(), "One", true), selected);
+    assert_eq!(background(tabs.as_ref(), "Two", false), None);
+}
+
+#[test]
+fn a_text_box_keeps_its_width_when_it_takes_the_keys_and_a_date_is_a_short_one() {
+    let raised = crate::text::theme::layer("raised").bg;
+    let width = |control: &str, focused: bool| {
+        let field = build("field", &map(vec![("control", control.into())])).unwrap();
+        let line = field.lines(50, &ctx().focused(focused)).remove(0);
+        let boxed = line.spans.iter().filter(|s| s.style.bg == raised);
+        boxed.map(|s| display_width(&s.content)).sum::<usize>()
+    };
+    assert_eq!(width("text", false), width("text", true));
+    for text in ["例如", &"寬".repeat(40), &"x".repeat(90)] {
+        for (prop, focused) in [("placeholder", false), ("value", false), ("value", true)] {
+            let props = map(vec![("control", "text".into()), (prop, text.into())]);
+            let field = build("field", &props).unwrap();
+            let line = field.lines(50, &ctx().focused(focused)).remove(0);
+            let boxed = line.spans.iter().filter(|s| s.style.bg == raised);
+            let columns = boxed.map(|s| display_width(&s.content)).sum::<usize>();
+            // a wide character that does not fit leaves one column
+            assert!(columns.abs_diff(width("text", false)) <= 1, "{prop} {text}: {columns}");
+            let caret = |s: &Span| s.style.add_modifier.contains(Modifier::REVERSED);
+            assert_eq!(line.spans.iter().any(caret), focused, "{line:?}");
+        }
+    }
+    assert_eq!((width("date", false), width("date", true)), (14, 14));
+}
+
+#[test]
+fn the_current_row_of_a_tree_is_marked_on_its_own_text() {
+    let items = Value::Array(vec!["a".into(), "b".into()]);
+    let tree = build("tree", &map(vec![("items", items)])).unwrap();
+    for focused in [true, false] {
+        let line = tree.lines(20, &ctx().focused(focused)).remove(0);
+        assert_eq!(line.style.bg, None, "an edge before it stays as it is");
+        assert!(line.spans.iter().any(|s| s.style.bg.is_some()) || !focused, "{line:?}");
+    }
+}
+
+#[test]
+fn a_button_takes_a_tone_and_its_segments_a_separator() {
+    let segments = Value::Array(vec!["[ a ]".into(), "[ b ]".into()]);
+    let props = map(vec![
+        ("segments", segments),
+        ("separator", " ".into()),
+        ("tone", "danger".into()),
+    ]);
+    let mut b = build("button", &props).unwrap();
+    assert_eq!(texts(b.as_ref(), 40)[0], "[ a ] [ b ]");
+    let focused = plain(&b.lines(40, &ctx().focused(true))[0]);
+    assert_eq!(focused, "[ a ] [ b ]", "nothing moves when it takes the keys");
+    let first = b.lines(40, &ctx()).remove(0).spans.remove(0);
+    assert_eq!(first.style.fg, crate::text::theme::danger().fg);
+    let mut out = Vec::new();
+    b.on_mouse(&Mouse { act: MouseAct::Click, col: 6, row: 0, width: 40 }, &mut out);
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "[ b ]".into() }]);
 }
 
 fn changes(emits: &[Emit]) -> Vec<Value> {
@@ -837,11 +1062,8 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
     let got = keys(slider.as_mut(), &[(KeyCode::Right, KeyModifiers::SHIFT)], TYPED);
     assert_eq!(changes(&got), vec![Value::from(1)], "clamped to max");
     assert!(changes(&keys(slider.as_mut(), &[(KeyCode::Right, none)], TYPED)).is_empty());
-    assert!(
-        texts(slider.as_ref(), 60)[0].starts_with("Rate  ━━━━"),
-        "{:?}",
-        texts(slider.as_ref(), 60)
-    );
+    let row = texts(slider.as_ref(), 60).remove(0);
+    assert!(row.starts_with("Rate  1    ━━━━") && row.ends_with("●  0–1"), "{row}");
 
     // radio and select choose among options by value
     let options = Value::Array(vec![
@@ -856,13 +1078,13 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
     let mut radio = field(props);
     let got = keys(radio.as_mut(), &[(KeyCode::Right, none), (KeyCode::Right, none)], TYPED);
     assert_eq!(changes(&got), vec![Value::from("biz")], "stops at the last option");
-    assert_eq!(texts(radio.as_ref(), 60)[0], "○ team  ◉ Business");
+    assert_eq!(texts(radio.as_ref(), 60)[0], "○ team  ● Business");
 
-    // a checkbox flips with space; it draws its label after the box
+    // a checkbox flips with space
     let mut check = field(map(vec![("control", "checkbox".into()), ("label", "Annual".into())]));
     let got = keys(check.as_mut(), &[(KeyCode::Char(' '), none)], TYPED);
     assert_eq!(changes(&got), vec![Value::from(true)]);
-    assert_eq!(texts(check.as_ref(), 60)[0], "☑ Annual");
+    assert_eq!(texts(check.as_ref(), 60)[0], "Annual  [✓] on");
 
     // text: every edit is a change; an echo of an older value never undoes newer typing
     let mut text = field(map(vec![("control", "text".into()), ("label", "Name".into())]));
@@ -871,13 +1093,13 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
     text.update(&map(vec![("value", "A".into())])).unwrap();
     text.update(&map(vec![("value", "An".into())])).unwrap();
     assert!(
-        texts(text.as_ref(), 40)[0].starts_with("Name  [Ann "),
+        texts(text.as_ref(), 40)[0].starts_with("Name   Ann "),
         "{:?}",
         texts(text.as_ref(), 40)
     );
     // a value from elsewhere (not an echo) replaces the text
     text.update(&map(vec![("value", "Bo".into())])).unwrap();
-    assert!(texts(text.as_ref(), 40)[0].starts_with("Name  [Bo "));
+    assert!(texts(text.as_ref(), 40)[0].starts_with("Name   Bo "));
 
     // a number takes typed digits, replacing the shown value
     let mut number = field(map(vec![("control", "number".into()), ("value", 100.into())]));
@@ -1380,6 +1602,19 @@ fn a_chart_names_its_lines_and_its_steps_where_they_are() {
     for width in 3..60 {
         let rows = texts(c.as_ref(), width);
         assert!(rows.iter().all(|r| display_width(r) <= width as usize), "{width}: {rows:?}");
+    }
+}
+
+#[test]
+fn the_axis_of_a_chart_writes_three_different_numbers() {
+    let props = map(vec![("digits", 0.into()), ("height", 5.into())]);
+    let mut chart = build("chart", &props).unwrap();
+    chart
+        .append(&map(vec![("s", Value::Array(vec![1.into(), 1.into()]))]))
+        .unwrap();
+    let text = texts(chart.as_ref(), 40).join("\n");
+    for tick in ["1.1 ┤", "1.0 ┤", "0.9 ┤"] {
+        assert!(text.contains(tick), "{tick}: {text}");
     }
 }
 

@@ -175,6 +175,8 @@ class TestApp:
             app.inject({"click": (rows[row].index(word) + 1, row)})
         expected = ["https://a.io/docs", "https://b.io/x", "https://c.io/p"]
         until(app, lambda: clicked == expected and opened == expected)
+        assert app.open_url("https://d.io") and not app.open_url("file:///etc/passwd")
+        until(app, lambda: opened == [*expected, "https://d.io"])
 
     def test_links_are_written_as_text_when_asked(self):
         with App(backend="test", size=(70, 6), interrupt="event", links="text") as app:

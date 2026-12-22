@@ -53,6 +53,7 @@ pub(crate) struct ControlSpot {
     pub y: u16,
     pub x: u16,
     pub rows: u16,
+    pub width: u16,
     /// Its own rows scrolled out above `y`.
     pub skip: u16,
 }

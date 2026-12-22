@@ -43,8 +43,9 @@ the same names.
 
 ## Layers
 
-`surface` is one step from the page, `raised` one step further. Used as `background`, they
-separate areas by tone instead of rules:
+`surface` is one step from the page, `raised` one step further (the "↓ N more" mark over a
+scrolled transcript is on it). Used as `background`, they separate areas by tone instead of
+rules:
 
 ```python
 app.panels.add(Pane(side="left", title="Agents", background="surface"))
@@ -52,7 +53,9 @@ app.head.add(TabStrip(tabs=[...], background="surface", look="page"))
 app.bottom.add(Footer(left="ready", background="surface"))
 ```
 
-The page itself stays the terminal's background. `terminal` has no layers: a `background` role
+On a layer, and behind the user's own messages, text without a colour of its own takes the
+theme's `text`, so it reads in a terminal whose default was made for another background. The
+page itself stays the terminal's background. `terminal` has no layers: a `background` role
 draws nothing there, so do not rely on it alone to tell two things apart.
 
 ## Truecolor

@@ -604,7 +604,7 @@ impl Component for Picker {
             let line = self.render_item(i, selected, w);
             match (selected, self.zone, list_focused) {
                 (true, Zone::List, _) => filled(line, w, theme::selection_bg()),
-                (_, _, true) => filled(line, w, theme::focus_area()),
+                (_, _, true) => filled(line, w, theme::inked(theme::focus_area())),
                 _ => line,
             }
         };

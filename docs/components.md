@@ -47,6 +47,7 @@ can be selected and nothing has to line up at the right.
 | `note` | at the right end of the rule, such as the key that enters a form; left out where both do not fit |
 | `tone`, `note_tone` | colours of the edge (default `border`) and the note (default `muted`) |
 | `align_labels` | one label column for the `Field`s directly in it |
+| `bar` | only a bar at the left, in `tone`, with the title above the children: a note, a quote |
 
 ![A form of loose controls, and the same form in a frame with one label column](images/components/frame.png)
 
@@ -91,6 +92,7 @@ Children side by side.
 | `gap` | blank columns between them |
 | `min_width` | narrower than this, the columns stack instead |
 | `pack` | each child at its own width, wrapping when the row is full (a row of badges or buttons) |
+| `rule` | a thin line between the columns |
 
 ### `Tabs`
 
@@ -100,7 +102,7 @@ does. Each switch emits `change` with the new index.
 
 ### `Divider`
 
-A horizontal rule; `label` is written into it.
+A horizontal rule; `label` is written into it, or with `heading=True` stands before it in bold.
 
 ## Text
 
@@ -108,6 +110,15 @@ A horizontal rule; `label` is written into it.
 
 Wrapped text in one style. `value`, `tone`, `bold`, `dim`, `italic`; `append` adds text. With
 `link="https://…"` the whole text is a hyperlink (see [Links](#links)).
+
+`spans` gives runs with a style each, drawn instead of `value`: strings, or `{"text", "tone",
+"bold", "italic", "dim", "link", "background"}`. `hang` indents every row after the first, so a
+long entry stays clear of its mark:
+
+```python
+Text(spans=[{"text": "✓ ", "tone": "ok"}, "Create the branch", {"text": "  main", "tone": "muted"}], hang=2)
+Text(spans=[{"text": " live ", "tone": "ok", "background": "raised"}])
+```
 
 Text wraps at spaces and between wide characters. In Chinese and Japanese text no row starts with
 closing punctuation (，。」…) or ends with an opening bracket (「（).
@@ -125,7 +136,7 @@ Links are OSC 8 hyperlinks: the text is shown, the URL travels with it, and the 
 it (ctrl+click or cmd+click in most terminals). A link wrapped over several lines stays one
 link. In full screen the mouse is the app's, so a click on a link sends a `link` event with
 its `url`, and the app opens http, https and mailto URLs in the browser (`App(open_links=False)`
-turns that off; handle `link` yourself instead).
+turns that off; handle `link` yourself instead). `app.open_url(url)` opens one from a button.
 
 Only http, https, mailto and file URLs become links; anything else, or a URL with control
 characters, stays text with the URL written after it. `App(links="text")` writes every link as
@@ -134,7 +145,8 @@ feature); plain output does that by itself.
 
 ### `Code`
 
-Monospace text behind a gutter. `value`, `lang`, `max_lines` (keep only the tail).
+Monospace text behind a gutter. `value`, `lang` (keywords bold and comments muted, for common
+languages), `max_lines` (keep only the tail).
 
 ### `Log`
 
@@ -147,8 +159,16 @@ Aligned label/value rows from `fields=[{"label", "value"}]` or a dict.
 
 ### `Table`
 
-`columns` (keys or `{key, label, align}`), `rows` (lists, or dicts keyed by column key),
-`max_rows`.
+| Prop | Meaning |
+| ---- | ------- |
+| `columns` | keys, or `{"key", "label", "align"}`; `align` `"right"` for numbers |
+| `rows` | lists, or dicts keyed by column key; `append` adds rows |
+| `max_rows` | only the last ones |
+| `borders` | `False`: blanks between the columns |
+| `sortable` | the header takes the keys: ←/→ move over the names, enter or a click sends `select` with the column's key; the app sorts the rows |
+| `sorted` | `{"key", "desc"}`: marks that column ▴ or ▾ |
+
+Where the columns do not fit, the widest one is cut first.
 
 ## Status
 
@@ -158,8 +178,9 @@ A spinner with a label and the elapsed time. `label`, `spinner`, `tone`.
 
 ### `Progress`
 
-A bar with value/total, rate and ETA. `value`, `total`, `label`, `unit`; `append(n)` sets the
-value.
+A bar with value/total, rate and ETA. `value`, `total`, `label`, `unit`, `tone`; `append(n)` sets
+the value. With `still=True` it is a share rather than work under way: no rate or ETA, and a line
+of at most 40 columns.
 
 ### `Sparkline`
 
@@ -175,7 +196,7 @@ NaN leaves a gap.
 
 | Prop | Meaning |
 | ---- | ------- |
-| `mode` | `"scatter"`: points instead of lines; `append` takes `[x, y]`, a list of them, or `{"series": points}`, and `max_points` drops the oldest |
+| `mode` | `"area"`: what is under each line filled, read from zero unless `y_min` says else. `"scatter"`: points instead of lines; `append` takes `[x, y]`, a list of them, or `{"series": points}`, and `max_points` drops the oldest |
 | `labels` | written along the x axis at even steps, instead of the first and last step; one without room is left out |
 | `end_labels` | each series' name and last value at the end of its line instead of in the legend, while that leaves the plot half of the width |
 | `colors` | `"theme"` (sapphire, amber, sage, coral, taaffeite, aquamarine) or a list of tones, one per series; default: the terminal's own colours |
@@ -240,7 +261,9 @@ Keys: enter submits; shift+enter, alt+enter, ctrl+j or `\` before enter insert a
 
 One focusable line (↓ from the composer reaches it). `label`, `value`, `hint`,
 `focused_hint`. With `segments=[{"label", "value"}]` it is several buttons in a row: ←/→ choose
-one while focused, and `select` carries that segment's value and index.
+one while focused, and `select` carries that segment's value and index. `tone` colours what is
+not focused; `separator` stands between segments, and with one the row keeps its widths while it
+is focused.
 
 ### `Field`
 

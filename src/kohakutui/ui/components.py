@@ -66,7 +66,11 @@ class Component:
 @dataclass
 class Text(Component):
     """Wrapped text in one style; ``append`` adds text. With ``link`` the whole text is a
-    hyperlink to that URL (http, https, mailto or file)."""
+    hyperlink to that URL (http, https, mailto or file).
+
+    ``spans`` are drawn instead of ``value``: strings, or ``{"text", "tone", "bold", "italic",
+    "dim", "link", "background"}``. ``hang`` indents every row after the first.
+    """
 
     kind: ClassVar[str] = "text"
     value: str = ""
@@ -75,6 +79,8 @@ class Text(Component):
     dim: bool | None = None
     italic: bool | None = None
     link: str | None = None
+    spans: list[Any] | None = None
+    hang: int | None = None
 
 
 @dataclass
@@ -88,7 +94,8 @@ class Markdown(Component):
 
 @dataclass
 class Code(Component):
-    """Monospace text behind a gutter; ``max_lines`` keeps only the tail."""
+    """Monospace text behind a gutter; ``lang`` sets keywords and comments apart, ``max_lines``
+    keeps only the tail."""
 
     kind: ClassVar[str] = "code"
     value: str = ""
@@ -118,13 +125,19 @@ class Status(Component):
 
 @dataclass
 class Progress(Component):
-    """A bar with value/total, rate and ETA; ``append(n)`` sets the value."""
+    """A bar with value/total, rate and ETA; ``append(n)`` sets the value.
+
+    ``still=True``: a share rather than work under way, so no rate or ETA, and a line of at
+    most 40 columns. ``tone`` colours the filled part.
+    """
 
     kind: ClassVar[str] = "progress"
     value: float = 0
     total: float | None = None
     label: str = ""
     unit: str | None = None
+    tone: str | None = None
+    still: bool | None = None
 
 
 @dataclass
@@ -145,6 +158,7 @@ class Chart(Component):
     ``append`` takes a number or a list (one series named after ``label``), or a dict
     ``{"loss": 0.41, "ema": 0.43}`` to feed several series at once. NaN leaves a gap.
 
+    ``mode="area"`` fills what is under each line, read from zero unless ``y_min`` says else.
     ``mode="scatter"`` draws points instead: ``append`` takes ``[x, y]``, a list of them, or
     ``{"series": points}``. ``labels`` are written along the x axis; ``end_labels`` puts each
     series' name and last value at the end of its line instead of in the legend; ``colors`` is
@@ -175,20 +189,31 @@ class KV(Component):
 
 @dataclass
 class Table(Component):
-    """Rows under a header; rows are lists or dicts keyed by column key."""
+    """Rows under a header; rows are lists or dicts keyed by column key.
+
+    A column is a key or ``{"key", "label", "align"}`` (``"right"`` for numbers).
+    ``borders=False`` leaves blanks between columns. ``sortable`` makes the header focusable:
+    ``select`` carries the chosen column's key, and ``sorted`` (``{"key", "desc"}``) marks the
+    column the rows are sorted by.
+    """
 
     kind: ClassVar[str] = "table"
     columns: list[Any] = field(default_factory=list)
     rows: list[Any] = field(default_factory=list)
     max_rows: int | None = None
+    borders: bool | None = None
+    sortable: bool | None = None
+    sorted: dict[str, Any] | None = None
 
 
 @dataclass
 class Divider(Component):
-    """A horizontal rule with an optional label."""
+    """A horizontal rule with an optional label: written into it, or with ``heading`` before
+    it in bold."""
 
     kind: ClassVar[str] = "divider"
     label: str | None = None
+    heading: bool | None = None
 
 
 @dataclass
@@ -224,7 +249,8 @@ class Frame(Component):
 
     ``tone`` colours the edge, ``note_tone`` the note, so a form can show that it takes keys
     and what gives it them. ``align_labels=True`` gives every ``Field`` directly in it one
-    label column.
+    label column. ``bar=True`` draws only a bar at the left in ``tone``, the title above the
+    children (a note, a quote).
     """
 
     kind: ClassVar[str] = "frame"
@@ -234,6 +260,7 @@ class Frame(Component):
     tone: str | None = None
     note_tone: str | None = None
     align_labels: bool | None = None
+    bar: bool | None = None
 
 
 @dataclass
@@ -411,7 +438,8 @@ class Button(Component):
     ``select`` carries ``value`` (the label when unset). ``hint`` follows the label while not
     focused, ``focused_hint`` while focused. With ``segments`` (``[{"label", "value"}]``) it is
     several buttons in one row: ←/→ choose one while focused, and ``select`` carries that
-    segment's value and index.
+    segment's value and index. ``tone`` colours what is not focused; ``separator`` stands
+    between segments (default: a dot) and keeps the row's widths while it is focused.
     """
 
     kind: ClassVar[str] = "button"
@@ -420,6 +448,8 @@ class Button(Component):
     hint: str | None = None
     focused_hint: str | None = None
     segments: list[Any] | None = None
+    tone: str | None = None
+    separator: str | None = None
 
 
 @dataclass
@@ -453,6 +483,7 @@ class Columns(Component):
 
     Where a column would be narrower than ``min_width`` the children stack instead. With
     ``pack`` every child keeps its own width (a row of badges) and the row wraps when full.
+    ``rule`` draws a thin line between the columns.
     """
 
     kind: ClassVar[str] = "columns"
@@ -461,6 +492,7 @@ class Columns(Component):
     gap: int | None = None
     min_width: int | None = None
     pack: bool | None = None
+    rule: bool | None = None
 
 
 @dataclass

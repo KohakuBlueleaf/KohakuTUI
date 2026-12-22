@@ -3,12 +3,13 @@
 //!
 //! With `segments` (`[{label, value}]`) the line is several buttons in a row: while focused
 //! ←/→ choose one (drawn as the selection), and enter, space or a click on a segment selects
-//! that segment's value with its index.
+//! that segment's value with its index. `tone` colours what is not focused, `separator` stands
+//! between segments.
 
 use std::any::Any;
 
 use crossterm::event::KeyCode;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::props::{upd_opt_str, upd_str};
@@ -21,6 +22,8 @@ const SEPARATOR: &str = "  ·  ";
 
 #[derive(Debug, Default)]
 pub struct Button {
+    tone: Option<String>,
+    separator: Option<String>,
     label: String,
     value: Option<Value>,
     /// Muted text after the label while not focused, e.g. "↓ to view".
@@ -33,6 +36,14 @@ pub struct Button {
 }
 
 impl Button {
+    fn style(&self) -> Style {
+        self.tone.as_deref().map_or_else(theme::accent, theme::tone)
+    }
+
+    fn separator(&self) -> &str {
+        self.separator.as_deref().unwrap_or(SEPARATOR)
+    }
+
     fn select(&self, out: &mut Vec<Emit>) {
         if let Some((_, value)) = self.segments.get(self.at) {
             out.push(Emit::Select { index: self.at as u32, value: value.clone() });
@@ -54,6 +65,8 @@ impl Component for Button {
     fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
         upd_str(p, "label", &mut self.label);
         upd_opt_str(p, "hint", &mut self.hint);
+        upd_opt_str(p, "tone", &mut self.tone);
+        upd_opt_str(p, "separator", &mut self.separator);
         upd_opt_str(p, "focused_hint", &mut self.focused_hint);
         if let Some(v) = get(p, "value") {
             self.value = (!v.is_nil()).then(|| v.clone());
@@ -84,14 +97,18 @@ impl Component for Button {
             let mut spans = Vec::new();
             for (i, (label, _)) in self.segments.iter().enumerate() {
                 if i > 0 {
-                    spans.push(Span::styled(SEPARATOR, theme::faint()));
+                    spans.push(Span::styled(self.separator().to_owned(), theme::faint()));
                 }
                 spans.push(match (ctx.focused, i == self.at) {
                     (true, true) => Span::styled(
-                        format!(" {label} "),
+                        // a separator of its own: the row keeps its widths
+                        match self.separator {
+                            Some(_) => label.clone(),
+                            None => format!(" {label} "),
+                        },
                         theme::selection().add_modifier(Modifier::BOLD),
                     ),
-                    _ => Span::styled(label.clone(), theme::accent()),
+                    _ => Span::styled(label.clone(), self.style()),
                 });
             }
             let hint = if ctx.focused {
@@ -109,7 +126,7 @@ impl Component for Button {
                 let style = theme::selection().add_modifier(Modifier::BOLD);
                 (Span::styled(format!(" {} ", self.label), style), &self.focused_hint)
             }
-            false => (Span::styled(self.label.clone(), theme::accent()), &self.hint),
+            false => (Span::styled(self.label.clone(), self.style()), &self.hint),
         };
         let mut spans = vec![label];
         if let Some(h) = hint {
@@ -145,15 +162,16 @@ impl Component for Button {
         if m.act != MouseAct::Click || m.row != 0 {
             return false;
         }
-        // which segment the click landed on (unfocused widths: label plus separator)
+        // which segment the click landed on; the part of the separator next to one is its own
+        let gap = display_width(self.separator());
         let mut col = 0;
         for (i, (label, _)) in self.segments.iter().enumerate() {
-            let w = display_width(label) + 2;
-            if (m.col as usize) < col + w {
+            let w = display_width(label);
+            if (m.col as usize) < col + w + gap.min(2) {
                 self.at = i;
                 break;
             }
-            col += w + display_width(SEPARATOR) - 2;
+            col += w + gap;
         }
         self.select(out);
         true

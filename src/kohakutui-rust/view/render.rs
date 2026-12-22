@@ -11,12 +11,21 @@ use crate::proto::NodeId;
 use crate::text::{clip, display_width, source, theme, MdLine};
 use crate::widgets::{Cell, Columns, Ctx, Markdown, Role, Stack};
 
-/// Input controls drawn: (first line, lines, node, column).
-pub(crate) type Controls = Vec<(usize, usize, NodeId, u16)>;
+/// An input control as drawn: its lines, and the columns it was given.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Drawn {
+    pub id: NodeId,
+    pub row: usize,
+    pub rows: usize,
+    pub x: u16,
+    pub width: u16,
+}
+
+pub(crate) type Controls = Vec<Drawn>;
 
 thread_local! {
-    /// While collecting (full screen), the input controls drawn: (first line, lines, node,
-    /// column), relative to the lines of the call that is collecting. Callers that place lines
+    /// While collecting (full screen), the input controls drawn, relative to the lines of the
+    /// call that is collecting. Callers that place lines
     /// shift what was pushed while they drew them (`shift_since`).
     static CONTROLS: std::cell::RefCell<Option<Controls>> =
         const { std::cell::RefCell::new(None) };
@@ -40,8 +49,8 @@ pub(crate) fn shift_since(mark: usize, rows: usize, cols: u16) {
     CONTROLS.with(|c| {
         if let Some(list) = c.borrow_mut().as_mut() {
             for entry in list.iter_mut().skip(mark) {
-                entry.0 += rows;
-                entry.3 += cols;
+                entry.row += rows;
+                entry.x += cols;
             }
         }
     });
@@ -56,10 +65,21 @@ fn drop_since(mark: usize) {
     });
 }
 
-fn push_control(lines: usize, id: NodeId) {
+/// Keeps the controls collected since `mark` within the `width` columns their part took.
+fn narrow_since(mark: usize, width: u16) {
     CONTROLS.with(|c| {
         if let Some(list) = c.borrow_mut().as_mut() {
-            list.push((0, lines, id, 0));
+            for entry in list.iter_mut().skip(mark) {
+                entry.width = entry.width.min(width);
+            }
+        }
+    });
+}
+
+fn push_control(rows: usize, id: NodeId, width: u16) {
+    CONTROLS.with(|c| {
+        if let Some(list) = c.borrow_mut().as_mut() {
+            list.push(Drawn { id, row: 0, rows, x: 0, width });
         }
     });
 }
@@ -95,7 +115,7 @@ fn on_layer(m: &Model, id: NodeId, lines: &mut [Line<'static>], width: u16) {
     let Some(name) = m.node(id).and_then(|n| n.background.as_deref()) else {
         return;
     };
-    let layer = theme::layer(name);
+    let layer = theme::inked(theme::layer(name));
     if layer.bg.is_some() {
         for line in lines {
             *line = banded(std::mem::take(line), width as usize, layer);
@@ -146,10 +166,11 @@ fn bare_lines(
     if target == Some(id) {
         *cursor = node.comp.cursor(width);
     }
+    if node.comp.focusable() && !node.sealed {
+        // of a container, its header
+        push_control(out.len(), id, width);
+    }
     if !node.comp.container() {
-        if node.comp.focusable() && !node.sealed {
-            push_control(out.len(), id);
-        }
         return out;
     }
 
@@ -165,15 +186,20 @@ fn bare_lines(
     if let Some((per_row, col_gap)) = node.comp.side_by_side() {
         let min = m.comp_as::<Columns>(id).map_or(16, |c| c.min_width);
         let child_ctx = ctx.focused(false).with_labels(0);
-        // columns are not tracked: their controls take keys, not clicks
         let mark = controls_mark();
-        if m.comp_as::<Columns>(id).is_some_and(|c| c.pack) {
-            out.extend(packed(m, &shown, col_gap, width, &child_ctx, target));
-            drop_since(mark);
-            return out;
-        }
-        out.extend(side_by_side(m, &shown, per_row, col_gap, min, width, &child_ctx, target));
-        drop_since(mark);
+        let children = match m.comp_as::<Columns>(id).is_some_and(|c| c.pack) {
+            true => packed(m, &shown, col_gap, width, &child_ctx, target),
+            false => {
+                let rule = m.comp_as::<Columns>(id).is_some_and(|c| c.rule);
+                let between = match rule {
+                    true => format!("{:^col_gap$}", "│"),
+                    false => " ".repeat(col_gap),
+                };
+                side_by_side(m, &shown, per_row, &between, min, width, &child_ctx, target)
+            }
+        };
+        shift_since(mark, out.len(), 0);
+        out.extend(children);
         return out;
     }
     let mut children = Vec::new();
@@ -221,14 +247,14 @@ fn bare_lines(
     out
 }
 
-/// Children in rows of `per_row` (0: one row), each at its share of `width` and padded to it;
-/// the rows of one band are zipped together. Columns narrower than `min` stack instead.
+/// Children in rows of `per_row` (0: one row), each at its share of `width` and padded to it,
+/// `between` two of them; the rows of one band are zipped together. Columns narrower than `min` stack instead.
 #[allow(clippy::too_many_arguments)]
 fn side_by_side(
     m: &Model,
     children: &[NodeId],
     per_row: usize,
-    gap: usize,
+    between: &str,
     min: usize,
     width: u16,
     ctx: &Ctx,
@@ -240,12 +266,16 @@ fn side_by_side(
         per_row
     };
     let w = width as usize;
+    let gap = display_width(between);
     let col_w = w.saturating_sub(gap * per_row.saturating_sub(1)) / per_row;
     let mut out = Vec::new();
     if col_w < min || per_row == 1 {
         for child in children {
             let mut sink = None;
-            out.extend(node_lines(m, *child, width, ctx, target, &mut sink));
+            let mark = controls_mark();
+            let lines = node_lines(m, *child, width, ctx, target, &mut sink);
+            shift_since(mark, out.len(), 0);
+            out.extend(lines);
         }
         return out;
     }
@@ -255,9 +285,12 @@ fn side_by_side(
         }
         let cols: Vec<Vec<Line<'static>>> = row
             .iter()
-            .map(|child| {
+            .enumerate()
+            .map(|(c, child)| {
                 let mut sink = None;
+                let mark = controls_mark();
                 let lines = node_lines(m, *child, col_w as u16, ctx, target, &mut sink);
+                shift_since(mark, out.len(), ((col_w + gap) * c) as u16);
                 lines.into_iter().map(source::unwrapped).collect()
             })
             .collect();
@@ -266,7 +299,7 @@ fn side_by_side(
             let mut spans: Vec<Span<'static>> = Vec::new();
             for (c, col) in cols.iter().enumerate() {
                 if c > 0 {
-                    spans.push(Span::raw(" ".repeat(gap)));
+                    spans.push(Span::styled(between.to_owned(), source::decor(theme::border())));
                 }
                 let line = col
                     .get(r)
@@ -303,9 +336,11 @@ fn packed(
             .sum::<usize>()
     };
     let mut bands: Vec<Vec<(usize, Vec<Line<'static>>)>> = vec![Vec::new()];
-    let mut used = 0;
+    // the columns taken in this band, the rows of the bands above it and its own
+    let (mut used, mut above, mut tall) = (0, 0, 0);
     for child in children {
         let mut sink = None;
+        let mark = controls_mark();
         let lines: Vec<_> = node_lines(m, *child, width, ctx, target, &mut sink)
             .into_iter()
             .map(source::unwrapped)
@@ -314,10 +349,14 @@ fn packed(
         let need = if used == 0 { own } else { used + gap + own };
         if need > w && used > 0 {
             bands.push(Vec::new());
-            used = own;
+            above += tall;
+            (used, tall) = (own, 0);
         } else {
             used = need;
         }
+        shift_since(mark, above, (used - own) as u16);
+        narrow_since(mark, own as u16);
+        tall = tall.max(lines.len());
         bands.last_mut().expect("a band").push((own, lines));
     }
     let mut out = Vec::new();
@@ -442,7 +481,7 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
 
     // the user's own messages sit on a full-width band so they stand out in the history
     if cell.role == Role::User {
-        let band = theme::user_band();
+        let band = theme::inked(theme::user_band());
         if band.bg.is_some() {
             for line in &mut parts.prefix {
                 *line = banded(std::mem::take(line), width as usize, band);
