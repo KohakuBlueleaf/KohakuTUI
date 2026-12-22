@@ -159,6 +159,10 @@ impl Component for Progress {
             &self.unit
         };
         let mut stats = match self.total {
+            // a share of one or of a hundred is its percentage
+            Some(t) if self.still && (t == 1.0 || t == 100.0) => {
+                format!(" {:>3.0}%", (self.value / t * 100.0).clamp(0.0, 100.0))
+            }
             Some(t) if t > 0.0 => {
                 let pct = (self.value / t * 100.0).clamp(0.0, 100.0);
                 format!(" {}/{} {pct:>3.0}%", short(self.value), short(t))

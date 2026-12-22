@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from kohakutui.app.core import open_link
 from kohakutui.app.events import Event
 from kohakutui.ui.components import Cell, Text
 
@@ -128,6 +129,11 @@ class ControlMixin:
         """Copies ``text``: to the system clipboard, or through tmux or the terminal (OSC 52)
         where that is the only way. A notice says which."""
         self.send([{"op": "copy", "text": text}])
+
+    def open_url(self, url: str) -> bool:
+        """Opens an http, https or mailto ``url`` in the browser, as a click on a link does;
+        False for any other."""
+        return open_link(url)
 
     def print(
         self, *args: Any, sep: str = " ", role: str = "output", tone: str | None = None

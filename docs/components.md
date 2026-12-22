@@ -136,7 +136,7 @@ Links are OSC 8 hyperlinks: the text is shown, the URL travels with it, and the 
 it (ctrl+click or cmd+click in most terminals). A link wrapped over several lines stays one
 link. In full screen the mouse is the app's, so a click on a link sends a `link` event with
 its `url`, and the app opens http, https and mailto URLs in the browser (`App(open_links=False)`
-turns that off; handle `link` yourself instead).
+turns that off; handle `link` yourself instead). `app.open_url(url)` opens one from a button.
 
 Only http, https, mailto and file URLs become links; anything else, or a URL with control
 characters, stays text with the URL written after it. `App(links="text")` writes every link as

@@ -806,6 +806,9 @@ fn a_still_progress_is_a_short_line_without_a_speed() {
     let line = texts(p.as_ref(), 100).remove(0);
     assert!(line.ends_with(" 34/50  68%") && line.starts_with("Moved ━"), "{line}");
     assert_eq!(line.matches(['━', '─']).count(), 40, "{line}");
+    p.update(&map(vec![("total", 100.into())])).unwrap();
+    let line = texts(p.as_ref(), 60).remove(0);
+    assert!(line.ends_with("─  34%"), "{line}");
 }
 
 #[test]
@@ -901,6 +904,9 @@ fn text_runs_keep_their_styles_and_later_rows_hang() {
         })
     };
     assert!(!bold(&rows[0]) && bold(&rows[1]));
+    let lines = Value::Array(vec!["a b".into(), "c\nd".into()]);
+    let two = build("text", &map(vec![("spans", lines), ("hang", 1.into())])).unwrap();
+    assert_eq!(texts(two.as_ref(), 20), vec!["a bc", "d"], "a run may end a line");
     // too narrow for the hang: plain wrapping, nothing lost
     assert_eq!(texts(t.as_ref(), 3).concat().replace(' ', ""), "✓onetwothree");
 }

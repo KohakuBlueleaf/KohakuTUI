@@ -82,6 +82,21 @@ impl Text {
     }
 }
 
+/// `spans` cut at their line ends.
+fn split_lines(spans: Vec<Span<'static>>) -> Vec<Vec<Span<'static>>> {
+    let mut lines = vec![Vec::new()];
+    for span in spans {
+        for (i, part) in span.content.split('\n').enumerate() {
+            if i > 0 {
+                lines.push(Vec::new());
+            }
+            let line = lines.last_mut().expect("a line");
+            line.push(Span::styled(part.to_owned(), span.style));
+        }
+    }
+    lines
+}
+
 /// The first `columns` of `spans`, and the rest.
 fn split_at(spans: Vec<Span<'static>>, columns: usize) -> [Vec<Span<'static>>; 2] {
     let (mut head, mut rest, mut used) = (Vec::new(), Vec::new(), 0);
@@ -146,16 +161,20 @@ impl Component for Text {
             return wrap_text(&self.shown(), self.style(), width);
         }
         let hang = if self.hang * 2 > width { 0 } else { self.hang };
-        let [head, rest] = split_at(self.runs(), hang);
-        let mut lines = wrap_spans(&rest, width.saturating_sub(hang));
-        for (i, line) in lines.iter_mut().enumerate().filter(|_| hang > 0) {
-            let lead = match i {
-                0 => head.clone(),
-                _ => vec![source::blank(hang)],
-            };
-            line.spans.splice(0..0, lead);
+        let mut out = Vec::new();
+        for line in split_lines(self.runs()) {
+            let [head, rest] = split_at(line, hang);
+            let mut rows = wrap_spans(&rest, width.saturating_sub(hang));
+            for (i, row) in rows.iter_mut().enumerate().filter(|_| hang > 0) {
+                let lead = match i {
+                    0 => head.clone(),
+                    _ => vec![source::blank(hang)],
+                };
+                row.spans.splice(0..0, lead);
+            }
+            out.extend(rows);
         }
-        lines
+        out
     }
 
     fn as_any(&self) -> &dyn Any {
