@@ -37,24 +37,31 @@ fn leave_out(
         .filter(|id| m.flush_state(*id).is_none())
         .take_while(|id| all || m.node(*id).is_some_and(|n| n.sealed))
         .collect();
-    let (mut kept, mut used) = (0, 0);
+    let (mut kept, mut used, mut newest) = (0, 0, true);
     for &id in ready.iter().rev() {
         let mut sink = None;
         used += separator(m, id).len() + node_lines(m, id, width, ctx, None, &mut sink).len();
-        if used > backlog.lines && (kept > 0 || backlog.lines == 0) {
+        if used > backlog.lines && (!newest || backlog.lines == 0) {
             break;
         }
+        newest = newest && m.node(id).is_some_and(|n| n.hidden);
         kept += 1;
     }
     let older = &ready[..ready.len() - kept];
     for &id in older {
         m.set_flush(id, FlushState::Full);
     }
-    let note = backlog.note.replace("{n}", &older.len().to_string());
-    (!older.is_empty()).then(|| Line::styled(note, theme::muted()))
+    let left_out = older
+        .iter()
+        .filter(|id| m.node(**id).is_some_and(|n| !n.hidden))
+        .count();
+    let note = backlog.note.replace("{n}", &left_out.to_string());
+    (left_out > 0).then(|| Line::styled(note, theme::muted()))
 }
 
-/// Takes every line that became final since the last call, advancing flush state.
+/// Takes every line that became final since the last call, advancing flush state. A hidden
+/// node writes nothing: sealed it is passed over, open it holds back what follows, as every
+/// open node does.
 pub fn take_flushable(
     m: &mut Model,
     width: u16,

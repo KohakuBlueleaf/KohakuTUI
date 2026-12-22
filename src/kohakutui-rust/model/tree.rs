@@ -144,6 +144,12 @@ impl Model {
         }
     }
 
+    /// The children of `id` that are drawn, in order.
+    pub fn shown(&self, id: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        let kids = self.children(id).iter().copied();
+        kids.filter(|c| self.node(*c).is_some_and(|n| !n.hidden))
+    }
+
     /// Whether `id` is not drawn: it or an ancestor is `hidden`, or it sits in a pane its
     /// container does not draw (a tab that is not open).
     pub fn hidden(&self, id: NodeId) -> bool {

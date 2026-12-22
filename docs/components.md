@@ -6,6 +6,8 @@ it later with `node.update(prop=value)`. Props left as `None` use the default. C
 
 Every node also takes `node.update(hidden=True)`: it and its children are not drawn, take no
 focus and no keys, and keep their state (an input keeps its draft); `hidden=None` shows it again.
+Inline, a hidden node that is sealed never reaches scrollback; an open one holds back what
+follows it, as every open node does.
 
 Every component takes `background`, a colour role, palette name or `#rrggbb` behind its whole
 width: `Footer(left="…", background="surface")`. On a `Pane` it covers the column to its full

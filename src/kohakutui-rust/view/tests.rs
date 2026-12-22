@@ -220,6 +220,117 @@ fn user_messages_sit_on_a_full_width_band_and_others_do_not() {
         .all(|s| s.style.bg.is_none()));
 }
 
+/// Two texts around a cell of three children, all in the document.
+fn page() -> Model {
+    let mut m = Model::new();
+    let text = |s: &str| map(vec![("value", s.into())]);
+    create(&mut m, 50, "text", TRANSCRIPT, text("above"));
+    create(&mut m, 51, "cell", TRANSCRIPT, map(vec![("role", "output".into())]));
+    for (id, word) in [(52, "one"), (53, "two"), (54, "three")] {
+        create(&mut m, id, "text", 51, text(word));
+    }
+    create(&mut m, 55, "text", TRANSCRIPT, text("below"));
+    m
+}
+
+fn hide(m: &mut Model, id: NodeId, hidden: bool) {
+    let props = map(vec![("hidden", hidden.into())]);
+    m.apply(Op::Update { id, props }).unwrap();
+}
+
+#[test]
+fn what_is_hidden_in_a_document_takes_no_rows_in_either_mode() {
+    let mut m = page();
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let mut draw = |m: &Model| -> (Vec<String>, Vec<String>) {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 12));
+        fullscreen(m, &mut vs, &mut buf, &ctx());
+        let row = |y| (0..20).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        let full = (0..12).map(|y| row(y).trim().to_owned()).collect();
+        let screen = inline(m, &ViewState::new(Mode::Inline), 20, 24, &ctx());
+        let line = texts(&screen.lines)
+            .iter()
+            .map(|l| l.trim().to_owned())
+            .collect();
+        (full, line)
+    };
+    let blank_ended = |rows: Vec<String>| -> Vec<String> {
+        let end = rows
+            .iter()
+            .rposition(|r| !r.is_empty())
+            .map_or(0, |i| i + 1);
+        let start = rows.iter().position(|r| !r.is_empty()).unwrap_or(0);
+        rows[start..end].to_vec()
+    };
+    let whole = vec!["above", "", "one", "two", "three", "", "below"];
+    for (off, rows) in [
+        (vec![], whole.clone()),
+        (vec![53], vec!["above", "", "one", "three", "", "below"]),
+        // no blank line stays behind, above or below
+        (vec![51], vec!["above", "", "below"]),
+        (vec![50, 51], vec!["below"]),
+        (vec![50], vec!["one", "two", "three", "", "below"]),
+        (vec![], whole),
+    ] {
+        for id in [50, 51, 53] {
+            hide(&mut m, id, off.contains(&id));
+        }
+        let (full, line) = draw(&m);
+        assert_eq!(blank_ended(full), rows, "full screen without {off:?}");
+        assert_eq!(blank_ended(line), rows, "inline without {off:?}");
+    }
+}
+
+#[test]
+fn what_is_hidden_never_reaches_scrollback_and_is_not_counted() {
+    let mut m = page();
+    hide(&mut m, 51, true);
+    for id in [50, 51] {
+        m.apply(Op::Seal { id }).unwrap();
+    }
+    assert_eq!(texts(&take_flushable(&mut m, 20, &ctx(), None)), ["above"]);
+    m.apply(Op::Seal { id: 55 }).unwrap();
+    assert_eq!(texts(&take_flushable(&mut m, 20, &ctx(), None)), ["", "below"]);
+
+    // an open one may be shown yet: what follows waits for it
+    let mut m = page();
+    hide(&mut m, 51, true);
+    for id in [50, 55] {
+        m.apply(Op::Seal { id }).unwrap();
+    }
+    assert_eq!(texts(&take_flushable(&mut m, 20, &ctx(), None)), ["above"]);
+    hide(&mut m, 51, false);
+    m.apply(Op::Seal { id: 51 }).unwrap();
+    let rest = texts(&take_flushable(&mut m, 20, &ctx(), None));
+    let rest: Vec<_> = rest.iter().map(|l| l.trim()).collect();
+    assert_eq!(rest, ["", "one", "two", "three", "", "below"]);
+
+    // left out of a backlog: named by how many were to be seen
+    let mut m = page();
+    hide(&mut m, 51, true);
+    for id in [50, 51, 55] {
+        m.apply(Op::Seal { id }).unwrap();
+    }
+    let backlog = Backlog { lines: 1, note: "{n} older".into() };
+    let lines = texts(&take_flushable(&mut m, 20, &ctx(), Some(&backlog)));
+    assert_eq!(lines, ["1 older", "", "below"]);
+}
+
+#[test]
+fn a_group_counts_the_calls_it_shows() {
+    let mut m = Model::new();
+    let group = map(vec![("batch", 3i64.into()), ("title", "calls".into())]);
+    create(&mut m, 60, "cell", TRANSCRIPT, group);
+    for id in [61, 62, 63] {
+        create(&mut m, id, "cell", 60, map(vec![("title", "read".into())]));
+    }
+    let head = |m: &Model| texts(&cell_parts(m, 60, 60, &ctx()).all()).join("\n");
+    assert!(head(&m).contains("3 calls"));
+    hide(&mut m, 62, true);
+    assert!(!head(&m).contains("calls"), "two are below the threshold: {}", head(&m));
+    assert_eq!(head(&m).matches("read").count(), 2);
+}
+
 #[test]
 fn a_hidden_node_is_not_drawn_or_focused_until_shown_again() {
     let c = ctx();
