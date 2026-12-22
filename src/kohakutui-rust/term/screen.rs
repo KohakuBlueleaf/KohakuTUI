@@ -14,7 +14,7 @@ use super::clipboard::{self, Clipboard};
 use super::guard::{mark_active, mark_fullscreen, restore_bytes};
 use super::out::TtyOut;
 use super::{Backend, History, Out, Term, TermError};
-use crate::text::link;
+use crate::text::{link, source};
 
 /// Prints changed cells; each run of cells sharing a link sits between OSC 8 open and close,
 /// and the mark (`underline_color`, see `text::link`) is stripped before the cell is printed.
@@ -43,6 +43,7 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
         }
         let mut plain = cell.clone();
         plain.underline_color = Color::Reset;
+        plain.modifier = source::strip(plain.modifier);
         run.push((x, y, plain));
     }
     flush(out, &mut run)?;

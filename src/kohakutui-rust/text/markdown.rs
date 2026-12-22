@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 
 use super::wrap::{display_width, wrap_spans};
 use super::MdLine;
-use super::{link, theme};
+use super::{link, source, theme};
 
 /// Renders `src` at `width` columns.
 pub fn render(src: &str, width: usize) -> Vec<MdLine> {
@@ -136,16 +136,25 @@ impl<'a> Renderer<'a> {
         for (i, c) in self.containers.iter_mut().enumerate() {
             match c {
                 Container::Quote => {
-                    spans.push(Span::styled("▌ ", theme::muted()));
+                    spans.push(Span::styled("▌ ", source::decor(theme::muted())));
                     w += 2;
                 }
                 Container::Item { marker, used } => {
                     let mw = display_width(marker);
                     if first && !*used && Some(i) == last_item {
-                        spans.push(Span::styled(marker.clone(), theme::accent()));
+                        match marker.strip_prefix('•') {
+                            Some(rest) => {
+                                spans.push(Span::styled("•", source::stands(theme::accent())));
+                                spans.push(Span::styled(rest.to_owned(), theme::accent()));
+                            }
+                            None => spans.push(Span::styled(marker.clone(), theme::accent())),
+                        }
                         *used = true;
-                    } else {
+                    } else if first && self.code.is_none() {
+                        // the indentation of a nested list
                         spans.push(Span::raw(" ".repeat(mw)));
+                    } else {
+                        spans.push(source::blank(mw));
                     }
                     w += mw;
                 }
@@ -229,7 +238,8 @@ impl<'a> Renderer<'a> {
             }
             Event::Rule => {
                 self.flush_inline();
-                let line = vec![Span::styled("─".repeat(self.width.min(40)), theme::muted())];
+                let style = source::rule(theme::muted());
+                let line = vec![Span::styled("─".repeat(self.width.min(40)), style)];
                 let src = self.line_start(at);
                 self.emit(line, src);
                 self.block_end();
@@ -399,7 +409,7 @@ impl<'a> Renderer<'a> {
             let line = part.strip_suffix('\n').unwrap_or(part);
             let src = self.line_start(offset.min(self.src.len()));
             let spans = vec![
-                Span::styled("  ", Style::default()),
+                source::blank(2),
                 Span::styled(line.to_owned(), theme::code()),
             ];
             self.emit(spans, src);
@@ -430,7 +440,7 @@ impl<'a> Renderer<'a> {
             let mut spans = Vec::new();
             for (i, w) in widths.iter().enumerate() {
                 if i > 0 {
-                    spans.push(Span::styled(" │ ", theme::muted()));
+                    spans.extend(source::column_border(theme::muted()));
                 }
                 let cell = row.get(i).map(String::as_str).unwrap_or("");
                 let style = if r == 0 {
@@ -438,7 +448,9 @@ impl<'a> Renderer<'a> {
                 } else {
                     Style::default()
                 };
-                spans.push(Span::styled(fit(cell, *w), style));
+                let (text, pad) = fit(cell, *w);
+                spans.push(Span::styled(text, style));
+                spans.push(source::blank(pad));
             }
             self.emit_unwrapped(spans, t.src);
             if r == 0 {
@@ -447,7 +459,7 @@ impl<'a> Renderer<'a> {
                     .map(|w| "─".repeat(*w))
                     .collect::<Vec<_>>()
                     .join("─┼─");
-                self.emit_unwrapped(vec![Span::styled(sep, theme::muted())], t.src);
+                self.emit_unwrapped(vec![Span::styled(sep, source::rule(theme::muted()))], t.src);
             }
         }
     }
@@ -460,11 +472,11 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// Pads or truncates `s` to exactly `w` columns.
-fn fit(s: &str, w: usize) -> String {
+/// `s` cut to at most `w` columns, and the padding that makes it exactly `w`.
+fn fit(s: &str, w: usize) -> (String, usize) {
     let sw = display_width(s);
     if sw <= w {
-        return format!("{s}{}", " ".repeat(w - sw));
+        return (s.to_owned(), w - sw);
     }
     let mut out = String::new();
     let mut used = 0;
@@ -478,6 +490,5 @@ fn fit(s: &str, w: usize) -> String {
     }
     out.push('…');
     used += 1;
-    out.push_str(&" ".repeat(w.saturating_sub(used)));
-    out
+    (out, w.saturating_sub(used))
 }

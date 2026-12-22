@@ -9,7 +9,7 @@ use super::props::upd_usize;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map};
 use crate::proto::Value;
-use crate::text::{clip, theme};
+use crate::text::{clip, source, theme};
 
 /// One row of a [`Tree`]: its depth, label, value and whether it can open.
 #[derive(Debug, Clone)]
@@ -153,10 +153,10 @@ impl Component for Tree {
                 let tone = r.tone.as_deref().map(theme::tone).unwrap_or_default();
                 let mut spans = vec![
                     Span::raw("  ".repeat(r.depth)),
-                    Span::styled(mark, theme::faint()),
+                    Span::styled(mark, source::decor(theme::faint())),
                 ];
                 if let Some(icon) = &r.icon {
-                    spans.push(Span::styled(format!("{icon} "), tone));
+                    spans.push(Span::styled(format!("{icon} "), source::decor(tone)));
                 }
                 spans.push(Span::styled(r.label.clone(), tone));
                 if let Some(d) = &r.detail {

@@ -13,11 +13,12 @@ use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use super::panes;
 use super::render::{cell_parts, collect_controls, navigable, node_lines, separator};
+use super::select::{self, Surface};
 use super::ViewState;
 use super::{Anchor, Mode};
 use crate::model::{FlushState, Model, BOTTOM, HEAD, LIVE, OVERLAYS, PANELS};
 use crate::proto::{Level, NodeId};
-use crate::text::{clip, display_width, theme};
+use crate::text::{clip, display_width, source, theme};
 use crate::widgets::{Cell, Ctx, Pane, Role};
 
 /// The inline viewport: its lines, the caret within them, and where the top overlay's content
@@ -144,23 +145,25 @@ fn framed(
     let inner = w - 4;
     let (mut lines, cursor) = region(m, id, inner as u16, ctx, focused.then_some(id));
     if !focused {
-        lines.push(Line::from(Span::styled(BLURRED_HINT, theme::muted())));
+        lines.push(Line::from(Span::styled(BLURRED_HINT, source::rule(theme::muted()))));
     }
     let edge = if focused {
         theme::accent()
     } else {
         theme::muted()
     };
-    let rule =
-        |l: &str, r: &str| Line::from(Span::styled(format!("{l}{}{r}", "─".repeat(w - 2)), edge));
+    let rule = |l: &str, r: &str| {
+        let text = format!("{l}{}{r}", "─".repeat(w - 2));
+        Line::from(Span::styled(text, source::rule(edge)))
+    };
     let mut out = vec![rule("╭", "╮")];
     for l in lines {
         let body = clip(l, inner);
         let used: usize = body.spans.iter().map(|s| display_width(&s.content)).sum();
-        let mut spans = vec![Span::styled("│ ", edge)];
+        let mut spans = vec![Span::styled("│ ", source::decor(edge))];
         spans.extend(body.spans);
         spans.push(Span::raw(" ".repeat(inner.saturating_sub(used))));
-        spans.push(Span::styled(" │", edge));
+        spans.push(Span::styled(" │", source::decor(edge)));
         out.push(Line::from(spans));
     }
     out.push(rule("╰", "╯"));
@@ -407,6 +410,8 @@ pub fn fullscreen(
     let target = input_target(m, vs);
     let width = area.width;
     vs.screen_width = width;
+    vs.screen_height = area.height;
+    vs.surfaces.clear();
     vs.find_caret = None;
 
     // the head row (a tab strip of pages) across the top, over everything else
@@ -486,11 +491,14 @@ pub fn fullscreen(
     // or around it (new lines, a re-wrap, a fold), until the user scrolls; messages that arrive
     // meanwhile are counted
     let cells = m.children(m.doc()).len();
+    hold_still(vs, &bases, total, h, cells);
     match vs.anchor.filter(|a| vs.scroll > 0 && vs.scroll == a.scroll) {
         Some(a) => {
             if let Some(&(_, base)) = bases.iter().find(|(id, _)| *id == a.node) {
                 let top = (base + a.offset).min(total);
-                vs.scroll = total.saturating_sub(top + h).max(1);
+                // 0 would follow again, which is right only while a selection holds the view
+                let least = usize::from(vs.hold.is_none());
+                vs.scroll = total.saturating_sub(top + h).max(least);
             }
             vs.unseen += cells.saturating_sub(a.cells);
         }
@@ -547,12 +555,19 @@ pub fn fullscreen(
     let end = total - vs.scroll;
     let start = end.saturating_sub(h);
     draw_lines(buf, main, &lines[start..end]);
+    if vs.hold.is_some() {
+        vs.hold = Some(vs.scroll);
+    }
+    let top_node = bases.iter().rev().find(|(_, b)| *b <= start);
+    vs.follow_top = top_node.map(|&(id, base)| (id, start - base, cells));
     if let Some(find) = vs.find.clone() {
         let current = found
             .get(found.len().saturating_sub(1 + find.current))
             .copied();
         mark_found(buf, main, &lines, start, end, &find.query, current);
     }
+    let starts = bases.iter().map(|&(id, at)| (at, id)).collect();
+    select::paint(vs, Surface::Main, &lines, starts, main, start, buf);
     vs.main_area = main;
     // top-level nodes that are not cells (a page's tree or table) take clicks
     vs.doc_rows = panes::visible_rows(&plain, start, end - start, main.y);
@@ -597,6 +612,7 @@ pub fn fullscreen(
     // scrolled past a prompt: the last one above the view stays on the top row
     if let Some(&at) = prompts.iter().rev().find(|&&at| at < start) {
         if main_h > 2 {
+            select::cover(vs, main, main.y, buf);
             buf.set_style(Rect::new(main.x, main.y, main.width, 1), theme::user_band());
             buf.set_line(main.x, main.y, &lines[at], main.width);
             vs.hits.retain(|&(y, _, _)| y != main.y);
@@ -620,11 +636,7 @@ pub fn fullscreen(
         };
         let hint = "  ↑ older · ↓ newer · esc";
         let head = format!(" find: {}", find.query);
-        for x in main.x..main.x + main.width {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.reset();
-            }
-        }
+        select::cover(vs, main, y, buf);
         let line = Line::from(vec![
             Span::styled(head.clone(), theme::selection()),
             Span::styled(count, theme::accent()),
@@ -640,11 +652,7 @@ pub fn fullscreen(
     {
         // a navigated message: its keys on the bottom row
         let y = main.y + main_h - 1;
-        for x in main.x..main.x + main.width {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.reset();
-            }
-        }
+        select::cover(vs, main, y, buf);
         let line = Line::from(vec![
             Span::styled(format!(" {hint} "), theme::selection()),
             Span::styled("  ↑↓ move · esc", theme::muted()),
@@ -665,11 +673,7 @@ pub fn fullscreen(
             .any(|&(y, _, id)| y == bottom && vs.nav == Some(id));
         let y = if covers { main.y } else { bottom };
         // the note's row is its own: what was drawn under it is cleared, not half covered
-        for x in main.x..main.x + main.width {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.reset();
-            }
-        }
+        select::cover(vs, main, y, buf);
         buf.set_line(main.x, y, &note, main.width);
     }
 
@@ -691,21 +695,24 @@ pub fn fullscreen(
         for y in 0..pane.height {
             buf.set_string(pane.x, pane.y + y, "│", theme::muted());
         }
-        draw_lines(buf, Rect::new(pane.x + 2, pane.y, inner, pane.height), &panel_lines);
+        let content = Rect::new(pane.x + 2, pane.y, inner, pane.height);
+        draw_lines(buf, content, &panel_lines);
+        select::paint(vs, Surface::Panel, &panel_lines, Vec::new(), content, 0, buf);
     }
 
     // under the transcript, in the chat column: toasts, the live rows, then the input
-    let mut y = below;
-    for group in [&toasts, &live] {
-        draw_lines(buf, Rect::new(column.x, y, cw, group.len() as u16), group);
-        y += group.len() as u16;
-    }
-    let bottom_y = y;
-    draw_lines(buf, Rect::new(column.x, y, cw, bottom.len() as u16), &bottom);
+    let notes: Vec<Line<'static>> = toasts.into_iter().chain(live).collect();
+    let notes_area = Rect::new(column.x, below, cw, notes.len() as u16);
+    draw_lines(buf, notes_area, &notes);
+    select::paint(vs, Surface::Notes, &notes, Vec::new(), notes_area, 0, buf);
+    let bottom_y = below + notes.len() as u16;
+    let bottom_area = Rect::new(column.x, bottom_y, cw, bottom.len() as u16);
+    draw_lines(buf, bottom_area, &bottom);
+    select::paint(vs, Surface::Bottom, &bottom, Vec::new(), bottom_area, 0, buf);
     let skip = u16::from(gap && docked.is_none() && !bottom_rows.is_empty());
     let room = bottom.len().saturating_sub(skip as usize);
     vs.bottom_rows = panes::visible_rows(&bottom_rows, 0, room, bottom_y + skip);
-    vs.bottom_area = Rect::new(column.x, bottom_y, cw, bottom.len() as u16);
+    vs.bottom_area = bottom_area;
 
     let mut cursor = bottom_cursor.map(|(r, c)| (column.x + c, bottom_y + r));
     vs.overlay_hit = None;
@@ -714,18 +721,48 @@ pub fn fullscreen(
         vs.overlay_hit = Some((top, bottom_y as i32 + 2, column.x + 2, cw.saturating_sub(4), rows));
     } else if let Some(top) = m.top_overlay() {
         let focused = target == Some(top);
-        let (modal_cursor, inner) = modal(m, top, buf, ctx, focused);
+        let (modal_cursor, inner) = modal(m, vs, top, buf, ctx, focused);
         vs.overlay_hit = Some((top, inner.y as i32, inner.x, inner.width, inner.height));
         if focused {
             cursor = modal_cursor;
         }
     }
-    select(vs, buf, area);
+    // what was selected is not on screen any more (a closed dialog, a hidden pane)
+    if !select::drawn_now(vs) {
+        select::clear(vs);
+    }
     // keys go to the find bar while it is open (unless a dialog has them)
     if vs.find.is_some() && m.top_overlay().is_none() {
         cursor = vs.find_caret;
     }
     cursor.filter(|(x, y)| *x < area.right() && *y < area.bottom())
+}
+
+/// While text is being selected or stays selected, a view that follows new lines keeps its top
+/// line instead (they are counted, as when the user has scrolled up), until the user scrolls.
+fn hold_still(
+    vs: &mut ViewState,
+    bases: &[(NodeId, usize)],
+    total: usize,
+    height: usize,
+    cells: usize,
+) {
+    match vs.hold {
+        Some(at) if at != vs.scroll => vs.hold = None,
+        Some(0) => {
+            let Some((node, offset, seen)) = vs.follow_top else {
+                return;
+            };
+            let base = bases.iter().find(|(id, _)| *id == node).map(|(_, b)| *b);
+            let top = base.map_or(total, |b| b + offset);
+            vs.scroll = total.saturating_sub(top + height);
+            if vs.scroll > 0 {
+                vs.unseen = cells.saturating_sub(seen);
+                vs.hold = Some(vs.scroll);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Lines of the transcript containing the find query (case-insensitive), top to bottom.
@@ -789,54 +826,11 @@ fn mark_found(
     }
 }
 
-/// The drag selection: its text is taken once, on release, from what this frame drew; then it
-/// is shown reversed until the next press.
-fn select(vs: &mut ViewState, buf: &mut Buffer, area: Rect) {
-    let Some(mut sel) = vs.selection else {
-        return;
-    };
-    // only what lies inside the selection's own area (and the screen)
-    let area = sel.bounds.intersection(area);
-    if area.is_empty() {
-        return;
-    }
-    let ((c0, r0), (c1, r1)) = sel.ordered();
-    let r1 = r1.min(area.bottom().saturating_sub(1));
-    if sel.done && !sel.copied {
-        let mut rows = Vec::new();
-        for y in r0.max(area.y)..=r1 {
-            let from = if y == r0 { c0.max(area.x) } else { area.x };
-            let to = if y == r1 {
-                c1
-            } else {
-                area.right().saturating_sub(1)
-            };
-            let row: String = (from..=to.min(area.right().saturating_sub(1)))
-                .map(|x| buf[(x, y)].symbol())
-                .collect();
-            rows.push(row.trim_end().to_owned());
-        }
-        let text = rows.join("\n");
-        if !text.trim().is_empty() {
-            vs.copied = Some(text);
-        }
-        sel.copied = true;
-        vs.selection = Some(sel);
-    }
-    for y in r0.max(area.y)..=r1 {
-        for x in area.x..area.right() {
-            if sel.contains(x, y) {
-                let cell = &mut buf[(x, y)];
-                cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
-            }
-        }
-    }
-}
-
 /// Draws an overlay as a centered bordered box; returns its caret in screen coordinates and
 /// the area its content was drawn in.
 fn modal(
     m: &Model,
+    vs: &mut ViewState,
     id: NodeId,
     buf: &mut Buffer,
     ctx: &Ctx,
@@ -847,7 +841,7 @@ fn modal(
     let inner_w = w.saturating_sub(4).max(1);
     let (mut lines, cursor) = region(m, id, inner_w, ctx, focused.then_some(id));
     if !focused {
-        let hint = Line::from(Span::styled(BLURRED_HINT, theme::muted()));
+        let hint = Line::from(Span::styled(BLURRED_HINT, source::rule(theme::muted())));
         lines.push(clip(hint, inner_w as usize));
     }
 
@@ -865,6 +859,7 @@ fn modal(
 
     let inner = Rect::new(rect.x + 2, rect.y + 1, inner_w, h.saturating_sub(2));
     draw_lines(buf, inner, &lines);
+    select::paint(vs, Surface::Overlay(id), &lines, Vec::new(), inner, 0, buf);
     let cursor = cursor
         .filter(|(r, _)| *r < inner.height)
         .map(|(r, c)| (inner.x + c, inner.y + r));

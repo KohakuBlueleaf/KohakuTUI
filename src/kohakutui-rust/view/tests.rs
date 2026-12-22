@@ -60,6 +60,12 @@ fn key(code: KeyCode, mods: KeyModifiers) -> Input {
     Input::Key { code, mods, at }
 }
 
+/// A whole left click: press and release at one place.
+fn click(m: &mut Model, vs: &mut ViewState, col: u16, row: u16, events: &mut Vec<Event>) -> bool {
+    let pressed = handle_mouse(m, vs, MouseEventKind::Down(MouseButton::Left), col, row, events);
+    handle_mouse(m, vs, MouseEventKind::Up(MouseButton::Left), col, row, events) || pressed
+}
+
 #[test]
 fn a_streaming_cell_reaches_scrollback_line_by_line_and_exactly_once() {
     let mut m = chat();
@@ -151,8 +157,12 @@ fn a_notice_keeps_a_blank_line_from_what_is_above_it() {
     create(&mut m, 40, "composer", BOTTOM, Value::Map(vec![]));
     let mut vs = ViewState::new(Mode::Inline);
     let until = Instant::now() + Duration::from_secs(5);
-    vs.toasts
-        .push(super::Toast { text: "saved".into(), level: crate::proto::Level::Info, until, copied: false });
+    vs.toasts.push(super::Toast {
+        text: "saved".into(),
+        level: crate::proto::Level::Info,
+        until,
+        copied: false,
+    });
     take_flushable(&mut m, 60, &c, None);
 
     let screen = inline(&m, &vs, 60, 12, &c);
@@ -549,13 +559,12 @@ fn full_screen_clicks_open_one_folded_cell_and_ctrl_o_opens_all() {
     let second = rows.iter().rposition(|r| r == "◆ grep  ▸").unwrap() as u16;
     assert_eq!(rows.iter().filter(|r| r.contains("rg pattern")).count(), 0);
 
-    let click = MouseEventKind::Down(MouseButton::Left);
     let mut events = Vec::new();
-    assert!(handle_mouse(&mut m, &mut vs, click, 2, second, &mut events));
+    assert!(click(&mut m, &mut vs, 2, second, &mut events));
     let rows = draw(&m, &mut vs);
     assert_eq!(rows.iter().filter(|r| r.contains("rg pattern")).count(), 1, "{rows:#?}");
-    let off = handle_mouse(&mut m, &mut vs, click, 2, 11, &mut events);
-    assert!(!off, "a click off any header does nothing");
+    click(&mut m, &mut vs, 2, 11, &mut events);
+    assert_eq!(draw(&m, &mut vs), rows, "a click off any header does nothing");
 
     vs.expand_all = true;
     let rows = draw(&m, &mut vs);
@@ -566,7 +575,7 @@ fn full_screen_clicks_open_one_folded_cell_and_ctrl_o_opens_all() {
     );
 
     let mut inline_vs = ViewState::new(Mode::Inline);
-    let inline_click = handle_mouse(&mut m, &mut inline_vs, click, 2, second, &mut events);
+    let inline_click = click(&mut m, &mut inline_vs, 2, second, &mut events);
     assert!(!inline_click, "inline mode has no transcript mouse");
 }
 
@@ -680,10 +689,9 @@ fn a_click_on_an_inline_dialog_reaches_the_row_it_landed_on() {
 
     // the viewport starts at screen row 3
     vs.overlay_hit = screen.overlay.map(|(id, r, c, w, h)| (id, 3 + r, c, w, h));
-    let click = MouseEventKind::Down(MouseButton::Left);
     let mut events = Vec::new();
-    assert!(!handle_mouse(&mut m, &mut vs, click, 0, 3 + beta, &mut events), "the gutter");
-    assert!(handle_mouse(&mut m, &mut vs, click, 4, 3 + beta, &mut events));
+    assert!(!click(&mut m, &mut vs, 0, 3 + beta, &mut events), "the gutter");
+    assert!(click(&mut m, &mut vs, 4, 3 + beta, &mut events));
     assert_eq!(events, vec![Event::Select { id: 50, index: 1, value: "beta".into() }]);
 
     // typed away from the dialog: a click on the input below it leaves the keys in the input
@@ -692,7 +700,7 @@ fn a_click_on_an_inline_dialog_reaches_the_row_it_landed_on() {
     handle_input(&mut m, &mut vs, key(KeyCode::Esc, KeyModifiers::NONE), &mut events);
     vs.overlay_blur = Some(50);
     let input_row = 3 + rows.len() as u16 - 1;
-    assert!(!handle_mouse(&mut m, &mut vs, click, 4, input_row, &mut events));
+    assert!(!click(&mut m, &mut vs, 4, input_row, &mut events));
     assert_eq!(vs.overlay_blur, Some(50));
 }
 
@@ -835,8 +843,7 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
     let col = line.find("Reset").unwrap() as u16;
 
     let mut events = Vec::new();
-    let press = MouseEventKind::Down(MouseButton::Left);
-    handle_mouse(&mut m, &mut vs, press, col + 1, row, &mut events);
+    click(&mut m, &mut vs, col + 1, row, &mut events);
     assert!(
         events.iter().any(
             |e| matches!(e, Event::Select { id: 52, value, .. } if *value == Value::from("reset"))
@@ -848,7 +855,7 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
     m.apply(Op::Seal { id: 50 }).unwrap();
     fullscreen(&m, &mut vs, &mut buf, &ctx());
     events.clear();
-    handle_mouse(&mut m, &mut vs, press, col + 1, row, &mut events);
+    click(&mut m, &mut vs, col + 1, row, &mut events);
     assert!(!events.iter().any(|e| matches!(e, Event::Select { .. })), "{events:?}");
 }
 

@@ -33,7 +33,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
-use crate::text::{display_width, theme};
+use crate::text::{display_width, source, theme};
 
 /// Keys closer together than this are a paste, so an Enter among them is a newline.
 pub const PASTE_BURST: Duration = Duration::from_millis(8);
@@ -490,6 +490,7 @@ impl Composer {
             Some(_) => theme::warn(),
             None => theme::muted(),
         };
+        let (side, edge) = (source::decor(border), source::rule(border));
         let top = match self.mode() {
             Some((_, label))
                 if !label.is_empty() && (width as usize) > display_width(label) + 6 =>
@@ -501,16 +502,16 @@ impl Composer {
             _ => format!("╭{}╮", "─".repeat(width as usize - 2)),
         };
         let rule = "─".repeat(width as usize - 2);
-        let mut out = vec![Line::from(Span::styled(top, border))];
+        let mut out = vec![Line::from(Span::styled(top, edge))];
         for line in rows {
             let pad = (inner as usize).saturating_sub(line.width());
-            let mut spans = vec![Span::styled("│ ", border)];
+            let mut spans = vec![Span::styled("│ ", side)];
             spans.extend(line.spans);
             spans.push(Span::raw(" ".repeat(pad)));
-            spans.push(Span::styled(" │", border));
+            spans.push(Span::styled(" │", side));
             out.push(Line::from(spans));
         }
-        out.push(Line::from(Span::styled(format!("╰{rule}╯"), border)));
+        out.push(Line::from(Span::styled(format!("╰{rule}╯"), edge)));
         (out, (row + 1 + shift, col + 2))
     }
 
@@ -560,10 +561,10 @@ impl Composer {
         let mut out = Vec::new();
         for (i, line) in lines.into_iter().enumerate() {
             let lead = if i == 0 { prompt } else { "  " };
-            let mut spans = vec![Span::styled(lead, lead_style)];
+            let mut spans = vec![Span::styled(lead, source::decor(lead_style))];
             if self.editor.is_empty() {
                 let ph = self.placeholder.clone().unwrap_or_default();
-                spans.push(Span::styled(truncate(&ph, avail), theme::muted()));
+                spans.push(Span::styled(truncate(&ph, avail), source::decor(theme::muted())));
             } else {
                 spans.extend(line.spans);
             }

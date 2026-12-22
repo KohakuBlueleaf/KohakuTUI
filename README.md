@@ -133,8 +133,8 @@ tool calls and background tasks under the input.</td>
 - **Input**: a multi-line input box with history and a command popup, buttons and segmented
   rows, pickers (filter, sections, multi-select, options), prompts (also secret input),
   confirmations, cards.
-- **Full screen**: wheel scrolling, clickable and keyboard-navigable folds, hover, drag to select
-  and copy (OSC 52), a side panel.
+- **Full screen**: wheel scrolling, clickable and keyboard-navigable folds, hover, drag, double-
+  and triple-click to select and copy source text, a side panel.
 - **Themes**: eight schemes (`kohaku-dark`, `kohaku-light`, `tokyo-night`, `solarized-*`,
   `colorblind-*`, `terminal`), truecolor with a 256-colour fallback, switchable at runtime.
 - **Capture**: `print` and `logging` output goes into the transcript instead of tearing the

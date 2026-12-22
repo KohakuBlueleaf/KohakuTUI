@@ -1,4 +1,4 @@
-//! Key routing (design §7.1): ctrl+c and bound chords first, then the answer key (it opens the
+//! Key routing (design §7.1): ctrl+c (copies while text is selected) and bound chords first, then the answer key (it opens the
 //! oldest held dialog; nothing else reaches one), then the top overlay (esc closes it, or holds
 //! it again), then the focused input, then the built-in keys (mode toggle, scrolling, focus
 //! cycling).
@@ -9,10 +9,9 @@
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui::layout::Rect;
 
 use super::layout::{input_target, page_input};
-use super::{Selection, ViewState};
+use super::{select, ViewState};
 use crate::model::{Model, BOTTOM, HEAD, LIVE, PANELS};
 use crate::proto::{Event, Mode, NodeId};
 use crate::widgets::{Emit, Input, Mouse, MouseAct};
@@ -45,8 +44,17 @@ pub fn handle_input(
 
     if let Input::Key { code, mods, .. } = &input {
         let (code, mods) = (*code, *mods);
+        // selected text takes ctrl+c (copy) and esc (deselect) before anything else does
         if code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL) {
+            if select::active(vs) {
+                select::copy_again(vs);
+                return Outcome::Redraw;
+            }
             return Outcome::Interrupt;
+        }
+        if code == KeyCode::Esc && select::active(vs) {
+            select::clear(vs);
+            return Outcome::Redraw;
         }
         if vs.find.is_some() && vs.mode == Mode::Fullscreen && top.is_none() {
             if let Some(outcome) = find_key(vs, code, mods) {
@@ -118,6 +126,7 @@ pub fn handle_input(
         }
     }
 
+    select::typed(vs);
     if let Some(t) = target {
         let (handled, submitted) = deliver(m, t, &input, events);
         if handled {
@@ -222,9 +231,9 @@ fn is_text(input: &Input) -> bool {
     }
 }
 
-/// One mouse event; returns whether the frame changed. With a dialog open it goes to the dialog
-/// (a click there also gives it the keys back); otherwise, in full screen, the wheel scrolls the
-/// transcript and a click on a folded cell's header opens or shuts it.
+/// One mouse event; returns whether the frame changed. In full screen a left press may start a
+/// selection (`select`), and what it hit acts when it is released in place; everything else
+/// acts at once.
 pub fn handle_mouse(
     m: &mut Model,
     vs: &mut ViewState,
@@ -233,16 +242,65 @@ pub fn handle_mouse(
     row: u16,
     events: &mut Vec<Event>,
 ) -> bool {
-    const WHEEL: usize = 3;
     vs.track_overlay(m.top_overlay());
-    if let Some(top) = m.top_overlay() {
+    if let Some(done) = select::mouse(m, vs, kind, (col, row), events) {
+        return done;
+    }
+    act(m, vs, kind, (col, row), false, events)
+}
+
+/// The transcript header drawn at `(col, row)`.
+pub(crate) fn header_at(vs: &ViewState, (col, row): (u16, u16)) -> Option<NodeId> {
+    let x = vs.main_area.x;
+    vs.hits
+        .iter()
+        .find(|(y, w, _)| *y == row && col >= x && col < x + *w)
+        .map(|&(_, _, id)| id)
+}
+
+/// The link drawn at `(col, row)`.
+fn link_at(vs: &ViewState, (col, row): (u16, u16)) -> Option<u32> {
+    vs.link_hits
+        .iter()
+        .find(|(y, x0, x1, _)| *y == row && (*x0..*x1).contains(&col))
+        .map(|h| h.3)
+}
+
+/// Whether a click at `at` would press something (rather than only focus the input).
+pub(crate) fn pressable(m: &Model, vs: &ViewState, at: (u16, u16)) -> bool {
+    m.top_overlay().is_some()
+        || header_at(vs, at).is_some()
+        || link_at(vs, at).is_some()
+        || super::panes::control_at(m, vs, at)
+}
+
+/// What a mouse event does where it is. With a dialog open it goes to the dialog (a click there
+/// also gives it the keys back), unless the press was `away` from it; otherwise, in full screen,
+/// the wheel scrolls the transcript and a click on a folded cell's header opens or shuts it.
+pub(crate) fn act(
+    m: &mut Model,
+    vs: &mut ViewState,
+    kind: MouseEventKind,
+    (col, row): (u16, u16),
+    away: bool,
+    events: &mut Vec<Event>,
+) -> bool {
+    const WHEEL: usize = 3;
+    let press = kind == MouseEventKind::Down(MouseButton::Left);
+    if let Some(url) = link_at(vs, (col, row))
+        .filter(|_| press && vs.mode == Mode::Fullscreen)
+        .and_then(crate::text::link::url)
+    {
+        events.push(Event::Link { url });
+        return true;
+    }
+    if let Some(top) = m.top_overlay().filter(|_| !away) {
         if overlay_mouse(m, vs, top, kind, col, row, events) {
             return true;
         }
-        // a press away from the dialog closes it (as esc would) and goes on to what it hit,
-        // so a dialog never holds the rest of the screen hostage
-        let press = matches!(kind, MouseEventKind::Down(MouseButton::Left | MouseButton::Middle));
-        if !press || vs.mode != Mode::Fullscreen || on_dialog(m, vs, top, col, row) {
+        // a middle press away from the dialog closes it as a left one does
+        let middle = kind == MouseEventKind::Down(MouseButton::Middle);
+        if !middle || vs.mode != Mode::Fullscreen || on_dialog(m, vs, top, col, row) {
             return false;
         }
         if !m.hold_again(top) {
@@ -256,22 +314,11 @@ pub fn handle_mouse(
     if let Some(done) = super::panes::mouse(m, vs, kind, col, row, events) {
         return done;
     }
-    let header_at = |vs: &ViewState| {
-        let x = vs.main_area.x;
-        vs.hits
-            .iter()
-            .find(|(y, w, _)| *y == row && col >= x && col < x + *w)
-            .map(|&(_, _, id)| id)
-    };
     match kind {
         // the pointer tints the header it is over; redraw only when that changes
         MouseEventKind::Moved => {
-            let hover = header_at(vs);
-            let link = vs
-                .link_hits
-                .iter()
-                .find(|(y, x0, x1, _)| *y == row && (*x0..*x1).contains(&col))
-                .map(|h| h.3);
+            let hover = header_at(vs, (col, row));
+            let link = link_at(vs, (col, row));
             if hover == vs.hover && link == vs.link_hover {
                 return false;
             }
@@ -308,48 +355,12 @@ pub fn handle_mouse(
                 vs.scroll = vs.scroll.saturating_sub(WHEEL);
             }
         }
-        // a press starts a possible selection (and toggles a header); a drag selects; the
-        // release copies what was selected
-        MouseEventKind::Down(MouseButton::Left) => {
-            // only a visible selection needs a redraw when the press clears it
-            let had = vs.selection.take().is_some_and(|s| s.anchor != s.head);
-            vs.selection = Some(Selection::new((col, row), selection_bounds(m, vs, col, row)));
-            match header_at(vs) {
-                // a header folds; a message with actions is picked for its keys
-                Some(id) if super::render::foldable(m, id) => m.toggle_open(id),
-                Some(id) => vs.nav = Some(id),
-                None => return had,
-            }
-        }
-        MouseEventKind::Drag(MouseButton::Left) => {
-            let Some(sel) = vs.selection.as_mut().filter(|s| !s.done) else {
-                return false;
-            };
-            let head = sel.clamp((col, row));
-            if sel.head == head {
-                return false;
-            }
-            sel.head = head;
-        }
-        MouseEventKind::Up(MouseButton::Left) => {
-            let Some(sel) = vs.selection.as_mut() else {
-                return false;
-            };
-            if sel.anchor == sel.head {
-                // a plain click: nothing selected; on a link it reports the URL
-                vs.selection = None;
-                let hit = vs
-                    .link_hits
-                    .iter()
-                    .find(|(y, x0, x1, _)| *y == row && (*x0..*x1).contains(&col));
-                if let Some(url) = hit.and_then(|h| crate::text::link::url(h.3)) {
-                    events.push(Event::Link { url });
-                }
-                return false;
-            }
-            sel.head = sel.clamp((col, row));
-            sel.done = true;
-        }
+        MouseEventKind::Down(MouseButton::Left) => match header_at(vs, (col, row)) {
+            // a header folds; a message with actions is picked for its keys
+            Some(id) if super::render::foldable(m, id) => m.toggle_open(id),
+            Some(id) => vs.nav = Some(id),
+            None => return false,
+        },
         _ => return false,
     }
     true
@@ -405,7 +416,7 @@ fn navigate(
 
 /// Whether a press lands on the dialog's box (its frame included) or, docked, anywhere in the
 /// input area it took over.
-fn on_dialog(m: &Model, vs: &ViewState, top: NodeId, col: u16, row: u16) -> bool {
+pub(crate) fn on_dialog(m: &Model, vs: &ViewState, top: NodeId, col: u16, row: u16) -> bool {
     if super::layout::docked_overlay(m) == Some(top) {
         let b = vs.bottom_area;
         if col >= b.x && col < b.x + b.width && row >= b.y && row < b.y + b.height {
@@ -450,6 +461,7 @@ fn overlay_mouse(
     let mut emits = Vec::new();
     if let Some(node) = m.node_mut(top).filter(|n| !n.sealed) {
         if node.comp.on_mouse(&mouse, &mut emits) {
+            vs.pressed = true;
             m.bump(top);
         }
     }
@@ -495,44 +507,6 @@ fn builtin(m: &Model, vs: &mut ViewState, code: KeyCode) -> Outcome {
 /// Every open focusable node in layout order: controls in the shown document's open cells
 /// (forms in a reply that is still live), the live region, then, in full screen, the head
 /// row and the panes, and the bottom region.
-/// The area a selection pressed at `(col, row)` stays in: the open dialog, a pane's content (its
-/// divider left out), the input region, or the transcript; the whole screen otherwise.
-pub(crate) fn selection_bounds(m: &Model, vs: &ViewState, col: u16, row: u16) -> Rect {
-    let inside = |r: Rect| col >= r.x && col < r.right() && row >= r.y && row < r.bottom();
-    if let Some((_, top, x, w, h)) = vs.overlay_hit {
-        let r = Rect::new(x, top.max(0) as u16, w, h);
-        if inside(r) {
-            return r;
-        }
-    }
-    for hit in vs.pane_hits.iter().filter(|h| !h.strip) {
-        if inside(hit.area) {
-            return hit.content();
-        }
-    }
-    // a boxed input: inside its border
-    let boxed = vs.bottom_rows.iter().find(|(y, h, id, _)| {
-        row >= *y
-            && row < y + h
-            && m.comp_as::<crate::widgets::Composer>(*id)
-                .is_some_and(|c| c.boxed)
-    });
-    if let Some(&(y, h, _, first)) = boxed {
-        let a = vs.bottom_area;
-        // the top border is the node's first row (unless scrolled off), the bottom its last
-        let top = if first == 0 { y + 1 } else { y };
-        let r = Rect::new(a.x + 2, top, a.width.saturating_sub(4), (y + h).saturating_sub(top + 1));
-        if inside(r) {
-            return r;
-        }
-    }
-    [vs.bottom_area, vs.main_area]
-        .into_iter()
-        .find(|r| inside(*r))
-        // (a literal: `Rect::new` would shrink it to fit u16 cells)
-        .unwrap_or(Rect { x: 0, y: 0, width: u16::MAX, height: u16::MAX })
-}
-
 pub(crate) fn focusable(m: &Model, mode: Mode) -> Vec<NodeId> {
     let full = mode == Mode::Fullscreen;
     let regions = [

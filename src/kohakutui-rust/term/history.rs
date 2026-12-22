@@ -89,7 +89,7 @@ impl Term {
 
 /// Writes one styled line at the cursor, then resets the style.
 pub(crate) fn write_line(w: &mut impl Write, line: &Line<'static>) -> io::Result<()> {
-    for span in &line.spans {
+    for span in line.spans.iter().filter(|s| !s.content.is_empty()) {
         let style = line.style.patch(span.style);
         let linked = crate::text::link::id_of(style.underline_color);
         queue!(w, SetAttribute(Attribute::Reset), ResetColor)?;

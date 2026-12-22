@@ -9,7 +9,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::display;
 use crate::proto::Value;
-use crate::text::{display_width, link, theme, wrap_text};
+use crate::text::{display_width, link, source, theme, wrap_text};
 
 fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
     match data {
@@ -126,11 +126,12 @@ impl Component for Code {
         };
         let mut out = Vec::new();
         if skip > 0 {
-            out.push(Line::from(Span::styled(format!("│ … {skip} more lines"), theme::muted())));
+            let style = source::rule(theme::muted());
+            out.push(Line::from(Span::styled(format!("│ … {skip} more lines"), style)));
         }
         for line in &src[skip..] {
             for wrapped in wrap_text(line, theme::code(), avail) {
-                let mut spans = vec![Span::styled("│ ", theme::muted())];
+                let mut spans = vec![Span::styled("│ ", source::decor(theme::muted()))];
                 spans.extend(wrapped.spans);
                 out.push(Line::from(spans));
             }

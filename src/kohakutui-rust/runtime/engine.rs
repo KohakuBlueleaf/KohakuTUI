@@ -18,6 +18,8 @@ use crate::widgets::{Ctx, Input};
 
 /// How often animated components (spinners, elapsed time) redraw.
 const TICK: Duration = Duration::from_millis(80);
+/// How often a drag held at an edge scrolls the text under it.
+const EDGE: Duration = Duration::from_millis(50);
 /// How long the end of the app waits for a copy still going on.
 const COPY_GRACE: Duration = Duration::from_secs(6);
 /// Presses this close together count as one ctrl+c sequence.
@@ -91,6 +93,7 @@ struct Engine {
     dirty: bool,
     next_draw: Instant,
     next_tick: Instant,
+    next_edge: Instant,
     syncs: Vec<Sender<()>>,
     interrupts: u8,
     last_interrupt: Option<Instant>,
@@ -141,6 +144,7 @@ impl Engine {
             dirty: true,
             next_draw: now,
             next_tick: now + TICK,
+            next_edge: now,
             syncs: Vec::new(),
             interrupts: 0,
             last_interrupt: None,
@@ -215,6 +219,9 @@ impl Engine {
         if self.animating() {
             until = until.min(self.next_tick);
         }
+        if view::at_edge(&self.vs) {
+            until = until.min(self.next_edge);
+        }
         if let Some(t) = self.vs.toasts.iter().map(|t| t.until).min() {
             until = until.min(t);
         }
@@ -246,6 +253,11 @@ impl Engine {
                 self.dirty = true;
             }
         }
+        if now >= self.next_edge && view::at_edge(&self.vs) {
+            self.next_edge = now + EDGE;
+            self.dirty |= view::autoscroll(&mut self.vs);
+        }
+        self.dirty |= view::settle(&mut self.vs);
         if self.vs.expire_toasts(now) {
             self.dirty = true;
         }
@@ -410,6 +422,7 @@ impl Engine {
             return;
         }
         self.vs.mode = mode;
+        self.vs.deselect();
         self.vs.scroll = 0;
         self.expand_return = false;
         if mode == Mode::Inline {

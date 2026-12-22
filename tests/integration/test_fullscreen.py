@@ -6,7 +6,9 @@ from kohakutui import (
     Button,
     Cell,
     Composer,
+    Confirm,
     Field,
+    Markdown,
     Pane,
     Prompt,
     Stack,
@@ -249,3 +251,40 @@ class TestFullscreen:
             assert not any("Save it" in line for line in app.screen())
             app.inject({"key": "tab"})
             until(app, lambda: any("Save it" in line for line in app.screen()))
+
+    def test_selected_text_is_copied_as_source_and_keeps_ctrl_c_and_esc(self):
+        source = "Some prose that wraps at this width.\n\n```python\nif x:\n\treturn 1\n```"
+        with App(
+            backend="test", size=(30, 14), interrupt="event", mode="fullscreen"
+        ) as app:
+            seen: list[tuple[str, dict]] = []
+            for kind in ("copy", "interrupt", "action"):
+                app.on(kind)(lambda ev, k=kind: seen.append((k, dict(ev.data))))
+            app.bottom.add(Composer())
+            app.transcript.add(Cell(role="assistant", children=[Markdown(source)]))
+            until(app, lambda: "return 1" in _screen(app))
+
+            (x0, y0), (x1, y1) = _row(app, "Some"), _row(app, "return 1")
+            app.inject({"drag": (x0, y0, x1 + 7, y1)})
+            until(app, lambda: seen)
+            text = "Some prose that wraps at this width.\n\nif x:\n\treturn 1"
+            assert seen == [("copy", {"text": text, "to": "clipboard"})]
+            until(app, lambda: f"copied {len(text)} characters" in _screen(app))
+
+            app.inject({"key": "ctrl+c"})
+            until(app, lambda: len(seen) == 2)
+            app.inject({"key": "esc"}, {"key": "ctrl+c"})
+            until(app, lambda: len(seen) == 3)
+            assert [k for k, _ in seen] == ["copy", "copy", "interrupt"]
+
+            # a dialog: its text can be taken without answering it
+            answers: list[object] = []
+            dialog = app.overlays.add(Confirm("Really delete it?"))
+            app.on("submit", dialog)(lambda ev: answers.append(ev.value))
+            until(app, lambda: "Really" in _screen(app))
+            x, y = _row(app, "Really")
+            app.inject({"drag": (x, y, x + 16)})
+            until(app, lambda: len(seen) == 4)
+            assert seen[-1][1]["text"] == "Really delete it?" and not answers
+            app.inject({"click": _row(app, "Yes")})
+            until(app, lambda: answers == [True])

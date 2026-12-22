@@ -39,6 +39,7 @@ look (an error is red, a selection is highlighted) or to paint screenshots.
 | `{"paste": "abc"}` | a bracketed paste |
 | `{"key": "ctrl+t"}` | a key or chord: `enter`, `esc`, `tab`, `up`, `pgdn`, `ctrl+enter`, `alt+j`, … |
 | `{"click": (col, row)}` | a left click (full screen) |
+| `{"drag": (from_col, row, to_col)}` | a drag along a row; a fourth number is the row it ends on (full screen) |
 | `{"scroll": n}` | mouse-wheel steps, positive is up (full screen) |
 | `{"resize": (cols, rows)}` | a terminal resize |
 
