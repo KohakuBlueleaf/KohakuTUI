@@ -114,7 +114,7 @@ pub(crate) fn node_lines(
     cursor: &mut Option<(u16, u16)>,
 ) -> Vec<Line<'static>> {
     if m.comp_as::<Cell>(id).is_some() {
-        return cell_parts(m, id, width, ctx).all();
+        return cell_parts(m, id, width, &ctx.with_labels(0)).all();
     }
     let mut lines = bare_lines(m, id, width, ctx, target, cursor);
     on_layer(m, id, &mut lines, width);
@@ -161,23 +161,15 @@ fn bare_lines(
         .collect();
     if let Some((per_row, col_gap)) = node.comp.side_by_side() {
         let min = m.comp_as::<Columns>(id).map_or(16, |c| c.min_width);
+        let child_ctx = ctx.focused(false).with_labels(0);
         // columns are not tracked: their controls take keys, not clicks
         let mark = controls_mark();
         if m.comp_as::<Columns>(id).is_some_and(|c| c.pack) {
-            out.extend(packed(m, &shown, col_gap, width, &ctx.focused(false), target));
+            out.extend(packed(m, &shown, col_gap, width, &child_ctx, target));
             drop_since(mark);
             return out;
         }
-        out.extend(side_by_side(
-            m,
-            &shown,
-            per_row,
-            col_gap,
-            min,
-            width,
-            &ctx.focused(false),
-            target,
-        ));
+        out.extend(side_by_side(m, &shown, per_row, col_gap, min, width, &child_ctx, target));
         drop_since(mark);
         return out;
     }

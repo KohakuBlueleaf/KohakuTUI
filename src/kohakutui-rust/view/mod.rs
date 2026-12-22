@@ -45,6 +45,18 @@ pub(crate) struct Anchor {
     pub cells: usize,
 }
 
+/// An input control inside a cell or a container, as drawn.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ControlSpot {
+    pub id: NodeId,
+    /// The first screen row and column it takes, and how many rows.
+    pub y: u16,
+    pub x: u16,
+    pub rows: u16,
+    /// Its own rows scrolled out above `y`.
+    pub skip: u16,
+}
+
 /// What of the focused node the frame being drawn brings into view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reveal {
@@ -158,8 +170,8 @@ pub struct ViewState {
     /// nodes that are not cells (pages: trees, tables), which take clicks like pane content.
     pub(crate) main_area: ratatui::layout::Rect,
     pub(crate) doc_rows: Vec<(u16, u16, NodeId, u16)>,
-    /// Input controls inside open transcript cells as drawn: (row, rows, node, first column).
-    pub(crate) control_rows: Vec<(u16, u16, NodeId, u16)>,
+    /// Input controls inside the transcript's cells and containers.
+    pub(crate) control_rows: Vec<ControlSpot>,
     /// The document drawn on the last frame: a change (shown, or the shown one removed) resets
     /// the per-document view state.
     pub(crate) shown: NodeId,

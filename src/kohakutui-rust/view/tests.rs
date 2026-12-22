@@ -1514,3 +1514,57 @@ fn an_input_in_a_frame_keeps_its_caret_inside() {
     assert_eq!(caret, Some((3 + 2 + 3, 10)));
     assert_eq!(buf[(5, 10)].symbol(), "a");
 }
+
+#[test]
+fn a_list_inside_a_container_takes_clicks_in_a_page_and_in_a_pane_scrolled_or_not() {
+    let items = Value::Array(
+        (0..30)
+            .map(|i| Value::from(format!("row {i:02}")))
+            .collect(),
+    );
+    for pane in [false, true] {
+        let mut m = Model::new();
+        let parent = if pane {
+            create(&mut m, 40, "pane", crate::model::PANELS, map(vec![("side", "left".into())]));
+            40
+        } else {
+            TRANSCRIPT
+        };
+        create(&mut m, 45, "frame", parent, map(vec![("title", "Jobs".into())]));
+        create(&mut m, 41, "tree", 45, map(vec![("items", items.clone())]));
+        let mut vs = ViewState::new(Mode::Fullscreen);
+        vs.focus = Some(41);
+        for code in [KeyCode::Home, KeyCode::End] {
+            press(&mut m, &mut vs, code);
+            let rows = drawn(&m, &mut vs, 80, 12);
+            for (y, row) in rows.iter().enumerate() {
+                let Some(at) = row.find("row ") else { continue };
+                let col = crate::text::display_width(&row[..at]) as u16;
+                let mut events = Vec::new();
+                click(&mut m, &mut vs, col + 1, y as u16, &mut events);
+                let label = &row[at..at + 6];
+                let chosen = events.iter().any(|e| match e {
+                    Event::Select { id: 41, value, .. } => value.as_str() == Some(label),
+                    _ => false,
+                });
+                assert!(chosen, "pane {pane}, {label} at {y}: {events:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_label_column_stays_with_the_fields_directly_in_it() {
+    let mut m = framed_form(vec![("align_labels", true.into())]);
+    let inner = |label: &str| map(vec![("control", "toggle".into()), ("label", label.into())]);
+    create(&mut m, 50, "stack", 40, map(vec![]));
+    create(&mut m, 51, "field", 50, inner("In"));
+    create(&mut m, 60, "columns", 40, map(vec![("min_width", 4.into())]));
+    create(&mut m, 61, "field", 60, inner("Co"));
+    create(&mut m, 70, "cell", 40, map(vec![("role", "assistant".into())]));
+    create(&mut m, 71, "field", 70, inner("Ce"));
+    let rows = drawn(&m, &mut ViewState::new(Mode::Fullscreen), 40, 14).join("\n");
+    for label in ["In", "Co", "Ce"] {
+        assert!(rows.contains(&format!("{label}  ○ off")), "{label}:\n{rows}");
+    }
+}

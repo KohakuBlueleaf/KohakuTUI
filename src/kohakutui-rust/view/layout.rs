@@ -572,11 +572,7 @@ pub fn fullscreen(
     vs.main_area = main;
     // top-level nodes that are not cells (a page's tree or table) take clicks
     vs.doc_rows = panes::visible_rows(&plain, start, end - start, main.y);
-    vs.control_rows = controls
-        .into_iter()
-        .filter(|(i, len, _, _)| *i >= start && i + len <= end)
-        .map(|(i, len, id, x)| (main.y + (i - start) as u16, len as u16, id, main.x + x))
-        .collect();
+    vs.control_rows = panes::visible_controls(&controls, start, end - start, (main.x, main.y));
     if vs.scroll > 0 {
         // the node holding the top line, and how far into it, for the next frame
         if let Some(&(node, base)) = bases.iter().rev().find(|(_, b)| *b <= start) {

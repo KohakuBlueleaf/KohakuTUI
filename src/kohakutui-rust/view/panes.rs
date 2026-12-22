@@ -15,9 +15,9 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::input::to_event;
-use super::render::{collect_controls, controls_mark, node_lines, shift_since};
+use super::render::{collect_controls, controls_mark, node_lines, shift_since, Controls};
 use super::select::{self, Surface};
-use super::{Reveal, ViewState};
+use super::{ControlSpot, Reveal, ViewState};
 use crate::model::{Model, PANELS};
 use crate::proto::value::map;
 use crate::proto::{Event, NodeId, Value};
@@ -42,10 +42,20 @@ pub(crate) struct PaneHit {
     pub divider: u16,
     /// Children as drawn: (first row on screen, rows, node, first row of the node shown).
     pub rows: Vec<(u16, u16, NodeId, u16)>,
+    /// The controls among them and inside them.
+    pub controls: Vec<ControlSpot>,
     /// The screen column where children's content starts.
     pub content_x: u16,
     /// The title row (a click there collapses the pane).
     pub title_row: Option<u16>,
+}
+
+impl PaneHit {
+    /// The control at screen `(col, row)`, else the child there, in its own coordinates.
+    fn node_at(&self, (col, row): (u16, u16)) -> Option<(NodeId, u16, u16)> {
+        control_in(&self.controls, (col, row))
+            .or_else(|| node_at(&self.rows, self.content_x, col, row))
+    }
 }
 
 /// An in-progress divider drag.
@@ -113,6 +123,7 @@ pub(crate) fn split(m: &Model, area: Rect) -> (Rect, Vec<PaneHit>) {
             area: Rect::new(x, area.y, w, area.height),
             divider,
             rows: Vec::new(),
+            controls: Vec::new(),
             content_x: x + 1,
             title_row: None,
         });
@@ -131,6 +142,7 @@ pub(crate) fn split(m: &Model, area: Rect) -> (Rect, Vec<PaneHit>) {
             area: Rect::new(right, area.y, w, area.height),
             divider: right,
             rows: Vec::new(),
+            controls: Vec::new(),
             content_x: right + 2,
             title_row: None,
         });
@@ -206,7 +218,7 @@ pub(crate) fn draw(
     let ((lines, rows), controls) = collect_controls(|| stacked(m, hit.id, content_w, ctx, target));
     let max = lines.len().saturating_sub(room);
     let mut top = vs.pane_scroll.get(&hit.id).copied().unwrap_or(0).min(max);
-    let spots = controls.into_iter().map(|(i, len, id, _)| (i, len, id));
+    let spots = controls.iter().map(|&(i, len, id, _)| (i, len, id));
     if let Some(spot) = spot(m, spots, target, reveal, room) {
         top = into_view(top, room, spot).min(max);
     }
@@ -215,6 +227,7 @@ pub(crate) fn draw(
         buf.set_line(inner.x + 1, y + i as u16, line, content_w);
     }
     hit.rows = visible_rows(&rows, top, room, y);
+    hit.controls = visible_controls(&controls, top, room, (hit.content_x, y));
     let starts = rows.iter().map(|&(at, _, id)| (at, id)).collect();
     let content = Rect::new(inner.x + 1, y, content_w, room as u16);
     select::paint(vs, Surface::Pane(hit.id), &lines, starts, content, top, buf);
@@ -327,6 +340,32 @@ pub(crate) fn visible_rows(
         .collect()
 }
 
+/// The part of each control inside the window `[top, top + room)`, placed from screen `(x, y)`.
+pub(crate) fn visible_controls(
+    controls: &Controls,
+    top: usize,
+    room: usize,
+    (x, y): (u16, u16),
+) -> Vec<ControlSpot> {
+    let rows: Vec<_> = controls
+        .iter()
+        .map(|&(at, len, id, _)| (at, len, id))
+        .collect();
+    let column = |id| controls.iter().find(|c| c.2 == id).map_or(0, |c| c.3);
+    visible_rows(&rows, top, room, y)
+        .into_iter()
+        .map(|(y, rows, id, skip)| ControlSpot { id, y, x: x + column(id), rows, skip })
+        .collect()
+}
+
+/// The control at screen `(col, row)`, with the row and column in its own coordinates.
+fn control_in(spots: &[ControlSpot], (col, row): (u16, u16)) -> Option<(NodeId, u16, u16)> {
+    spots
+        .iter()
+        .find(|s| (s.y..s.y + s.rows).contains(&row) && col >= s.x)
+        .map(|s| (s.id, row - s.y + s.skip, col - s.x))
+}
+
 /// The node drawn at screen `(col, row)` in a set of recorded rows, with the row and column
 /// in the node's own coordinates.
 pub(crate) fn node_at(
@@ -405,17 +444,14 @@ fn click(
 /// Whether a control or a pane's or page's node that takes clicks is at `(col, row)`.
 pub(crate) fn control_at(m: &Model, vs: &ViewState, (col, row): (u16, u16)) -> bool {
     let takes = |id: NodeId| m.comp(id).is_some_and(|c| c.focusable());
-    let control = vs
-        .control_rows
-        .iter()
-        .any(|(y, h, _, x)| row >= *y && row < y + h && col >= *x);
+    let control = control_in(&vs.control_rows, (col, row));
     let page = node_at(&vs.doc_rows, vs.main_area.x, col, row);
     let pane = vs
         .pane_hits
         .iter()
         .find(|h| h.area.contains((col, row).into()))
-        .and_then(|h| node_at(&h.rows, h.content_x, col, row));
-    control
+        .and_then(|h| h.node_at((col, row)));
+    control.is_some()
         || page
             .filter(|_| vs.main_area.contains((col, row).into()))
             .or(pane)
@@ -467,7 +503,7 @@ pub(crate) fn mouse(
     let inside = |r: Rect| col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height;
     if let Some(hit) = vs.pane_hits.iter().find(|h| inside(h.area)).cloned() {
         let content_w = hit.area.width.saturating_sub(3);
-        let at = node_at(&hit.rows, hit.content_x, col, row);
+        let at = hit.node_at((col, row));
         return Some(match kind {
             MouseEventKind::Down(MouseButton::Left) if hit.strip => {
                 set_pane(m, hit.id, None, Some(false), events);
@@ -508,12 +544,7 @@ pub(crate) fn mouse(
     }
     // a control in an open cell (a form in a reply): it takes the click where it was drawn
     if inside(vs.main_area) && kind == MouseEventKind::Down(MouseButton::Left) {
-        let hit = vs
-            .control_rows
-            .iter()
-            .find(|(y, h, _, x)| row >= *y && row < y + h && col >= *x)
-            .map(|&(y, _, id, x)| (id, row - y, col - x));
-        if let Some(at) = hit {
+        if let Some(at) = control_in(&vs.control_rows, (col, row)) {
             let width = vs.main_area.width;
             click(m, vs, Some(at), MouseAct::Click, width, events);
             return Some(true);
