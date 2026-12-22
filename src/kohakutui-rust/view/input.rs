@@ -16,7 +16,7 @@ use super::layout::{input_target, page_input};
 use super::{select, ViewState};
 use crate::model::{Model, BOTTOM, HEAD, LIVE, PANELS};
 use crate::proto::{Event, Mode, NodeId};
-use crate::widgets::{Emit, Input, Mouse, MouseAct};
+use crate::widgets::{Emit, Input, Mouse, MouseAct, Stack};
 
 /// How long a held dialog must have been on screen before the answer key opens it, so a key
 /// meant for the one before it never does.
@@ -130,7 +130,7 @@ pub fn handle_input(
 
     select::typed(vs);
     if let Some(t) = target {
-        let (handled, submitted) = deliver(m, t, &input, events);
+        let (handled, submitted) = deliver(m, vs, t, &input, events);
         if handled {
             if submitted && top.is_some_and(|o| o != t) {
                 vs.overlay_blur = None;
@@ -142,7 +142,7 @@ pub fn handle_input(
         if let Some(top) = top.filter(|o| *o == t && is_text(&input) && !docked) {
             if let Some(page) = page_input(m, vs) {
                 vs.overlay_blur = Some(top);
-                deliver(m, page, &input, events);
+                deliver(m, vs, page, &input, events);
                 return Outcome::Redraw;
             }
         }
@@ -160,12 +160,10 @@ pub fn handle_input(
             let inputs = [BOTTOM, LIVE, PANELS]
                 .into_iter()
                 .flat_map(|r| m.subtree(r))
-                .filter(|id| {
-                    *id != t && m.node(*id).is_some_and(|n| !n.sealed && n.comp.focusable())
-                })
+                .filter(|id| *id != t && takes_keys(m, *id))
                 .collect::<Vec<_>>();
             for other in inputs {
-                if deliver(m, other, &input, events).0 {
+                if deliver(m, vs, other, &input, events).0 {
                     vs.focus = Some(other);
                     return Outcome::Redraw;
                 }
@@ -186,17 +184,17 @@ pub fn handle_input(
     }
 
     // esc on a control in the transcript (a form in a reply), the head row or a pane gives the
-    // keys back to the input
+    // keys back to the input, when there is one on screen
     if code == KeyCode::Esc && top.is_none() {
         let away = |t: &NodeId| {
             m.doc_of(*t) == Some(m.doc()) || matches!(m.region_of(*t), Some(HEAD | PANELS))
         };
         if let Some(t) = target.filter(away) {
-            let back = m.subtree(BOTTOM).into_iter().find(|id| {
-                *id != t && m.node(*id).is_some_and(|n| !n.sealed && n.comp.focusable())
-            });
-            vs.focus = back;
-            return Outcome::Redraw;
+            let mut inputs = m.subtree(BOTTOM).into_iter();
+            if let Some(back) = inputs.find(|id| *id != t && takes_keys(m, *id)) {
+                vs.focus = Some(back);
+                return Outcome::Redraw;
+            }
         }
     }
 
@@ -209,7 +207,13 @@ pub fn handle_input(
 }
 
 /// Gives `input` to node `id`; returns (handled, it submitted).
-fn deliver(m: &mut Model, id: NodeId, input: &Input, events: &mut Vec<Event>) -> (bool, bool) {
+fn deliver(
+    m: &mut Model,
+    vs: &mut ViewState,
+    id: NodeId,
+    input: &Input,
+    events: &mut Vec<Event>,
+) -> (bool, bool) {
     let mut emits = Vec::new();
     let handled = match m.node_mut(id) {
         Some(node) if !node.sealed => node.comp.on_input(input, &mut emits),
@@ -218,6 +222,7 @@ fn deliver(m: &mut Model, id: NodeId, input: &Input, events: &mut Vec<Event>) ->
     if !handled {
         return (false, false);
     }
+    vs.follow_keys = true;
     let submitted = emits.iter().any(|e| matches!(e, Emit::Submit(_)));
     events.extend(emits.into_iter().map(|e| to_event(id, e)));
     m.bump(id);
@@ -488,7 +493,7 @@ fn builtin(m: &Model, vs: &mut ViewState, code: KeyCode) -> Outcome {
             vs.focus = Some(inputs[next]);
         }
         (KeyCode::Tab, _) | (KeyCode::BackTab, _) => {
-            let inputs = focusable(m, vs.mode);
+            let inputs = in_tab_order(m, vs.mode);
             if inputs.is_empty() {
                 return Outcome::Nothing;
             }
@@ -510,6 +515,34 @@ fn builtin(m: &Model, vs: &mut ViewState, code: KeyCode) -> Outcome {
 /// (forms in a reply that is still live), the live region, then, in full screen, the head
 /// row and the panes, and the bottom region.
 pub(crate) fn focusable(m: &Model, mode: Mode) -> Vec<NodeId> {
+    inputs(m, mode, Model::subtree)
+}
+
+/// The same nodes in the order tab reaches them: a container with `tab_order: "newest"` gives
+/// its last child first.
+fn in_tab_order(m: &Model, mode: Mode) -> Vec<NodeId> {
+    fn walk(m: &Model, id: NodeId) -> Vec<NodeId> {
+        let kids = m.children(id).iter().copied();
+        let newest = m.comp_as::<Stack>(id).is_some_and(|s| s.tab_newest);
+        let kids: Vec<NodeId> = if newest {
+            kids.rev().collect()
+        } else {
+            kids.collect()
+        };
+        let inside = kids.into_iter().flat_map(|kid| walk(m, kid));
+        std::iter::once(id).chain(inside).collect()
+    }
+    inputs(m, mode, walk)
+}
+
+/// Whether `id` can be given the keys: open, on screen and an input.
+fn takes_keys(m: &Model, id: NodeId) -> bool {
+    m.node(id).is_some_and(|n| !n.sealed && n.comp.focusable())
+        && !m.ancestors_sealed(id)
+        && !m.hidden(id)
+}
+
+fn inputs(m: &Model, mode: Mode, under: impl Fn(&Model, NodeId) -> Vec<NodeId>) -> Vec<NodeId> {
     let full = mode == Mode::Fullscreen;
     let regions = [
         Some(m.doc()),
@@ -521,9 +554,8 @@ pub(crate) fn focusable(m: &Model, mode: Mode) -> Vec<NodeId> {
         .into_iter()
         .flatten()
         .chain([BOTTOM])
-        .flat_map(|r| m.subtree(r))
-        .filter(|id| m.node(*id).is_some_and(|n| !n.sealed && n.comp.focusable()))
-        .filter(|id| !m.ancestors_sealed(*id) && !m.hidden(*id))
+        .flat_map(|r| under(m, r))
+        .filter(|id| takes_keys(m, *id))
         .collect()
 }
 
@@ -533,7 +565,7 @@ fn cycle_area(m: &Model, vs: &mut ViewState, back: bool) {
     let mut areas = vec![m.doc(), LIVE, HEAD];
     areas.extend(vs.pane_hits.iter().filter(|h| !h.strip).map(|h| h.id));
     areas.push(BOTTOM);
-    let inputs = focusable(m, vs.mode);
+    let inputs = in_tab_order(m, vs.mode);
     let firsts: Vec<(NodeId, NodeId)> = areas
         .iter()
         .filter_map(|&a| inputs.iter().find(|i| m.is_within(**i, a)).map(|&i| (a, i)))

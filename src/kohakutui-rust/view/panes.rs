@@ -15,9 +15,9 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::input::to_event;
-use super::render::node_lines;
+use super::render::{collect_controls, controls_mark, node_lines, shift_since};
 use super::select::{self, Surface};
-use super::ViewState;
+use super::{Reveal, ViewState};
 use crate::model::{Model, PANELS};
 use crate::proto::value::map;
 use crate::proto::{Event, NodeId, Value};
@@ -151,7 +151,7 @@ pub(crate) fn draw(
     hit: &mut PaneHit,
     buf: &mut Buffer,
     ctx: &Ctx,
-    target: Option<NodeId>,
+    (target, reveal): (Option<NodeId>, Reveal),
 ) {
     let a = hit.area;
     if a.height == 0 {
@@ -203,9 +203,13 @@ pub(crate) fn draw(
     if room == 0 {
         return;
     }
-    let (lines, rows) = stacked(m, hit.id, content_w, ctx, target);
+    let ((lines, rows), controls) = collect_controls(|| stacked(m, hit.id, content_w, ctx, target));
     let max = lines.len().saturating_sub(room);
-    let top = vs.pane_scroll.get(&hit.id).copied().unwrap_or(0).min(max);
+    let mut top = vs.pane_scroll.get(&hit.id).copied().unwrap_or(0).min(max);
+    let spots = controls.into_iter().map(|(i, len, id, _)| (i, len, id));
+    if let Some(spot) = spot(m, spots, target, reveal, room) {
+        top = into_view(top, room, spot).min(max);
+    }
     vs.pane_scroll.insert(hit.id, top);
     for (i, line) in lines.iter().skip(top).take(room).enumerate() {
         buf.set_line(inner.x + 1, y + i as u16, line, content_w);
@@ -220,6 +224,37 @@ pub(crate) fn draw(
     if top < max {
         let last = y + room as u16 - 1;
         buf.set_string(inner.x + inner.width - 1, last, "↓", theme::faint());
+    }
+}
+
+/// The lines of the focused node to bring into a view of `room` rows, among `spots` ((first
+/// line, lines, node)): all of it when it just got the keys and fits, else the row they act on.
+pub(crate) fn spot(
+    m: &Model,
+    mut spots: impl Iterator<Item = (usize, usize, NodeId)>,
+    target: Option<NodeId>,
+    reveal: Reveal,
+    room: usize,
+) -> Option<(usize, usize)> {
+    if reveal == Reveal::Nothing {
+        return None;
+    }
+    let (at, len, id) = spots.find(|(_, _, id)| Some(*id) == target)?;
+    let row = m.comp(id).and_then(|c| c.focus_row());
+    match row {
+        Some(row) if reveal == Reveal::Row || len > room => Some((at + usize::from(row), 1)),
+        _ => Some((at, len)),
+    }
+}
+
+/// The first line of a view of `room` rows, now at `top`, moved as little as shows `spot`.
+pub(crate) fn into_view(top: usize, room: usize, (at, len): (usize, usize)) -> usize {
+    if at < top {
+        at
+    } else if at + len > top + room {
+        (at + len).saturating_sub(room).min(at)
+    } else {
+        top
     }
 }
 
@@ -238,7 +273,9 @@ pub(crate) fn stacked(
             continue;
         }
         let mut sink = None;
+        let mark = controls_mark();
         let got = node_lines(m, child, width, ctx, target, &mut sink);
+        shift_since(mark, lines.len(), 0);
         rows.push((lines.len(), got.len(), child));
         lines.extend(got);
     }

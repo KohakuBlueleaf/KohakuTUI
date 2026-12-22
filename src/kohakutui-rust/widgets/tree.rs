@@ -261,6 +261,10 @@ impl Component for Tree {
         true
     }
 
+    fn focus_row(&self) -> Option<u16> {
+        Some(self.cursor.saturating_sub(self.drawn_top.get()) as u16)
+    }
+
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
         let Input::Key { code, mods, .. } = input else {
             return false;

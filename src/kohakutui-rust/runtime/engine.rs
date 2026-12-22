@@ -420,7 +420,7 @@ impl Engine {
                 }
             }
             Op::Focus { id } => match self.model.node(id) {
-                Some(n) if n.comp.focusable() && !n.sealed => self.vs.focus = Some(id),
+                Some(n) if n.comp.focusable() && !n.sealed => self.vs.focus_on(id),
                 Some(_) => self.report(Some(id), format!("node {id} cannot take focus")),
                 None => self.report(Some(id), format!("no node {id}")),
             },

@@ -45,7 +45,35 @@ pub(crate) struct Anchor {
     pub cells: usize,
 }
 
+/// What of the focused node the frame being drawn brings into view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reveal {
+    Nothing,
+    /// All of it: it just got the keys.
+    Node,
+    /// The row a key acted on.
+    Row,
+}
+
 impl ViewState {
+    /// Gives node `id` the keys and brings it into view, also when it has them already.
+    pub(crate) fn focus_on(&mut self, id: NodeId) {
+        self.focus = Some(id);
+        self.shown_focus = None;
+    }
+
+    /// Notes that `target` has the keys on this frame; returns what to show of it.
+    pub(crate) fn reveal(&mut self, target: Option<NodeId>) -> Reveal {
+        let keys = std::mem::take(&mut self.follow_keys);
+        let new = self.shown_focus != target;
+        self.shown_focus = target;
+        match (new, keys) {
+            (true, _) => Reveal::Node,
+            (false, true) => Reveal::Row,
+            _ => Reveal::Nothing,
+        }
+    }
+
     /// Ends a text selection.
     pub(crate) fn deselect(&mut self) {
         select::clear(self);
@@ -102,6 +130,8 @@ pub struct ViewState {
     pub(crate) overlay_hit: Option<(NodeId, i32, u16, u16, u16)>,
     /// Full screen: the node that had the keys on the last frame.
     pub(crate) shown_focus: Option<NodeId>,
+    /// A key was given to the focused node: the row it acts on comes into view.
+    pub(crate) follow_keys: bool,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
     /// Foldable headers on the last full-screen frame: (row, width, node).
@@ -207,6 +237,7 @@ impl ViewState {
             offered: None,
             overlay_hit: None,
             shown_focus: None,
+            follow_keys: false,
             seen_top: None,
             hits: Vec::new(),
             scroll_hits: Vec::new(),

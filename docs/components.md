@@ -27,6 +27,11 @@ A vertical container.
 | ---- | ------- |
 | `title` | a bold line above the children |
 | `gap` | blank lines between children |
+| `tab_order` | `"newest"`: tab enters the last child first, then the ones before it (the order inside each child stays) |
+
+`Document` and the regions take `tab_order` too: with
+`app.transcript.update(tab_order="newest")` one tab from the input reaches the newest form in
+the transcript, however many older ones there are.
 
 ### `Cell`
 
@@ -263,7 +268,8 @@ moves the cursor to a value. When `items` change, the cursor stays on its item.
 
 Scrolled up, the full-screen transcript stays where it is while messages arrive below, and
 the "↓ N new" line counts them (ctrl+end goes back to following). The last user message
-above the view stays on its top row. F6 / shift+F6 move the keys between areas: the
+above the view stays on its top row. A control that gets the keys, or the row a key moves to in
+a list, comes into view, in the document and in panes. F6 / shift+F6 move the keys between areas: the
 document, the head row, each open pane and the bottom.
 
 ## Dialogs

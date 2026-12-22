@@ -533,21 +533,22 @@ pub fn fullscreen(
             }
         }
     }
-    // a control in the document that just got the keys comes into view
-    if vs.shown_focus != target {
-        vs.shown_focus = target;
-        let spot = controls
-            .iter()
-            .map(|&(i, len, id, _)| (i, len, id))
-            .chain(plain.iter().copied())
-            .find(|(_, _, id)| Some(*id) == target);
-        if let Some((i, len, _)) = spot {
-            let end = total.saturating_sub(vs.scroll.min(total.saturating_sub(h)));
-            if i < end.saturating_sub(h) {
-                vs.scroll = total.saturating_sub(i + h);
-            } else if i + len > end {
-                vs.scroll = total.saturating_sub((i + len).min(i + h));
-            }
+    // a control in the document that just got the keys, or the row a key moved to, comes into
+    // view
+    let reveal = vs.reveal(target);
+    let spots = controls
+        .iter()
+        .map(|&(i, len, id, _)| (i, len, id))
+        .chain(plain.iter().copied());
+    if let Some(spot) = panes::spot(m, spots, target, reveal, h) {
+        let start = total.saturating_sub(vs.scroll.min(total.saturating_sub(h)) + h);
+        // clear of the "more below" note on the last row and a sticky prompt on the first
+        let mut moved = panes::into_view(start, h.saturating_sub(1).max(1), spot);
+        if moved == spot.0 && prompts.iter().any(|&at| at < moved) {
+            moved -= 1;
+        }
+        if moved != start {
+            vs.scroll = total.saturating_sub(moved + h);
         }
     }
     let max_scroll = total.saturating_sub(h);
@@ -678,7 +679,7 @@ pub fn fullscreen(
     }
 
     for hit in pane_hits.iter_mut() {
-        panes::draw(m, vs, hit, buf, ctx, target);
+        panes::draw(m, vs, hit, buf, ctx, (target, reveal));
     }
     vs.pane_hits = pane_hits;
     if has_panels {

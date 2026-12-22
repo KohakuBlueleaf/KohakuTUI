@@ -31,12 +31,12 @@ pub(crate) fn collect_controls<T>(draw: impl FnOnce() -> T) -> (T, Controls) {
 }
 
 /// How many controls were collected so far (a mark for `shift_since`).
-fn controls_mark() -> usize {
+pub(crate) fn controls_mark() -> usize {
     CONTROLS.with(|c| c.borrow().as_ref().map_or(0, Vec::len))
 }
 
 /// Moves the controls collected since `mark` down `rows` and right `cols`.
-fn shift_since(mark: usize, rows: usize, cols: u16) {
+pub(crate) fn shift_since(mark: usize, rows: usize, cols: u16) {
     CONTROLS.with(|c| {
         if let Some(list) = c.borrow_mut().as_mut() {
             for entry in list.iter_mut().skip(mark) {

@@ -176,6 +176,10 @@ pub trait Component: Send + Any {
     fn cursor(&self, _width: u16) -> Option<(u16, u16)> {
         None
     }
+    /// The row of its lines, as last drawn, that the keys act on (a list's cursor row).
+    fn focus_row(&self) -> Option<u16> {
+        None
+    }
     /// Whether the component changes with time (spinners, elapsed time).
     fn animating(&self) -> bool {
         false

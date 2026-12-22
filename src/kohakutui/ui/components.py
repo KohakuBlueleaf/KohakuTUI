@@ -193,12 +193,17 @@ class Footer(Component):
 
 @dataclass
 class Stack(Component):
-    """A vertical container with an optional title and blank-line ``gap``."""
+    """A vertical container with an optional title and blank-line ``gap``.
+
+    ``tab_order="newest"`` makes tab enter the last child first, then the ones before it; a
+    ``Document`` and the regions (``app.transcript.update(tab_order=…)``) take it too.
+    """
 
     kind: ClassVar[str] = "stack"
     children: list[Component] = field(default_factory=list)
     title: str | None = None
     gap: int | None = None
+    tab_order: str | None = None
 
 
 @dataclass
@@ -466,6 +471,7 @@ class Document(Component):
 
     kind: ClassVar[str] = "document"
     children: list[Component] = field(default_factory=list)
+    tab_order: str | None = None
 
 
 @dataclass

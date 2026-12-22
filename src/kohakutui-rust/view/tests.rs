@@ -1280,3 +1280,132 @@ fn a_cell_with_a_background_keeps_it_while_streaming_into_scrollback() {
         assert!(line.spans.iter().all(|s| s.style.bg == raised), "{:?}", plain(line));
     }
 }
+
+#[test]
+fn esc_is_the_apps_when_no_input_is_on_screen_to_take_the_keys() {
+    let mut m = Model::new();
+    create(&mut m, 40, "pane", crate::model::PANELS, map(vec![("side", "left".into())]));
+    create(&mut m, 41, "tree", 40, map(vec![("items", Value::Array(vec!["a".into()]))]));
+    create(&mut m, 42, "composer", BOTTOM, map(vec![("hidden", true.into())]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(41);
+    let escape = Event::Action { name: "escape".into(), focus: Some(41) };
+    assert_eq!(press(&mut m, &mut vs, KeyCode::Esc), [escape]);
+    assert_eq!(vs.focus, Some(41));
+
+    // a letter the tree has no use for does not go to an input nobody sees
+    press(&mut m, &mut vs, KeyCode::Char('x'));
+    let shown = map(vec![("hidden", Value::Nil)]);
+    m.apply(Op::Update { id: 42, props: shown }).unwrap();
+    assert!(press(&mut m, &mut vs, KeyCode::Esc).is_empty(), "back to the input");
+    assert_eq!(vs.focus, Some(42));
+    assert!(press(&mut m, &mut vs, KeyCode::Enter).is_empty(), "and it is empty");
+}
+
+#[test]
+fn tab_reaches_the_newest_form_first_where_the_transcript_says_so() {
+    let mut m = Model::new();
+    for form in [50, 60, 70] {
+        create(&mut m, form, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+        for field in [form + 1, form + 2] {
+            create(&mut m, field, "field", form, map(vec![("control", "toggle".into())]));
+        }
+    }
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let walk = |m: &mut Model, code: KeyCode| {
+        let mut vs = ViewState::new(Mode::Fullscreen);
+        vs.focus = Some(30);
+        (0..7)
+            .map(|_| {
+                press(m, &mut vs, code);
+                vs.focus.unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(walk(&mut m, KeyCode::Tab), [51, 52, 61, 62, 71, 72, 30]);
+    let newest = map(vec![("tab_order", "newest".into())]);
+    m.apply(Op::Update { id: TRANSCRIPT, props: newest })
+        .unwrap();
+    assert_eq!(walk(&mut m, KeyCode::Tab), [71, 72, 61, 62, 51, 52, 30]);
+    assert_eq!(walk(&mut m, KeyCode::BackTab), [52, 51, 62, 61, 72, 71, 30]);
+    // ↑ keeps to what is on screen above the input
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(61);
+    press(&mut m, &mut vs, KeyCode::Up);
+    assert_eq!(vs.focus, Some(52));
+}
+
+#[test]
+fn a_form_that_gets_the_keys_is_not_under_the_sticky_prompt() {
+    let mut m = Model::new();
+    create(&mut m, 20, "cell", TRANSCRIPT, map(vec![("role", "user".into())]));
+    create(&mut m, 21, "text", 20, map(vec![("value", "the question".into())]));
+    create(&mut m, 22, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+    for id in 30..60 {
+        let label = map(vec![
+            ("control", "toggle".into()),
+            ("label", format!("f{id}").into()),
+        ]);
+        create(&mut m, id, "field", 22, label);
+    }
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    for id in [59, 40, 31] {
+        vs.focus = Some(id);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
+        fullscreen(&m, &mut vs, &mut buf, &ctx());
+        let rows: Vec<String> = (0..10)
+            .map(|y| (0..40).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        assert!(rows.iter().any(|r| r.contains(&format!("f{id}"))), "{id}: {rows:#?}");
+    }
+}
+
+#[test]
+fn the_row_a_key_moves_to_stays_in_view_in_a_page_and_in_a_pane() {
+    let items = || {
+        let labels = (0..30).map(|i| Value::from(format!("row {i:02}")));
+        map(vec![("items", Value::Array(labels.collect()))])
+    };
+    for pane in [false, true] {
+        let mut m = Model::new();
+        let parent = if pane {
+            create(&mut m, 40, "pane", crate::model::PANELS, map(vec![("side", "left".into())]));
+            create(&mut m, 45, "stack", 40, map(vec![("title", "Work".into())]));
+            45
+        } else {
+            TRANSCRIPT
+        };
+        create(&mut m, 41, "tree", parent, items());
+        let mut vs = ViewState::new(Mode::Fullscreen);
+        vs.focus = Some(41);
+        let screen = |m: &Model, vs: &mut ViewState| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 80, 10));
+            fullscreen(m, vs, &mut buf, &ctx());
+            (0..10)
+                .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(screen(&m, &mut vs).contains("row 00"), "pane {pane}: opens at the cursor");
+        for i in 1..30 {
+            press(&mut m, &mut vs, KeyCode::Down);
+            let seen = screen(&m, &mut vs);
+            assert!(seen.contains(&format!("row {i:02}")), "pane {pane}, row {i}:\n{seen}");
+        }
+        press(&mut m, &mut vs, KeyCode::Home);
+        assert!(screen(&m, &mut vs).contains("row 00"), "pane {pane}");
+
+        // the wheel may leave the cursor behind; a redraw by itself does not fetch it back
+        let at = if pane { (5, 5) } else { (40, 5) };
+        press(&mut m, &mut vs, KeyCode::End);
+        screen(&m, &mut vs);
+        for _ in 0..9 {
+            let up = MouseEventKind::ScrollUp;
+            handle_mouse(&mut m, &mut vs, up, at.0, at.1, &mut Vec::new());
+        }
+        m.apply(Op::Update { id: 41, props: items() }).unwrap();
+        assert!(!screen(&m, &mut vs).contains("row 29"), "pane {pane}");
+        vs.focus_on(41);
+        assert!(screen(&m, &mut vs).contains("row 29"), "pane {pane}: focus() shows it");
+    }
+}

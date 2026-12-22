@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 
 use super::props::{upd_opt_str, upd_strings, upd_usize};
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
+use crate::proto::value::get;
 use crate::proto::Value;
 use crate::text::{clip, display_width, theme};
 
@@ -16,6 +17,8 @@ use crate::text::{clip, display_width, theme};
 pub struct Stack {
     pub title: Option<String>,
     pub gap: usize,
+    /// tab enters the last child first, then the ones before it.
+    pub tab_newest: bool,
 }
 
 impl Component for Stack {
@@ -26,6 +29,9 @@ impl Component for Stack {
     fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
         upd_opt_str(p, "title", &mut self.title);
         upd_usize(p, "gap", &mut self.gap, 0);
+        if let Some(v) = get(p, "tab_order") {
+            self.tab_newest = v.as_str() == Some("newest");
+        }
         Ok(())
     }
 
@@ -104,7 +110,7 @@ impl Component for Columns {
         upd_usize(p, "count", &mut self.count, 0);
         upd_usize(p, "gap", &mut self.gap, 3);
         upd_usize(p, "min_width", &mut self.min_width, 16);
-        if let Some(v) = crate::proto::value::get(p, "pack") {
+        if let Some(v) = get(p, "pack") {
             self.pack = v.as_bool().unwrap_or(false);
         }
         Ok(())
