@@ -405,6 +405,15 @@ pub fn layer(name: &str) -> Style {
     }
 }
 
+/// `under` with the theme's text colour, for text without a colour of its own: the terminal's
+/// default may be unreadable on a background the theme chose. Nothing changes without one.
+pub fn inked(under: Style) -> Style {
+    match (under.bg, current().color("text")) {
+        (Some(_), Some(ink)) if ink != Color::Reset => under.fg(ink),
+        _ => under,
+    }
+}
+
 /// A cell shaded `level` (0 to 1) of the way from the page to `tone`, with text that reads on
 /// it; `None` where the theme's colours cannot be mixed (the terminal's own 16).
 pub fn shade(tone: &str, level: f64) -> Option<Style> {

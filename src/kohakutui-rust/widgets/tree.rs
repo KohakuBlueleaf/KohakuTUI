@@ -250,7 +250,7 @@ impl Component for Tree {
                 if at == self.cursor && ctx.focused {
                     line = line.style(theme::selection());
                 } else if at == self.cursor {
-                    line = line.style(theme::current_row());
+                    line = line.style(theme::inked(theme::current_row()));
                 }
                 line
             })

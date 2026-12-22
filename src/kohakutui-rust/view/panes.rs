@@ -176,7 +176,7 @@ pub(crate) fn draw(
         theme::border()
     };
     if let Some(name) = m.node(hit.id).and_then(|n| n.background.as_deref()) {
-        buf.set_style(a, theme::layer(name));
+        buf.set_style(a, theme::inked(theme::layer(name)));
     }
     for y in a.y..a.y + a.height {
         buf.set_string(hit.divider, y, "│", edge);
@@ -195,7 +195,7 @@ pub(crate) fn draw(
     let mut y = inner.y;
     if let Some(title) = pane.and_then(|p| p.title.clone()) {
         let style = if focused {
-            theme::focus_area()
+            theme::inked(theme::focus_area())
         } else {
             theme::bold()
         };

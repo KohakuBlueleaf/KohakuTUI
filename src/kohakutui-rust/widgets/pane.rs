@@ -108,6 +108,7 @@ impl TabStrip {
         let base = if on && self.page_look && !focused {
             Style::default()
                 .bg(Color::Reset)
+                .fg(Color::Reset)
                 .add_modifier(Modifier::BOLD)
         } else if on {
             theme::selection().add_modifier(Modifier::BOLD)

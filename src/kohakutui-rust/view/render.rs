@@ -95,7 +95,7 @@ fn on_layer(m: &Model, id: NodeId, lines: &mut [Line<'static>], width: u16) {
     let Some(name) = m.node(id).and_then(|n| n.background.as_deref()) else {
         return;
     };
-    let layer = theme::layer(name);
+    let layer = theme::inked(theme::layer(name));
     if layer.bg.is_some() {
         for line in lines {
             *line = banded(std::mem::take(line), width as usize, layer);
@@ -442,7 +442,7 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
 
     // the user's own messages sit on a full-width band so they stand out in the history
     if cell.role == Role::User {
-        let band = theme::user_band();
+        let band = theme::inked(theme::user_band());
         if band.bg.is_some() {
             for line in &mut parts.prefix {
                 *line = banded(std::mem::take(line), width as usize, band);

@@ -1393,6 +1393,57 @@ fn a_cell_with_a_background_keeps_it_while_streaming_into_scrollback() {
 }
 
 #[test]
+fn plain_text_on_a_colour_of_the_theme_takes_the_themes_ink() {
+    let mut m = Model::new();
+    create(
+        &mut m,
+        40,
+        "pane",
+        crate::model::PANELS,
+        map(vec![("background", "surface".into())]),
+    );
+    create(&mut m, 41, "text", 40, map(vec![("value", "side".into())]));
+    create(&mut m, 42, "tree", 40, map(vec![("items", Value::Array(vec!["row".into()]))]));
+    create(&mut m, 20, "cell", TRANSCRIPT, map(vec![("role", "user".into())]));
+    create(&mut m, 21, "text", 20, map(vec![("value", "mine".into())]));
+    create(&mut m, 22, "text", TRANSCRIPT, map(vec![("value", "page".into())]));
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let tabs = Value::Array(vec!["here".into(), "there".into()]);
+    let look = vec![
+        ("tabs", tabs),
+        ("look", "page".into()),
+        ("background", "surface".into()),
+    ];
+    create(&mut m, 31, "tabstrip", BOTTOM, map(look));
+    let red = map(vec![("value", "loud".into()), ("tone", "danger".into())]);
+    create(&mut m, 43, "text", 40, red);
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 80, 12));
+    fullscreen(&m, &mut vs, &mut buf, &ctx());
+    let ink = |word: &str| {
+        for y in 0..12 {
+            let row: String = (0..80).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(x) = row.find(word) {
+                let cell = &buf[(row[..x].chars().count() as u16, y)];
+                return (cell.fg, cell.bg != ratatui::style::Color::Reset);
+            }
+        }
+        panic!("{word} is not drawn");
+    };
+    let text = crate::text::theme::inked(crate::text::theme::user_band())
+        .fg
+        .unwrap();
+    for word in ["side", "row", "mine"] {
+        assert_eq!(ink(word), (text, true), "{word}");
+    }
+    let danger = crate::text::theme::danger().fg.unwrap();
+    assert_eq!(ink("loud"), (danger, true), "its own colour stays");
+    for word in ["page", "here"] {
+        assert_eq!(ink(word), (ratatui::style::Color::Reset, false), "{word}");
+    }
+}
+
+#[test]
 fn esc_is_the_apps_when_no_input_is_on_screen_to_take_the_keys() {
     let mut m = Model::new();
     create(&mut m, 40, "pane", crate::model::PANELS, map(vec![("side", "left".into())]));

@@ -612,7 +612,8 @@ pub fn fullscreen(
     if let Some(&at) = prompts.iter().rev().find(|&&at| at < start) {
         if main_h > 2 {
             select::cover(vs, main, main.y, buf);
-            buf.set_style(Rect::new(main.x, main.y, main.width, 1), theme::user_band());
+            let band = theme::inked(theme::user_band());
+            buf.set_style(Rect::new(main.x, main.y, main.width, 1), band);
             buf.set_line(main.x, main.y, &lines[at], main.width);
             vs.hits.retain(|&(y, _, _)| y != main.y);
             // a scroll box under the sticky row starts one row lower
