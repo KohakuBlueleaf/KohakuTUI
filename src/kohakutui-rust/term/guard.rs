@@ -1,4 +1,5 @@
-//! Terminal restore of last resort: a panic hook, and `reset_terminal` for a terminal left raw.
+//! Terminal restore of last resort: a panic hook, `reset_terminal` for a terminal left raw, and
+//! what a fatal signal writes (`signals`).
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,8 @@ static HOOK: Once = Once::new();
 /// mouse reports, and reset colors. Resetting the scroll region homes the cursor: position it
 /// afterwards.
 pub(crate) fn restore_bytes() -> &'static [u8] {
-    b"\x1b[?2026l\x1b[r\x1b[?25h\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1006l\x1b[0m"
+    b"\x1b[?2026l\x1b[r\x1b[?25h\x1b[?2004l\x1b[?1004l\
+      \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[0m"
 }
 
 /// Leaves the alternate screen; only sent when it is (or may be) active, because it also
@@ -31,7 +33,64 @@ pub(crate) fn mark_fullscreen(on: bool) {
     FULLSCREEN.store(on, Ordering::SeqCst);
 }
 
+/// What puts the terminal back when there is no time for more than writing bytes.
+#[cfg(unix)]
+pub(super) fn last_bytes() -> [&'static [u8]; 3] {
+    let alt: &[u8] = if FULLSCREEN.load(Ordering::SeqCst) {
+        LEAVE_ALT
+    } else {
+        b""
+    };
+    [alt, restore_bytes(), b"\r\n"]
+}
+
+/// The Windows console's input mode while the mouse is captured, and the way back.
+#[cfg(windows)]
+pub(super) mod console {
+    use std::io;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use crossterm_winapi::{ConsoleMode, Handle};
+
+    const MOUSE_INPUT: u32 = 0x0010;
+    /// The console's own mouse selection; it takes the mouse away from the program.
+    const QUICK_EDIT: u32 = 0x0040;
+    const EXTENDED_FLAGS: u32 = 0x0080;
+
+    /// The mode before capture (0: none, no console has it).
+    static SAVED: AtomicU32 = AtomicU32::new(0);
+
+    fn input() -> io::Result<ConsoleMode> {
+        Ok(ConsoleMode::from(Handle::current_in_handle()?))
+    }
+
+    /// Only the mouse bits change; every other input flag is kept.
+    pub fn capture() -> io::Result<()> {
+        let mode = input()?.mode()?;
+        input()?.set_mode((mode | MOUSE_INPUT | EXTENDED_FLAGS) & !QUICK_EDIT)?;
+        SAVED.store(mode, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// The exact mode from before `capture`, if it is on.
+    pub fn release() -> io::Result<()> {
+        match SAVED.swap(0, Ordering::SeqCst) {
+            0 => Ok(()),
+            mode => input()?.set_mode(mode | EXTENDED_FLAGS),
+        }
+    }
+
+    /// Selection by mouse as consoles start with, after a program that ended without `release`.
+    pub fn reset() -> io::Result<()> {
+        let mode = input()?.mode()?;
+        input()?.set_mode(mode | EXTENDED_FLAGS | QUICK_EDIT)
+    }
+}
+
 fn restore(leave_alt: bool) {
+    // first: the saved mode is one of raw mode, which ends next
+    #[cfg(windows)]
+    let _ = console::release();
     let _ = crossterm::terminal::disable_raw_mode();
     if let Ok(mut tty) = TtyOut::open() {
         if leave_alt {
@@ -48,6 +107,8 @@ fn restore(leave_alt: bool) {
 /// Restores a terminal left raw or on the alternate screen; for `python -m kohakutui reset`.
 pub fn reset_terminal() {
     restore(true);
+    #[cfg(windows)]
+    let _ = console::reset();
 }
 
 /// Restores an open terminal before any panic message is printed.

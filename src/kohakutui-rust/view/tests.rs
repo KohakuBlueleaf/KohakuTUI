@@ -152,7 +152,7 @@ fn a_notice_keeps_a_blank_line_from_what_is_above_it() {
     let mut vs = ViewState::new(Mode::Inline);
     let until = Instant::now() + Duration::from_secs(5);
     vs.toasts
-        .push(super::Toast { text: "saved".into(), level: crate::proto::Level::Info, until });
+        .push(super::Toast { text: "saved".into(), level: crate::proto::Level::Info, until, copied: false });
     take_flushable(&mut m, 60, &c, None);
 
     let screen = inline(&m, &vs, 60, 12, &c);

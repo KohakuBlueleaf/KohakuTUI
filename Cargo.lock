@@ -671,6 +671,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "vt100",
+ "winapi",
 ]
 
 [[package]]

@@ -5,19 +5,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{never, select, Receiver, Sender};
+use crossbeam_channel::{never, select, unbounded, Receiver, Sender};
 use ratatui::buffer::Buffer;
 
 use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
 use crate::model::{Model, OVERLAYS};
-use crate::proto::{Event, Mode, Op, Value};
-use crate::term::{install_panic_hook, Term};
+use crate::proto::{CopyTo, Event, Mode, Op, Value};
+use crate::term::{install_panic_hook, Clipboard, Term};
 use crate::text::clip;
 use crate::view::{self, Backlog, Chord, Outcome, Toast, ViewState};
 use crate::widgets::{Ctx, Input};
 
 /// How often animated components (spinners, elapsed time) redraw.
 const TICK: Duration = Duration::from_millis(80);
+/// How long the end of the app waits for a copy still going on.
+const COPY_GRACE: Duration = Duration::from_secs(6);
 /// Presses this close together count as one ctrl+c sequence.
 const INTERRUPT_WINDOW: Duration = Duration::from_secs(1);
 /// After the third ctrl+c, how long the app gets to stop before the engine exits the process.
@@ -70,6 +72,14 @@ pub(crate) fn run(
     let _ = tx.send(Outbound::Event(Event::Stopped));
 }
 
+/// A copy that ended: where the text went (None: the terminal is still to be asked), and
+/// whether the user selected it.
+struct Copied {
+    text: String,
+    to: Option<CopyTo>,
+    selected: bool,
+}
+
 struct Engine {
     cfg: Config,
     term: Term,
@@ -98,6 +108,11 @@ struct Engine {
     paused: Arc<AtomicBool>,
     /// Suspended: Some(whether full screen was on). Nothing is drawn meanwhile.
     suspended: Option<bool>,
+    clipboard: Clipboard,
+    /// Copies under way on threads of their own, and where they report.
+    copying: usize,
+    copied_tx: Sender<Copied>,
+    copied_rx: Receiver<Copied>,
 }
 
 impl Engine {
@@ -105,6 +120,7 @@ impl Engine {
         let now = Instant::now();
         let fps = cfg.max_fps.clamp(1, 240);
         let mut vs = ViewState::new(Mode::Inline);
+        let (copied_tx, copied_rx) = unbounded();
         vs.answer_key = Chord::parse(&cfg.answer_key).map(|c| (c, cfg.answer_key.clone()));
         Engine {
             vs,
@@ -116,6 +132,10 @@ impl Engine {
             catching_up: false,
             paused: Arc::new(AtomicBool::new(false)),
             suspended: None,
+            clipboard: Clipboard::detect(),
+            copying: 0,
+            copied_tx,
+            copied_rx,
             tx,
             epoch: now,
             dirty: true,
@@ -152,7 +172,11 @@ impl Engine {
         loop {
             let wait = self.wait_time();
             let mut running = true;
+            let copied_rx = self.copied_rx.clone();
             select! {
+                recv(copied_rx) -> done => if let Ok(done) = done {
+                    self.copied(done);
+                },
                 recv(rx) -> msg => match msg {
                     Ok(m) => running = self.inbound(m),
                     Err(_) => running = false,
@@ -280,6 +304,7 @@ impl Engine {
                 text,
                 level,
                 until: Instant::now() + Duration::from_millis(ttl_ms.into()),
+                copied: false,
             }),
             Op::Bell => {
                 let _ = self.term.bell();
@@ -339,12 +364,7 @@ impl Engine {
                 self.vs.cache.clear();
             }
             Op::Copy { text } => {
-                let _ = self.term.copy(&text);
-                self.vs.toasts.push(Toast {
-                    text: format!("copied {} characters", text.chars().count()),
-                    level: crate::proto::Level::Info,
-                    until: Instant::now() + Duration::from_millis(2500),
-                });
+                self.copy(text, false);
             }
             Op::SetTheme { scheme, overrides, truecolor } => {
                 let truecolor = truecolor.unwrap_or_else(crate::text::theme::detect_truecolor);
@@ -575,7 +595,7 @@ impl Engine {
                 }
                 self.term.draw(&buf, cursor)?;
                 if let Some(text) = self.vs.copied.take() {
-                    self.copy(text)?;
+                    self.copy(text, true);
                 }
             }
         }
@@ -586,18 +606,48 @@ impl Engine {
         self.term.end_frame()
     }
 
-    /// Puts a full-screen selection on the clipboard (OSC 52), says so, and reports it.
-    fn copy(&mut self, text: String) -> std::io::Result<()> {
-        self.term.copy(&text)?;
-        let chars = text.chars().count();
+    /// Copies `text` away from this thread: another program may hold the clipboard for a while.
+    fn copy(&mut self, text: String, selected: bool) {
+        self.copying += 1;
+        if !self.term.is_tty() {
+            // the emulated terminal: there is no clipboard, and nothing that could go wrong
+            self.copied(Copied { text, to: Some(CopyTo::Clipboard), selected });
+            return;
+        }
+        let (clipboard, tx) = (self.clipboard.clone(), self.copied_tx.clone());
+        std::thread::spawn(move || {
+            let to = clipboard.put(&text);
+            let _ = tx.send(Copied { text, to, selected });
+        });
+    }
+
+    /// Says where copied text went; text nothing here could take is sent to the terminal.
+    fn copied(&mut self, Copied { text, to, selected }: Copied) {
+        self.copying -= 1;
+        let to = to.unwrap_or(CopyTo::Terminal);
+        if to == CopyTo::Terminal {
+            if let Err(e) = self.term.ask_copy(&self.clipboard, &text) {
+                self.report(None, e);
+                return;
+            }
+        }
+        let n = text.chars().count();
+        let note = match to {
+            CopyTo::Clipboard => format!("copied {n} characters"),
+            CopyTo::Tmux => format!("copied {n} characters to tmux and sent them to the terminal"),
+            CopyTo::Terminal => format!("sent {n} characters to the terminal's clipboard"),
+        };
+        self.vs.toasts.retain(|t| !t.copied);
         self.vs.toasts.push(Toast {
-            text: format!("copied {chars} characters · shift+drag uses the terminal's selection"),
+            text: note,
             level: crate::proto::Level::Info,
             until: Instant::now() + Duration::from_millis(2500),
+            copied: true,
         });
-        self.emit(Event::Copy { text });
+        if selected {
+            self.emit(Event::Copy { text, to });
+        }
         self.dirty = true;
-        Ok(())
     }
 
     fn backlog(&self) -> Option<Backlog> {
@@ -616,6 +666,12 @@ impl Engine {
         let _ = self.term.begin_frame();
         let _ = self.term.insert_history(&lines);
         let _ = self.term.end_frame();
+        while self.copying > 0 {
+            match self.copied_rx.recv_timeout(COPY_GRACE) {
+                Ok(done) => self.copied(done),
+                Err(_) => break,
+            }
+        }
         let _ = self.term.close();
         for done in self.syncs.drain(..) {
             let _ = done.send(());

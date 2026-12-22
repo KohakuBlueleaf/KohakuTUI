@@ -10,6 +10,7 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::Color;
 
+use super::clipboard::{self, Clipboard};
 use super::guard::{mark_active, mark_fullscreen, restore_bytes};
 use super::out::TtyOut;
 use super::{Backend, History, Out, Term, TermError};
@@ -51,11 +52,11 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
     Ok(())
 }
 
-/// SGR-encoded button reports: clicks and the wheel, no motion.
+/// SGR-encoded reports of clicks, the wheel, and motion while a button is down (a drag).
 #[cfg(not(windows))]
-const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+const MOUSE_ON: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1006h";
 #[cfg(not(windows))]
-const MOUSE_OFF: &[u8] = b"\x1b[?1000l\x1b[?1006l";
+const MOUSE_OFF: &[u8] = b"\x1b[?1002l\x1b[?1000l\x1b[?1006l";
 
 impl Term {
     /// Opens the terminal for `backend`, takes raw mode and anchors the viewport at the cursor.
@@ -87,8 +88,6 @@ impl Term {
             history,
             raw: false,
             mouse: false,
-            #[cfg(windows)]
-            saved_in_mode: None,
         }
     }
 
@@ -103,6 +102,8 @@ impl Term {
     fn tty() -> Result<Term, TermError> {
         let out = TtyOut::open().map_err(|e| TermError::NoTty(e.to_string()))?;
         let (cols, rows) = terminal::size().map_err(|e| TermError::NoTty(e.to_string()))?;
+        #[cfg(unix)]
+        super::signals::install().map_err(|e| TermError::NoTty(e.to_string()))?;
         terminal::enable_raw_mode().map_err(|e| TermError::NoTty(e.to_string()))?;
 
         let mut term = Term::with(Out::Tty(out), cols, rows, History::detect());
@@ -284,29 +285,19 @@ impl Term {
         Ok(())
     }
 
-    /// Turns click and wheel reports (no motion) on or off, on a real terminal only: the
-    /// Turns click and wheel reports (no motion) on or off, on a real terminal only: the
+    /// Turns reports of clicks, drags and the wheel on or off, on a real terminal only: the
     /// emulated test screen must not change the console mode of the process running the tests.
-    /// On Windows only the mouse bits change; every other input flag is kept and the exact
-    /// previous mode comes back when capture ends.
     pub fn set_mouse(&mut self, on: bool) -> io::Result<()> {
         if !self.raw || on == self.mouse {
             return Ok(());
         }
         #[cfg(windows)]
         {
-            use crossterm_winapi::{ConsoleMode, Handle};
-            const MOUSE_INPUT: u32 = 0x0010;
-            const QUICK_EDIT: u32 = 0x0040;
-            const EXTENDED_FLAGS: u32 = 0x0080;
-
-            let console = ConsoleMode::from(Handle::current_in_handle()?);
+            use super::guard::console;
             if on {
-                let mode = console.mode()?;
-                console.set_mode((mode | MOUSE_INPUT | EXTENDED_FLAGS) & !QUICK_EDIT)?;
-                self.saved_in_mode = Some(mode);
-            } else if let Some(mode) = self.saved_in_mode.take() {
-                console.set_mode(mode)?;
+                console::capture()?;
+            } else {
+                console::release()?;
             }
         }
         #[cfg(not(windows))]
@@ -322,11 +313,10 @@ impl Term {
         self.fullscreen
     }
 
-    /// Asks the terminal to put `text` on the system clipboard (OSC 52); only on a real terminal.
-    pub fn copy(&mut self, text: &str) -> io::Result<()> {
+    /// Asks the terminal to put `text` on its clipboard; it never says whether it did.
+    pub fn ask_copy(&mut self, clipboard: &Clipboard, text: &str) -> io::Result<()> {
         if self.is_tty() {
-            write!(self.out, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
-            self.out.flush()?;
+            clipboard::send(&mut self.out, clipboard, text)?;
         }
         Ok(())
     }
@@ -439,6 +429,8 @@ impl Term {
             terminal::disable_raw_mode()?;
             self.raw = false;
             mark_active(false);
+            #[cfg(unix)]
+            super::signals::uninstall();
         }
         Ok(())
     }
@@ -448,44 +440,6 @@ impl Drop for Term {
     fn drop(&mut self) {
         if self.raw {
             let _ = self.close();
-        }
-    }
-}
-
-/// Standard base64 with padding (for OSC 52).
-fn base64(data: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod base64_tests {
-    #[test]
-    fn encodes_like_rfc_4648() {
-        for (raw, enc) in [
-            ("", ""),
-            ("f", "Zg=="),
-            ("fo", "Zm8="),
-            ("foo", "Zm9v"),
-            ("foobar", "Zm9vYmFy"),
-        ] {
-            assert_eq!(super::base64(raw.as_bytes()), enc);
         }
     }
 }

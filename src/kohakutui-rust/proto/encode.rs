@@ -172,9 +172,11 @@ impl Event {
                 ("ev", "mode_changed".into()),
                 ("mode", mode.as_str().into()),
             ]),
-            Event::Copy { text } => {
-                map(vec![("ev", "copy".into()), ("text", text.as_str().into())])
-            }
+            Event::Copy { text, to } => map(vec![
+                ("ev", "copy".into()),
+                ("text", text.as_str().into()),
+                ("to", to.as_str().into()),
+            ]),
             Event::Link { url } => map(vec![("ev", "link".into()), ("url", url.as_str().into())]),
             Event::Pane { id, width, collapsed } => map(vec![
                 ("ev", "pane".into()),

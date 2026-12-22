@@ -29,6 +29,8 @@ pub struct Toast {
     pub text: String,
     pub level: Level,
     pub until: Instant,
+    /// About a copy: the next one takes its place.
+    pub copied: bool,
 }
 
 /// The top line of a scrolled-up full-screen view: `offset` lines into top-level `node`, while

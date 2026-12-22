@@ -65,8 +65,33 @@ ktui.App(mode="fullscreen")  # the alternate screen, with panels and mouse suppo
 `ctrl+t` switches at runtime; `app.set_mode("fullscreen")` does it from code, and a
 `mode_changed` event reports every switch. In inline mode the terminal keeps its own wheel
 scrolling and text selection; full screen captures the mouse (wheel, clicks, hover, drag to
-select and copy). `app.copy(text)` puts text on the clipboard from code (OSC 52, so it works
-over SSH where the terminal supports it) and shows a short notice.
+select and copy).
+
+## Selecting and copying
+
+In full screen a drag selects text and copies it on release; a double-click takes a word (a path
+or URL counts as one), a triple-click the line, and holding the last press extends the selection
+by words or lines. Dragging past the top or bottom of the transcript or a pane scrolls it. The
+selection stays while text streams in; `ctrl+c` copies it again instead of interrupting, `esc` or
+a click ends it. It keeps to the area it started in: the transcript, a pane, the input or a dialog.
+
+What is copied is the source text: wrapped lines are joined, and icons, gutters, borders and
+padding are left out. List items copy with `-`, tabs as tabs, table columns separated by tabs. Text
+the screen cuts off with `…` copies as shown. A click acts when it is released in place, so a drag
+that starts on a button or header presses nothing.
+
+`app.copy(text)` copies from code. Both show a short notice, and it says what is known:
+
+| Where the app runs | Copies through | Notice |
+|---|---|---|
+| Windows, macOS, Linux with `wl-copy`, `xclip` or `xsel`, WSL, Termux | the system clipboard | `copied N characters` |
+| tmux | a tmux buffer (`prefix ]` pastes it), sent on to the terminal; on your own machine the system clipboard too | `copied … to tmux` when that is all |
+| SSH, or no clipboard tool | the terminal (OSC 52), which never answers | `sent N characters to the terminal's clipboard` |
+
+If a terminal ignores OSC 52 (macOS Terminal.app does; iTerm2 asks for a setting), `shift+drag`
+makes most terminals select text themselves; iTerm2 uses `option+drag`, Terminal.app `fn+drag`.
+`KOHAKUTUI_CLIPBOARD=osc52` always asks the terminal; `native` uses the system clipboard over SSH
+too.
 
 ## Events
 
@@ -82,7 +107,7 @@ attributes or `ev.data`:
 | `action` | a bound chord (`app.bind`), or `escape` with no dialog open | `name` |
 | `interrupt` | ctrl+c with `interrupt="event"` | `count` |
 | `mode_changed` | inline ↔ full screen | `mode` |
-| `copy` | text selected in full screen | `text` |
+| `copy` | text selected in full screen | `text`, `to` (`clipboard`, `tmux` or `terminal`) |
 | `link` | a link clicked in full screen (opened in the browser unless `open_links=False`) | `url` |
 | `resize`, `ready`, `stopped`, `error` | the engine | |
 
