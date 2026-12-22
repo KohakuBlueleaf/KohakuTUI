@@ -307,6 +307,13 @@ impl Field {
     }
 }
 
+/// `text` in exactly `room` columns.
+fn filled(text: &str, room: usize) -> String {
+    let text = truncate(text, room);
+    let left = room.saturating_sub(display_width(&text));
+    text + &" ".repeat(left)
+}
+
 impl Component for Field {
     fn kind(&self) -> &'static str {
         "field"
@@ -391,11 +398,19 @@ impl Component for Field {
                 // terminal cursor
                 let chars: Vec<char> = self.editor.text().replace('\n', " ").chars().collect();
                 let at = self.editor.cursor().min(chars.len());
-                let before: String = chars[..at].iter().collect();
                 let under = chars.get(at).map_or(" ".to_string(), |c| c.to_string());
+                // what is typed past the end of the box moves it along
+                let mut from = at;
+                let mut taken = display_width(&under);
+                while from > 0 && taken + display_width(&chars[from - 1].to_string()) <= room {
+                    from -= 1;
+                    taken += display_width(&chars[from].to_string());
+                }
+                let before: String = chars[from..at].iter().collect();
                 let after: String = chars
                     .get(at + 1..)
                     .map_or(String::new(), |r| r.iter().collect());
+                let after = truncate(&after, room - taken.min(room));
                 let used = display_width(&before) + display_width(&under) + display_width(&after);
                 spans.push(Span::styled(before, Style::default()));
                 spans.push(Span::styled(under, theme::accent().add_modifier(Modifier::REVERSED)));
@@ -403,11 +418,10 @@ impl Component for Field {
                 spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
             } else if self.editor.is_empty() {
                 let hint = self.placeholder.clone().unwrap_or_default();
-                spans.push(Span::styled(format!("{hint:<room$}", room = room), theme::faint()));
+                spans.push(Span::styled(filled(&hint, room), theme::faint()));
             } else {
                 let text = self.editor.text().replace('\n', " ");
-                let style = Style::default();
-                spans.push(Span::styled(format!("{text:<room$}", room = room), style));
+                spans.push(Span::styled(filled(&text, room), Style::default()));
             }
             spans.push(Span::styled(ends[1], theme::faint()));
             for span in &mut spans[start..] {

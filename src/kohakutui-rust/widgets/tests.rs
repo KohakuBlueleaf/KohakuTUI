@@ -3,6 +3,8 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
+use ratatui::style::Modifier;
+use ratatui::text::Span;
 
 use super::{build, Component, Ctx, Emit, Input, Mouse, MouseAct, TextEditor, KINDS};
 use crate::proto::value::map;
@@ -984,6 +986,19 @@ fn a_text_box_keeps_its_width_when_it_takes_the_keys_and_a_date_is_a_short_one()
         boxed.map(|s| display_width(&s.content)).sum::<usize>()
     };
     assert_eq!(width("text", false), width("text", true));
+    for text in ["例如", &"寬".repeat(40), &"x".repeat(90)] {
+        for (prop, focused) in [("placeholder", false), ("value", false), ("value", true)] {
+            let props = map(vec![("control", "text".into()), (prop, text.into())]);
+            let field = build("field", &props).unwrap();
+            let line = field.lines(50, &ctx().focused(focused)).remove(0);
+            let boxed = line.spans.iter().filter(|s| s.style.bg == raised);
+            let columns = boxed.map(|s| display_width(&s.content)).sum::<usize>();
+            // a wide character that does not fit leaves one column
+            assert!(columns.abs_diff(width("text", false)) <= 1, "{prop} {text}: {columns}");
+            let caret = |s: &Span| s.style.add_modifier.contains(Modifier::REVERSED);
+            assert_eq!(line.spans.iter().any(caret), focused, "{line:?}");
+        }
+    }
     assert_eq!((width("date", false), width("date", true)), (14, 14));
 }
 
