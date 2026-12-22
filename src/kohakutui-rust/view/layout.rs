@@ -318,8 +318,17 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
                     }
                     (parts.all(), h, sc)
                 } else {
+                    // a page's own nodes draw the focus too, containers down to the control
                     let mut sink = None;
-                    (node_lines(m, id, width, &ctx, None, &mut sink), Vec::new(), Vec::new())
+                    let (lines, found) =
+                        collect_controls(|| node_lines(m, id, width, &ctx, ctx.focus, &mut sink));
+                    controls.extend(
+                        found
+                            .into_iter()
+                            .filter(|(_, _, n, _)| *n != id)
+                            .map(|(i, len, n, x)| (out.len() + i, len, n, x)),
+                    );
+                    (lines, Vec::new(), Vec::new())
                 };
                 if node.sealed {
                     let (l, h, sc) = &rendered;
@@ -475,6 +484,23 @@ pub fn fullscreen(
             if let Some(&line) = found.get(found.len().saturating_sub(1 + find.current)) {
                 vs.scroll = total.saturating_sub(line + 1 + h / 2);
                 vs.nav = None;
+            }
+        }
+    }
+    // a control in the document that just got the keys comes into view
+    if vs.shown_focus != target {
+        vs.shown_focus = target;
+        let spot = controls
+            .iter()
+            .map(|&(i, len, id, _)| (i, len, id))
+            .chain(plain.iter().copied())
+            .find(|(_, _, id)| Some(*id) == target);
+        if let Some((i, len, _)) = spot {
+            let end = total.saturating_sub(vs.scroll.min(total.saturating_sub(h)));
+            if i < end.saturating_sub(h) {
+                vs.scroll = total.saturating_sub(i + h);
+            } else if i + len > end {
+                vs.scroll = total.saturating_sub((i + len).min(i + h));
             }
         }
     }

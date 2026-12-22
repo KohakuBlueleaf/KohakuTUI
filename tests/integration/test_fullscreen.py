@@ -1,7 +1,19 @@
 """Full-screen chrome end to end on the test backend: documents, panes, the head tab strip,
 trees, follow with "↓ N new", the sticky prompt and pane focus keys."""
 
-from kohakutui import App, Cell, Composer, Pane, Prompt, TabStrip, Text, Tree
+from kohakutui import (
+    App,
+    Button,
+    Cell,
+    Composer,
+    Field,
+    Pane,
+    Prompt,
+    Stack,
+    TabStrip,
+    Text,
+    Tree,
+)
 from tests.conftest import until
 
 
@@ -201,3 +213,39 @@ class TestFullscreen:
             app.inject({"click": (x, y)})
             until(app, lambda: ("select", tree.id, "b") in events)
             assert ("close", prompt.id, "escape") in events
+
+    def test_a_page_shows_which_control_has_the_keys(self):
+        """Tab over a document's own fields, tree and buttons: the frame always changes, and
+        a control below the view is scrolled into it."""
+        with App(
+            backend="test", size=(60, 14), interrupt="event", mode="fullscreen"
+        ) as app:
+            app.bottom.add(Composer())
+            page = app.add_document()
+            name = page.add(Field(control="text", label="Name", value="abc"))
+            group = page.add(Stack())
+            group.add(Field(control="select", label="Kind", options=["a", "b"]))
+            page.add(
+                Tree(
+                    items=[
+                        {"value": "x", "label": "one"},
+                        {"value": "y", "label": "two"},
+                    ]
+                )
+            )
+            for i in range(20):
+                page.add(Text(f"row {i}"))
+            page.add(Button("Save it", value="save"))
+            app.show_document(page, top=True)
+            until(app, lambda: any("Name" in line for line in app.screen()))
+
+            frames = [app.screen_cells()]
+            name.focus()
+            until(app, lambda: app.screen_cells() != frames[-1])
+            for _ in range(2):
+                frames.append(app.screen_cells())
+                app.inject({"key": "tab"})
+                until(app, lambda: app.screen_cells() != frames[-1])
+            assert not any("Save it" in line for line in app.screen())
+            app.inject({"key": "tab"})
+            until(app, lambda: any("Save it" in line for line in app.screen()))

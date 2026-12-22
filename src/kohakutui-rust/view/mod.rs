@@ -85,6 +85,8 @@ pub struct ViewState {
     pub overlay_blur: Option<NodeId>,
     /// Where the top overlay's content was last drawn: (overlay, row, col, width, height).
     pub(crate) overlay_hit: Option<(NodeId, i32, u16, u16, u16)>,
+    /// Full screen: the node that had the keys on the last frame.
+    pub(crate) shown_focus: Option<NodeId>,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
     /// Foldable headers on the last full-screen frame: (row, width, node).
@@ -227,6 +229,7 @@ impl ViewState {
             expand_all: false,
             overlay_blur: None,
             overlay_hit: None,
+            shown_focus: None,
             seen_top: None,
             hits: Vec::new(),
             scroll_hits: Vec::new(),
