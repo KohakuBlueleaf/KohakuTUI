@@ -126,13 +126,14 @@ tool calls and background tasks under the input.</td>
 
 ## Features
 
-- **Data**: line charts over a whole run, sparklines, progress bars with rate and ETA, tables,
-  key/value lists, scrolling logs (`\r` progress lines work), code blocks.
+- **Data**: line charts over a whole run, scatter charts, bars, heatmaps, sparklines, progress
+  bars with rate and ETA, tables, a matrix of who belongs to what, key/value lists, scrolling
+  logs (`\r` progress lines work), code blocks.
 - **Text**: Markdown (streamed or whole), styled text, foldable cells with summaries, scroll
   boxes, grouped entries ("5 tool calls"-style batches).
 - **Input**: a multi-line input box with history and a command popup, buttons and segmented
   rows, pickers (filter, sections, multi-select, options), prompts (also secret input),
-  confirmations, cards.
+  confirmations, cards, forms in a frame with one label column.
 - **Full screen**: wheel scrolling, clickable and keyboard-navigable folds, hover, drag, double-
   and triple-click to select and copy source text (while text is selected, ctrl+c copies it
   and ends the selection; the next ctrl+c interrupts), a side panel.

@@ -10,6 +10,7 @@ from kohakutui import (
     Field,
     Footer,
     Frame,
+    Heatmap,
     Markdown,
     Matrix,
     Pane,
@@ -395,6 +396,19 @@ class TestFullscreen:
             tree.focus()
             until(app, lambda: None not in {bg for _, bg in colours()})
             assert len(colours()) == 1, "one text colour on the selection"
+
+    def test_a_heatmap_has_shades_in_the_terminals_own_colours_too(self):
+        with App(
+            backend="test", size=(60, 8), interrupt="event", mode="fullscreen"
+        ) as app:
+            app.set_theme("terminal")
+            grid = Heatmap(columns=["a", "b", "c"], rows=["x"], values=[[0, 5, 10]])
+            app.transcript.add(grid)
+            until(app, lambda: "▒5" in _screen(app) and "█10" in _screen(app))
+            app.set_theme("kohaku-dark", truecolor=True)
+            until(app, lambda: "█" not in _screen(app))
+            shades = {bg for _, _, bg, _ in app.screen_cells()[1] if bg}
+            assert len(shades) == 3
 
     def test_the_current_row_without_the_keys_follows_its_own_role(self):
         with App(
