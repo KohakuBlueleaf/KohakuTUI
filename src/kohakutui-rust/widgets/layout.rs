@@ -229,11 +229,13 @@ pub struct Columns {
     pub gap: usize,
     pub min_width: usize,
     pub pack: bool,
+    /// A thin line between the columns.
+    pub rule: bool,
 }
 
 impl Default for Columns {
     fn default() -> Self {
-        Columns { count: 0, gap: 3, min_width: 16, pack: false }
+        Columns { count: 0, gap: 3, min_width: 16, pack: false, rule: false }
     }
 }
 
@@ -249,6 +251,7 @@ impl Component for Columns {
         if let Some(v) = get(p, "pack") {
             self.pack = v.as_bool().unwrap_or(false);
         }
+        upd_bool(p, "rule", &mut self.rule, false);
         Ok(())
     }
 

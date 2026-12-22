@@ -791,6 +791,24 @@ fn progress_shows_value_total_and_percentage() {
 }
 
 #[test]
+fn a_still_progress_is_a_short_line_without_a_speed() {
+    let props = |v: i64| {
+        map(vec![
+            ("value", v.into()),
+            ("total", 50.into()),
+            ("label", "Moved".into()),
+            ("still", true.into()),
+        ])
+    };
+    let mut p = build("progress", &props(10)).unwrap();
+    std::thread::sleep(Duration::from_millis(70));
+    p.update(&props(34)).unwrap();
+    let line = texts(p.as_ref(), 100).remove(0);
+    assert!(line.ends_with(" 34/50  68%") && line.starts_with("Moved ━"), "{line}");
+    assert_eq!(line.matches(['━', '─']).count(), 40, "{line}");
+}
+
+#[test]
 fn table_reads_rows_as_arrays_or_maps() {
     let cols = Value::Array(vec![
         map(vec![("key", "n".into()), ("label", "Name".into())]),

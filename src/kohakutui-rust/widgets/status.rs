@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::props::{upd_bool, upd_num, upd_opt_num, upd_str, upd_usize};
+use super::props::{upd_bool, upd_num, upd_opt_num, upd_opt_str, upd_str, upd_usize};
 use super::text::truncate;
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{get, num};
@@ -85,7 +85,10 @@ fn clock(secs: u64) -> String {
     }
 }
 
-/// A progress bar with value/total, percentage, rate and ETA.
+/// The longest line of a progress that is a share, not work under way.
+const STILL_BAR: usize = 40;
+
+/// A progress bar with value/total, percentage, rate and ETA; without the last two when `still`.
 #[derive(Debug, Default)]
 pub struct Progress {
     value: f64,
@@ -93,6 +96,9 @@ pub struct Progress {
     label: String,
     unit: String,
     samples: VecDeque<(Instant, f64)>,
+    tone: Option<String>,
+    /// Not work under way: a share, without a speed.
+    still: bool,
 }
 
 impl Progress {
@@ -127,6 +133,8 @@ impl Component for Progress {
         upd_opt_num(p, "total", &mut self.total);
         upd_str(p, "label", &mut self.label);
         upd_str(p, "unit", &mut self.unit);
+        upd_opt_str(p, "tone", &mut self.tone);
+        upd_bool(p, "still", &mut self.still, false);
         if get(p, "value").is_some() {
             upd_num(p, "value", &mut self.value, 0.0);
             self.record();
@@ -157,7 +165,7 @@ impl Component for Progress {
             }
             _ => format!(" {}", short(self.value)),
         };
-        if let Some(rate) = self.rate().filter(|r| *r > 0.0) {
+        if let Some(rate) = self.rate().filter(|r| *r > 0.0 && !self.still) {
             stats.push_str(&format!(" · {} {unit}/s", short(rate)));
             if let Some(t) = self.total {
                 let left = ((t - self.value) / rate).max(0.0);
@@ -169,15 +177,22 @@ impl Component for Progress {
         } else {
             format!("{} ", self.label)
         };
-        let bar_w = width.saturating_sub(display_width(&label) + display_width(&stats));
-        let mut spans = vec![Span::styled(label, theme::bold())];
+        let mut bar_w = width.saturating_sub(display_width(&label) + display_width(&stats));
+        let mut label_style = theme::bold();
+        if self.still {
+            // one value among others: a line that can be compared, its name as other names
+            bar_w = bar_w.min(STILL_BAR);
+            label_style = theme::muted();
+        }
+        let mut spans = vec![Span::styled(label, label_style)];
         if bar_w >= 4 {
             let frac = match self.total {
                 Some(t) if t > 0.0 => (self.value / t).clamp(0.0, 1.0),
                 _ => 0.0,
             };
             let filled = (frac * bar_w as f64).round() as usize;
-            spans.push(Span::styled("━".repeat(filled), theme::accent()));
+            let done = self.tone.as_deref().map_or_else(theme::accent, theme::tone);
+            spans.push(Span::styled("━".repeat(filled), done));
             spans.push(Span::styled("─".repeat(bar_w - filled), theme::muted()));
         }
         spans.push(Span::styled(stats, theme::muted()));

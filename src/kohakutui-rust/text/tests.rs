@@ -5,7 +5,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
 use super::source::{self, Row};
-use super::{display_width, plain, render_markdown, wrap_spans, wrap_text, MdLine, MdStream};
+use super::{
+    display_width, highlight, plain, render_markdown, wrap_spans, wrap_text, MdLine, MdStream,
+};
 
 const REPLY: &str = "# Plan\n\nHere is the plan for **the refactor**, step by step:\n\n\
 1. Parse the `config` file\n2. Validate every field\n   - nested *item*\n3. Write it back\n\n\
@@ -14,6 +16,42 @@ const REPLY: &str = "# Plan\n\nHere is the plan for **the refactor**, step by st
 > quoted line one\n> quoted line two\n\n\
 混合中文與 English 的段落，用來測試寬字元的換行是否正確，而且不會切壞任何字。\n\n\
 Final paragraph with a [link](https://example.com) and trailing text.\n";
+
+/// The words of `line` that are set apart as keywords, and its comment.
+fn marked(line: &str, lang: &str) -> (Vec<String>, String) {
+    let spans = highlight::code(line, Some(lang));
+    assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), line);
+    let of = |m: Modifier| {
+        spans
+            .iter()
+            .filter(move |s| s.style.add_modifier.contains(m))
+            .map(|s| s.content.to_string())
+    };
+    (of(Modifier::BOLD).collect(), of(Modifier::ITALIC).collect())
+}
+
+#[test]
+fn code_sets_keywords_and_comments_apart_but_not_inside_text_or_names() {
+    let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let line = "    return x.import_, \"if # no\"  # when 真 if";
+    assert_eq!(marked(line, "python"), (words(&["return"]), "# when 真 if".into()));
+    assert_eq!(marked("fn a<'a>() { // it's", "rust"), (words(&["fn"]), "// it's".into()));
+    assert_eq!(marked("Select a -- b", "sql"), (words(&["Select"]), "-- b".into()));
+    assert_eq!(marked("echo $# http://if", "sh"), (words(&[]), "".into()));
+    assert_eq!(marked("url: 'a' # b", "yaml title=x"), (words(&[]), "# b".into()));
+    for line in ["return 1 # x", ""] {
+        assert_eq!(highlight::code(line, None).len(), 1);
+        assert_eq!(highlight::code(line, Some("nope")).len(), 1);
+    }
+    let fenced = render_markdown("```py\npass\n```\n", 40);
+    let bold = fenced[0]
+        .line
+        .spans
+        .iter()
+        .find(|s| s.content == "pass")
+        .unwrap();
+    assert!(bold.style.add_modifier.contains(Modifier::BOLD), "{fenced:?}");
+}
 
 fn texts(lines: &[MdLine]) -> Vec<String> {
     lines.iter().map(|l| plain(&l.line)).collect()

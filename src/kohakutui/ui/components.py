@@ -94,7 +94,8 @@ class Markdown(Component):
 
 @dataclass
 class Code(Component):
-    """Monospace text behind a gutter; ``max_lines`` keeps only the tail."""
+    """Monospace text behind a gutter; ``lang`` sets keywords and comments apart, ``max_lines``
+    keeps only the tail."""
 
     kind: ClassVar[str] = "code"
     value: str = ""
@@ -124,13 +125,19 @@ class Status(Component):
 
 @dataclass
 class Progress(Component):
-    """A bar with value/total, rate and ETA; ``append(n)`` sets the value."""
+    """A bar with value/total, rate and ETA; ``append(n)`` sets the value.
+
+    ``still=True``: a share rather than work under way, so no rate or ETA, and a line of at
+    most 40 columns. ``tone`` colours the filled part.
+    """
 
     kind: ClassVar[str] = "progress"
     value: float = 0
     total: float | None = None
     label: str = ""
     unit: str | None = None
+    tone: str | None = None
+    still: bool | None = None
 
 
 @dataclass
@@ -476,6 +483,7 @@ class Columns(Component):
 
     Where a column would be narrower than ``min_width`` the children stack instead. With
     ``pack`` every child keeps its own width (a row of badges) and the row wraps when full.
+    ``rule`` draws a thin line between the columns.
     """
 
     kind: ClassVar[str] = "columns"
@@ -484,6 +492,7 @@ class Columns(Component):
     gap: int | None = None
     min_width: int | None = None
     pack: bool | None = None
+    rule: bool | None = None
 
 
 @dataclass

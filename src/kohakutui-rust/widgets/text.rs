@@ -9,7 +9,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
-use crate::text::{display_width, link, source, theme, wrap_spans, wrap_text};
+use crate::text::{display_width, highlight, link, source, theme, wrap_spans, wrap_text};
 
 fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
     match data {
@@ -163,7 +163,8 @@ impl Component for Text {
     }
 }
 
-/// Monospace text behind a gutter; `max_lines` keeps the tail.
+/// Monospace text behind a gutter, keywords and comments of `lang` set apart; `max_lines` keeps
+/// the tail.
 #[derive(Debug, Default)]
 pub struct Code {
     value: String,
@@ -201,7 +202,7 @@ impl Component for Code {
             out.push(Line::from(Span::styled(format!("│ … {skip} more lines"), style)));
         }
         for line in &src[skip..] {
-            for wrapped in wrap_text(line, theme::code(), avail) {
+            for wrapped in wrap_spans(&highlight::code(line, self.lang.as_deref()), avail) {
                 let mut spans = vec![Span::styled("│ ", source::decor(theme::muted()))];
                 spans.extend(wrapped.spans);
                 out.push(Line::from(spans));

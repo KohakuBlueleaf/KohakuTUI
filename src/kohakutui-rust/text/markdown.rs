@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 
 use super::wrap::{display_width, wrap_spans};
 use super::MdLine;
-use super::{link, source, theme};
+use super::{highlight, link, source, theme};
 
 /// Renders `src` at `width` columns.
 pub fn render(src: &str, width: usize) -> Vec<MdLine> {
@@ -47,6 +47,8 @@ struct Renderer<'a> {
     lists: Vec<Option<u64>>,
     need_blank: bool,
     code: Option<usize>,
+    /// The info string of the fence being read.
+    code_lang: Option<String>,
     /// Open links: the URL and whether its text carries the link mark (OSC 8), else the URL is
     /// written after the text.
     links: Vec<(String, bool)>,
@@ -70,6 +72,7 @@ impl<'a> Renderer<'a> {
             lists: Vec::new(),
             need_blank: false,
             code: None,
+            code_lang: None,
             links: Vec::new(),
             table: None,
             heading: false,
@@ -277,10 +280,11 @@ impl<'a> Renderer<'a> {
             }
             Tag::CodeBlock(kind) => {
                 self.flush_inline();
-                self.code = Some(match kind {
-                    CodeBlockKind::Fenced(_) => self.line_start(at),
-                    CodeBlockKind::Indented => self.line_start(at),
-                });
+                self.code = Some(self.line_start(at));
+                self.code_lang = match kind {
+                    CodeBlockKind::Fenced(info) => Some(info.to_string()),
+                    CodeBlockKind::Indented => None,
+                };
             }
             Tag::List(start) => {
                 self.flush_inline();
@@ -408,10 +412,8 @@ impl<'a> Renderer<'a> {
         for part in text.split_inclusive('\n') {
             let line = part.strip_suffix('\n').unwrap_or(part);
             let src = self.line_start(offset.min(self.src.len()));
-            let spans = vec![
-                source::blank(2),
-                Span::styled(line.to_owned(), theme::code()),
-            ];
+            let mut spans = vec![source::blank(2)];
+            spans.extend(highlight::code(line, self.code_lang.as_deref()));
             self.emit(spans, src);
             offset += part.len();
         }

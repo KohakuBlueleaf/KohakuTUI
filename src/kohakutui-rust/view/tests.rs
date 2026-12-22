@@ -978,6 +978,68 @@ fn a_click_on_a_control_in_an_open_full_screen_reply_reaches_it() {
 }
 
 #[test]
+fn a_click_reaches_a_control_in_columns_and_the_labels_of_tabs_in_a_reply() {
+    let mut m = Model::new();
+    create(&mut m, 40, "composer", BOTTOM, Value::Map(vec![]));
+    create(&mut m, 50, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+    let button = |l: &str| map(vec![("label", l.into())]);
+    // three to a band: the last wraps under the first
+    create(&mut m, 51, "columns", 50, map(vec![("pack", true.into()), ("gap", 2.into())]));
+    create(&mut m, 52, "text", 51, map(vec![("value", "aaaaaaaaaa".into())]));
+    create(&mut m, 53, "button", 51, button("[ go ]"));
+    create(&mut m, 54, "text", 51, map(vec![("value", "bbbbbbbbbb".into())]));
+    create(&mut m, 55, "button", 51, button("[ stay ]"));
+    create(
+        &mut m,
+        60,
+        "columns",
+        50,
+        map(vec![
+            ("count", 2.into()),
+            ("rule", true.into()),
+            ("min_width", 9.into()),
+        ]),
+    );
+    create(&mut m, 61, "text", 60, map(vec![("value", "left".into())]));
+    create(&mut m, 62, "button", 60, button("[ right ]"));
+    let labels = Value::Array(vec!["One".into(), "Two".into()]);
+    create(&mut m, 70, "tabs", 50, map(vec![("labels", labels)]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let mut buf = Buffer::empty(Rect::new(0, 0, 36, 12));
+    fullscreen(&m, &mut vs, &mut buf, &ctx());
+    let rows: Vec<String> = (0..12u16)
+        .map(|y| (0..36u16).map(|x| buf[(x, y)].symbol()).collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("left            │ [ right ]")),
+        "{rows:#?}"
+    );
+    let mut hit = |word: &str| {
+        let y = rows
+            .iter()
+            .position(|r| r.contains(word))
+            .unwrap_or_else(|| panic!("{word}"));
+        let x = rows[y][..rows[y].find(word).unwrap()].chars().count();
+        let mut events = Vec::new();
+        click(&mut m, &mut vs, x as u16 + 1, y as u16, &mut events);
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Select { id, .. } | Event::Change { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (word, id) in [("go", 53), ("stay", 55), ("right", 62), ("Two", 70)] {
+        assert_eq!(hit(word), vec![id], "{word}");
+    }
+    for word in ["aaaa", "bbbb", "left"] {
+        assert!(hit(word).is_empty(), "{word} is no control");
+    }
+}
+
+#[test]
 fn columns_sit_side_by_side_pack_or_stack_and_tabs_show_one_pane() {
     let mut m = Model::new();
     let text = |v: &str| map(vec![("value", v.into())]);

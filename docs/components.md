@@ -92,6 +92,7 @@ Children side by side.
 | `gap` | blank columns between them |
 | `min_width` | narrower than this, the columns stack instead |
 | `pack` | each child at its own width, wrapping when the row is full (a row of badges or buttons) |
+| `rule` | a thin line between the columns |
 
 ### `Tabs`
 
@@ -144,7 +145,8 @@ feature); plain output does that by itself.
 
 ### `Code`
 
-Monospace text behind a gutter. `value`, `lang`, `max_lines` (keep only the tail).
+Monospace text behind a gutter. `value`, `lang` (keywords bold and comments muted, for common
+languages), `max_lines` (keep only the tail).
 
 ### `Log`
 
@@ -176,8 +178,9 @@ A spinner with a label and the elapsed time. `label`, `spinner`, `tone`.
 
 ### `Progress`
 
-A bar with value/total, rate and ETA. `value`, `total`, `label`, `unit`; `append(n)` sets the
-value.
+A bar with value/total, rate and ETA. `value`, `total`, `label`, `unit`, `tone`; `append(n)` sets
+the value. With `still=True` it is a share rather than work under way: no rate or ETA, and a line
+of at most 40 columns.
 
 ### `Sparkline`
 
