@@ -47,6 +47,8 @@ pub struct Config {
     pub links: bool,
     /// The key that opens the oldest held dialog.
     pub answer_key: String,
+    /// Say which node keys go to, each time it is another one (a `Keys` event).
+    pub report_keys: bool,
     /// The most lines written at once when the transcript is shown inline again or the app
     /// stops (None: all it has); older cells are left out under `backlog_note`.
     pub backlog: Option<usize>,
@@ -63,6 +65,7 @@ impl Default for Config {
             max_fps: 60,
             links: true,
             answer_key: "f2".into(),
+            report_keys: false,
             backlog: None,
             backlog_note: "⋯ {n} earlier entries are not shown here".into(),
         }

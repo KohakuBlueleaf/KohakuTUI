@@ -133,6 +133,10 @@ impl Event {
             Event::Focus { gained } => {
                 map(vec![("ev", "focus".into()), ("gained", (*gained).into())])
             }
+            Event::Keys { id } => map(vec![
+                ("ev", "keys".into()),
+                ("id", id.map_or(Value::Nil, Value::from)),
+            ]),
             Event::Suspended => map(vec![("ev", "suspended".into())]),
             Event::Resize { cols, rows } => map(vec![
                 ("ev", "resize".into()),

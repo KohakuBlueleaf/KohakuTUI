@@ -51,7 +51,7 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", backlog=None, backlog_note=None))]
+    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", report_keys=false, backlog=None, backlog_note=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         backend: &str,
@@ -61,6 +61,7 @@ impl PySession {
         max_fps: u32,
         links: &str,
         answer_key: &str,
+        report_keys: bool,
         backlog: Option<usize>,
         backlog_note: Option<String>,
     ) -> PyResult<Self> {
@@ -98,6 +99,7 @@ impl PySession {
             max_fps,
             links,
             answer_key: answer_key.to_owned(),
+            report_keys,
             backlog,
             backlog_note: backlog_note.unwrap_or(defaults.backlog_note),
         };

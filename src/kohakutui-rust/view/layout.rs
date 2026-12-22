@@ -12,7 +12,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use super::panes;
-use super::render::{cell_parts, collect_controls, navigable, node_lines, separator, Drawn};
+use super::render::{
+    cell_parts, collect_controls, first_control, navigable, node_lines, separator, Drawn,
+};
 use super::select::{self, Surface};
 use super::ViewState;
 use super::{Anchor, Mode};
@@ -60,6 +62,14 @@ pub(crate) fn page_input(m: &Model, vs: &ViewState) -> Option<NodeId> {
         .into_iter()
         .flat_map(|r| m.subtree(r))
         .find(|id| open(*id))
+}
+
+/// What the keys do on the cell navigation is on: "enter use · c copy · e edit".
+fn nav_hint(m: &Model, id: NodeId) -> Option<String> {
+    let enter = first_control(m, id).map(|_| "enter use".to_owned());
+    let actions = m.comp_as::<Cell>(id).and_then(Cell::actions_hint);
+    let parts: Vec<String> = enter.into_iter().chain(actions).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn toast_lines(vs: &ViewState, width: u16) -> Vec<Line<'static>> {
@@ -637,12 +647,7 @@ pub fn fullscreen(
         ]);
         buf.set_line(main.x, y, &line, main.width);
         vs.find_caret = Some((main.x + display_width(&head) as u16, y));
-    } else if let Some(hint) = vs
-        .nav
-        .and_then(|n| m.comp_as::<Cell>(n))
-        .and_then(Cell::actions_hint)
-        .filter(|_| main_h > 0)
-    {
+    } else if let Some(hint) = vs.nav.and_then(|n| nav_hint(m, n)).filter(|_| main_h > 0) {
         // a navigated message: its keys on the bottom row
         let y = main.y + main_h - 1;
         select::cover(vs, main, y, buf);

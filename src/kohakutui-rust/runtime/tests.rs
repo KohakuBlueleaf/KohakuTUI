@@ -327,3 +327,49 @@ fn wake_unblocks_a_waiting_poll() {
     s.wake();
     assert_eq!(waiter.join().unwrap(), vec![]);
 }
+
+#[test]
+fn where_keys_go_is_reported_once_per_move_and_only_when_asked_for() {
+    for asked in [true, false] {
+        let cfg = Config {
+            backend: Backend::Test(TestScreen::new(40, 10)),
+            report_keys: asked,
+            ..Config::default()
+        };
+        let s = Session::start(cfg).unwrap();
+        let toggle = || map(vec![("control", "toggle".into())]);
+        s.apply(vec![
+            create(20, "cell", 1, map(vec![("role", "assistant".into())])),
+            create(21, "field", 20, toggle()),
+            create(40, "composer", 3, map(vec![])),
+        ])
+        .unwrap();
+        assert!(s.sync(WAIT));
+        let press = |code| s.inject(vec![key(code, KeyModifiers::NONE, 60)]).unwrap();
+        press(KeyCode::Tab);
+        press(KeyCode::Char(' '));
+        press(KeyCode::Esc);
+        press(KeyCode::Esc);
+        assert!(s.sync(WAIT));
+        // a removed node gives them up without a key
+        s.apply(vec![Op::Focus { id: 21 }.to_value()]).unwrap();
+        assert!(s.sync(WAIT));
+        s.apply(vec![Op::Remove { id: 20 }.to_value()]).unwrap();
+        assert!(s.sync(WAIT));
+        let seen: Vec<Event> = events(&s).into_iter().skip(1).collect();
+        let keys = |id| Event::Keys { id: Some(id) };
+        let used = Event::Change { id: 21, value: true.into() };
+        let escape = Event::Action { name: "escape".into(), focus: Some(40) };
+        let all = [
+            keys(40),
+            keys(21),
+            used,
+            keys(40),
+            escape,
+            keys(21),
+            keys(40),
+        ];
+        let told = |ev: &Event| asked || !matches!(ev, Event::Keys { .. });
+        assert_eq!(seen, all.into_iter().filter(told).collect::<Vec<_>>());
+    }
+}

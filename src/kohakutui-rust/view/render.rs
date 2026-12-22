@@ -491,12 +491,22 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
     parts
 }
 
-/// Whether a node folds: a collapsed titled cell, or a batch at its threshold.
-/// Whether navigation stops on the cell: it folds, or it has actions.
+/// Whether navigation stops on the cell: it folds, it has actions, or a control in it can be
+/// used.
 pub(crate) fn navigable(m: &Model, id: NodeId) -> bool {
-    foldable(m, id) || m.comp_as::<Cell>(id).is_some_and(|c| !c.actions.is_empty())
+    foldable(m, id)
+        || m.comp_as::<Cell>(id).is_some_and(|c| !c.actions.is_empty())
+        || first_control(m, id).is_some()
 }
 
+/// The first control of a cell that does not fold: enter in navigation gives it the keys.
+pub(crate) fn first_control(m: &Model, id: NodeId) -> Option<NodeId> {
+    let open = !foldable(m, id) && m.node(id).is_some_and(|n| !n.sealed);
+    let mut inside = m.subtree(id).into_iter().filter(|_| open);
+    inside.find(|i| super::input::takes_keys(m, *i))
+}
+
+/// Whether a node folds: a collapsed titled cell, or a batch at its threshold.
 pub(crate) fn foldable(m: &Model, id: NodeId) -> bool {
     match m.comp_as::<Cell>(id) {
         Some(c) if c.batch > 0 => m.shown(id).count() >= c.batch,

@@ -19,6 +19,7 @@ class _Session:
         max_fps: int = 60,
         links: str = "auto",
         answer_key: str = "f2",
+        report_keys: bool = False,
         backlog: int | None = None,
         backlog_note: str | None = None,
     ) -> None: ...
