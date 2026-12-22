@@ -347,12 +347,14 @@ class Prompt(Component):
 @dataclass
 class Card(Component):
     """A titled Markdown body with action buttons; choosing one (enter, its digit or a click)
-    selects its id. With ``back=True``, ← closes it with reason ``"back"``."""
+    selects its id. ``default`` is the id highlighted at first (else the first action). With
+    ``back=True``, ← closes it with reason ``"back"``."""
 
     kind: ClassVar[str] = "card"
     title: str | None = None
     body: str = ""
     actions: list[Any] | None = None
+    default: str | None = None
     back: bool | None = None
     dock: str | None = None
 

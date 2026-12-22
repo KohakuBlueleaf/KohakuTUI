@@ -116,6 +116,10 @@ pub enum Op {
         /// following its end (a conversation).
         top: bool,
     },
+    /// Overlay `id` arrived unasked: it is announced and takes no key until the answer key.
+    Hold {
+        id: NodeId,
+    },
     /// Links as OSC 8 hyperlinks (true, the default on a terminal) or written as "text (url)".
     /// Send it before drawing: text already laid out keeps its form.
     SetLinks {

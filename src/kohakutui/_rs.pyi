@@ -18,6 +18,9 @@ class _Session:
         interrupt: str = "event",
         max_fps: int = 60,
         links: str = "auto",
+        answer_key: str = "f2",
+        backlog: int | None = None,
+        backlog_note: str | None = None,
     ) -> None: ...
     def start(self) -> None: ...
     def apply(self, ops: list[dict[str, Any]]) -> None: ...

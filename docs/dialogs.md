@@ -38,6 +38,31 @@ In full screen a mouse press away from the dialog closes it (a `close` event wit
 `escape`, as esc gives) and then reaches what it landed on, so a click on another list entry
 or a tab is never swallowed by an open prompt or picker.
 
+## Dialogs the user did not ask for
+
+A dialog takes the keys when it opens. For one that arrives on its own (an approval from a
+running agent, a question from another task) that would hand it whatever the user is typing, so
+open it with `grab=False`:
+
+```python
+answer = await app.run_dialog_async(
+    ktui.Card(title="Run rm -rf build?", actions=["allow", "deny"], default="deny", dock="input"),
+    grab=False,
+)
+```
+
+- It is announced above the input (`! 1 waiting · f2 to answer`, then the oldest one, muted) and
+  takes no keys: typing, pastes, held keys and keys already on their way stay with the input.
+- The answer key (`App(answer_key="f2")`) opens the oldest one; from that key on it has the
+  keys, like any dialog. Give the safe answer as `default`: enter gives it.
+- esc puts it back among the waiting ones, behind the others, instead of closing it.
+- When it is answered the keys return to the input and its draft. The next one is announced, and
+  the answer key opens it only once it has been on screen for 0.4 s, so a repeated or held
+  key never answers something unread.
+- A dialog the user opened keeps the keys; the announcement then says "after this dialog".
+
+A binding on the same key wins over `answer_key`.
+
 ## Picker
 
 A fuzzy-filtered list.
@@ -83,7 +108,7 @@ Yes or no; submits a bool. `question`, `default`, `yes`, `no` (labels), `dock`.
 ## Card
 
 A titled Markdown body with buttons. `title`, `body`, `actions` (strings or `{"id", "label"}`),
-`back`, `dock`. Enter, a button's digit or a click chooses; the answer is the action's id.
+`default` (the id highlighted at first), `back`, `dock`. Enter, a button's digit or a click chooses; the answer is the action's id.
 
 ## Scroll as a dialog
 
@@ -102,6 +127,7 @@ answer = app.run_dialog(ktui.Scroll(
 
 | Key | Does |
 | --- | ---- |
+| f2 (`answer_key`) | opens the oldest dialog that arrived unasked |
 | ctrl+t | inline ↔ full screen |
 | ctrl+o | open every folded cell; from inline, a full-screen expanded view and back on the next ctrl+o |
 | ctrl+c | depends on `interrupt=` (see [Getting started](getting-started.md#ctrlc)) |

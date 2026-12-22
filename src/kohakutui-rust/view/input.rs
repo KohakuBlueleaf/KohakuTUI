@@ -1,8 +1,12 @@
-//! Key routing (design §7.1): ctrl+c and bound chords first, then the top overlay (esc closes
-//! it), then the focused input, then the built-in keys (mode toggle, scrolling, focus cycling).
+//! Key routing (design §7.1): ctrl+c and bound chords first, then the answer key (it opens the
+//! oldest held dialog; nothing else reaches one), then the top overlay (esc closes it, or holds
+//! it again), then the focused input, then the built-in keys (mode toggle, scrolling, focus
+//! cycling).
 //! A character or paste the dialog does not take goes to the page's input instead, which keeps
 //! the keys until a submit, tab or esc there hands them back to the dialog.
 //! Mouse events exist only in full screen: the wheel scrolls, a click opens a folded cell.
+
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
@@ -12,6 +16,10 @@ use super::{Selection, ViewState};
 use crate::model::{Model, BOTTOM, HEAD, LIVE, PANELS};
 use crate::proto::{Event, Mode, NodeId};
 use crate::widgets::{Emit, Input, Mouse, MouseAct};
+
+/// How long a held dialog must have been on screen before the answer key opens it, so a key
+/// meant for the one before it never does.
+const OFFERED_FOR: Duration = Duration::from_millis(400);
 
 /// What the engine must do after a key, beyond the events already queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +55,15 @@ pub fn handle_input(
         }
         if let Some((_, action)) = vs.bindings.iter().find(|(c, _)| c.matches(code, mods)) {
             events.push(Event::Action { name: action.clone(), focus: target });
+            return Outcome::Redraw;
+        }
+        let answers = |(c, _): &(super::Chord, String)| c.matches(code, mods);
+        if vs.answer_key.as_ref().is_some_and(answers) && m.held().next().is_some() {
+            if let Some((id, since)) = vs.offered.filter(|_| top.is_none()) {
+                if since.elapsed() >= OFFERED_FOR && m.held().next() == Some(id) {
+                    m.answer_held(id);
+                }
+            }
             return Outcome::Redraw;
         }
         if code == KeyCode::Char('f')
@@ -92,6 +109,9 @@ pub fn handle_input(
         }
         if code == KeyCode::Esc {
             if let Some(top) = top.filter(|t| target == Some(*t)) {
+                if m.hold_again(top) {
+                    return Outcome::Redraw;
+                }
                 events.push(Event::Close { id: top, reason: "escape".into() });
                 return Outcome::Redraw;
             }
@@ -225,7 +245,9 @@ pub fn handle_mouse(
         if !press || vs.mode != Mode::Fullscreen || on_dialog(m, vs, top, col, row) {
             return false;
         }
-        events.push(Event::Close { id: top, reason: "escape".into() });
+        if !m.hold_again(top) {
+            events.push(Event::Close { id: top, reason: "escape".into() });
+        }
         vs.overlay_blur = None;
     }
     if vs.mode != Mode::Fullscreen {

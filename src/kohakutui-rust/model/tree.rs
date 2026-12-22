@@ -30,7 +30,13 @@ impl Model {
                 },
             );
         }
-        Model { nodes, flush: HashMap::new(), open: HashSet::new(), shown: TRANSCRIPT }
+        Model {
+            nodes,
+            flush: HashMap::new(),
+            open: HashSet::new(),
+            held: Vec::new(),
+            shown: TRANSCRIPT,
+        }
     }
 
     /// The document shown as the transcript (drawn, flushed to scrollback, taking input).
@@ -262,6 +268,7 @@ impl Model {
             }
             self.flush.remove(&cur);
             self.open.remove(&cur);
+            self.held.retain(|(id, _)| *id != cur);
         }
     }
 

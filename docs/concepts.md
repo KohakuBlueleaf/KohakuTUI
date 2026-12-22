@@ -42,6 +42,15 @@ A conversation app gives each conversation (an agent, a channel) its own documen
 page (a status board, a file tree) can be one too: `show_document(page, top=True)` opens it
 at its top the first time; a tree or other input at its top level takes clicks.
 
+### How much reaches scrollback at once
+
+A document shown inline again (after full screen, or after another document) writes the lines
+scrollback lacks, and `app.stop()` writes the rest: for a long record that is thousands of lines.
+`App(backlog=60)` bounds each of these to the newest cells, about 60 lines, under one line
+that says how many were left out (`backlog_note`, with `{n}`). Those cells are never laid out and
+count as written; full screen still shows them. What finishes while inline is always written.
+A stop from full screen that should print nothing: show an empty document first.
+
 ## Nodes
 
 `region.add(spec)` creates a node from a component spec and returns a `Node`:

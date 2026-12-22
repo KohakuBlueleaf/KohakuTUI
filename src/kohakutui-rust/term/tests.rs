@@ -152,3 +152,15 @@ fn linked_cells_and_lines_are_wrapped_in_osc8_and_printed_without_the_mark() {
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains(&format!("{open}docs{CLOSE}")), "{out:?}");
 }
+
+#[test]
+fn a_flush_that_fills_the_screen_keeps_its_last_line_when_the_viewport_is_gone() {
+    let (mut t, screen) = term(30, 8, 0, History::Region);
+    t.enter_fullscreen().unwrap();
+    t.leave_fullscreen().unwrap();
+    let lines: Vec<String> = (0..20).map(|i| format!("line {i}")).collect();
+    insert(&mut t, &lines);
+    t.close().unwrap();
+    let shown: Vec<String> = screen.history();
+    assert_eq!(shown, lines);
+}

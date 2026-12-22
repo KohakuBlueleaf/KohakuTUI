@@ -213,11 +213,23 @@ impl Term {
             moved = true;
         }
         if moved || h != self.vh || self.prev.is_none() {
-            queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
+            self.clear_below()?;
             self.prev = None;
         }
         self.vh = h;
         Ok(())
+    }
+
+    /// Clears from the viewport's first row down, never the row above it: with the output ending
+    /// on the last row, the viewport first gets a row of its own.
+    fn clear_below(&mut self) -> io::Result<()> {
+        let last = self.rows.saturating_sub(1);
+        if self.vt > last {
+            queue!(self.out, MoveTo(0, last))?;
+            self.out.write_all(b"\n")?;
+            self.vt = last;
+        }
+        queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))
     }
 
     /// Draws `buf` (whose area is `self.area()`) by diffing against the last frame.
@@ -420,7 +432,8 @@ impl Term {
 
         // reset first: resetting the scroll region homes the cursor
         self.out.write_all(restore_bytes())?;
-        queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown), Show)?;
+        self.clear_below()?;
+        queue!(self.out, Show)?;
         self.out.flush()?;
         if self.raw {
             terminal::disable_raw_mode()?;
