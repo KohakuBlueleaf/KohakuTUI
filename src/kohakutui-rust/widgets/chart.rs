@@ -232,6 +232,19 @@ impl Chart {
     }
 
     fn fmt(&self, v: f64) -> String {
+        self.with_digits(v, self.digits)
+    }
+
+    /// The top, middle and bottom of the axis, with as many decimals as tell them apart.
+    fn ticks(&self, lo: f64, hi: f64) -> [String; 3] {
+        let written = |digits| [hi, (hi + lo) / 2.0, lo].map(|v| self.with_digits(v, digits));
+        (self.digits..self.digits + 4)
+            .map(written)
+            .find(|[top, middle, bottom]| top != middle && middle != bottom)
+            .unwrap_or_else(|| written(self.digits))
+    }
+
+    fn with_digits(&self, v: f64, digits: usize) -> String {
         if !v.is_finite() {
             return format!("{v}");
         }
@@ -239,7 +252,7 @@ impl Chart {
         if a != 0.0 && !(1e-3..1e6).contains(&a) {
             format!("{v:.2e}")
         } else {
-            format!("{v:.prec$}", prec = self.digits)
+            format!("{v:.prec$}", prec = digits)
         }
     }
 
@@ -497,7 +510,7 @@ impl Component for Chart {
             return vec![self.header(width, true), clip(empty, width)];
         };
 
-        let labels = [self.fmt(hi), self.fmt((hi + lo) / 2.0), self.fmt(lo)];
+        let labels = self.ticks(lo, hi);
         let axis_w = labels.iter().map(|l| display_width(l)).max().unwrap_or(1) + 1;
         let room = width.saturating_sub(axis_w + 1).max(4);
         let ends = self.ends(room, height, (lo, hi));

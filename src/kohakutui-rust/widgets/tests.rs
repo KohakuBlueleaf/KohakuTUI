@@ -1591,6 +1591,19 @@ fn a_chart_names_its_lines_and_its_steps_where_they_are() {
 }
 
 #[test]
+fn the_axis_of_a_chart_writes_three_different_numbers() {
+    let props = map(vec![("digits", 0.into()), ("height", 5.into())]);
+    let mut chart = build("chart", &props).unwrap();
+    chart
+        .append(&map(vec![("s", Value::Array(vec![1.into(), 1.into()]))]))
+        .unwrap();
+    let text = texts(chart.as_ref(), 40).join("\n");
+    for tick in ["1.1 ┤", "1.0 ┤", "0.9 ┤"] {
+        assert!(text.contains(tick), "{tick}: {text}");
+    }
+}
+
+#[test]
 fn a_scatter_chart_draws_points_where_they_lie() {
     let props = map(vec![
         ("mode", "scatter".into()),
