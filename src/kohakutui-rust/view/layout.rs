@@ -328,9 +328,11 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
     let mut plain = Vec::new();
     let mut controls = Vec::new();
     for &id in m.children(m.doc()) {
+        let Some(node) = m.node(id).filter(|n| !n.hidden) else {
+            continue;
+        };
         bases.push((id, out.len()));
         out.extend(separator(m, id));
-        let Some(node) = m.node(id) else { continue };
         let base = out.len();
         if m.comp_as::<Cell>(id).is_some_and(|c| c.role == Role::User) {
             prompts.push(base);
@@ -490,7 +492,7 @@ pub fn fullscreen(
     // follow: scrolled up, the line at the top of the view stays there whatever changes below
     // or around it (new lines, a re-wrap, a fold), until the user scrolls; messages that arrive
     // meanwhile are counted
-    let cells = m.children(m.doc()).len();
+    let cells = m.shown(m.doc()).count();
     hold_still(vs, &bases, total, h, cells);
     match vs.anchor.filter(|a| vs.scroll > 0 && vs.scroll == a.scroll) {
         Some(a) => {

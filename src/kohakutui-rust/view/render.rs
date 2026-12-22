@@ -103,8 +103,8 @@ fn on_layer(m: &Model, id: NodeId, lines: &mut [Line<'static>], width: u16) {
     }
 }
 
-/// A node's lines at `width` on its background, children included; `cursor` gets the caret of
-/// `target`.
+/// A node's lines at `width` on its background, children included, none while it is hidden;
+/// `cursor` gets the caret of `target`.
 pub(crate) fn node_lines(
     m: &Model,
     id: NodeId,
@@ -113,6 +113,9 @@ pub(crate) fn node_lines(
     target: Option<NodeId>,
     cursor: &mut Option<(u16, u16)>,
 ) -> Vec<Line<'static>> {
+    if m.node(id).is_some_and(|n| n.hidden) {
+        return Vec::new();
+    }
     if m.comp_as::<Cell>(id).is_some() {
         return cell_parts(m, id, width, &ctx.with_labels(0)).all();
     }
@@ -357,6 +360,9 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
     let (Some(cell), Some(node)) = (m.comp_as::<Cell>(id), m.node(id)) else {
         return CellParts::default();
     };
+    if node.hidden {
+        return CellParts::default();
+    }
     if cell.batch > 0 {
         return batch_parts(m, id, cell, width, ctx);
     }
@@ -374,15 +380,16 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
         .children
         .last()
         .copied()
-        .filter(|c| cell.stream_flush && m.comp_as::<Markdown>(*c).is_some());
+        .filter(|c| cell.stream_flush && m.comp_as::<Markdown>(*c).is_some())
+        .filter(|c| m.node(*c).is_some_and(|n| !n.hidden));
 
     let mut prefix = cell.header(width, ctx, cell.foldable().then_some(false));
     let mut heads = Vec::new();
     let mut scrolls = Vec::new();
-    for child in node.children.iter().filter(|c| Some(**c) != body_id) {
+    for child in m.shown(id).filter(|c| Some(*c) != body_id) {
         let base = prefix.len();
         let mark = controls_mark();
-        let (lines, h, sc) = child_lines(m, *child, inner, ctx);
+        let (lines, h, sc) = child_lines(m, child, inner, ctx);
         shift_since(mark, base, indent as u16);
         heads.extend(h.into_iter().map(|(i, n)| (base + i, n)));
         scrolls.extend(sc.into_iter().map(|(i, len, n)| (base + i, len, n)));
@@ -453,7 +460,7 @@ pub(crate) fn navigable(m: &Model, id: NodeId) -> bool {
 
 pub(crate) fn foldable(m: &Model, id: NodeId) -> bool {
     match m.comp_as::<Cell>(id) {
-        Some(c) if c.batch > 0 => m.children(id).len() >= c.batch,
+        Some(c) if c.batch > 0 => m.shown(id).count() >= c.batch,
         Some(c) => c.foldable(),
         None => false,
     }
@@ -486,7 +493,7 @@ fn child_lines(m: &Model, child: NodeId, width: u16, ctx: &Ctx) -> ChildLines {
 /// cell's title as the noun ("✓ 5 tool calls  read ×3, grep ×2  1 ✗ ▸", "5 items" untitled)
 /// that opens to the members, each folding on its own.
 fn batch_parts(m: &Model, id: NodeId, cell: &Cell, width: u16, ctx: &Ctx) -> CellParts {
-    let kids = m.children(id).to_vec();
+    let kids: Vec<NodeId> = m.shown(id).collect();
     let mut parts = CellParts::default();
     // folded by default, like the web's batch; expand-all and the user's toggle flip it
     let open = kids.len() >= cell.batch && (ctx.expand_all ^ m.is_open(id));
@@ -619,11 +626,13 @@ fn banded(line: Line<'static>, width: usize, band: ratatui::style::Style) -> Lin
     Line::from(spans).style(line.style)
 }
 
-/// The blank line between transcript cells: every cell but the first gets one above it.
+/// The blank line between transcript cells: every one that is drawn but the first gets one
+/// above it.
 pub(crate) fn separator(m: &Model, id: NodeId) -> Vec<Line<'static>> {
     let doc = m.doc_of(id).unwrap_or(m.doc());
-    match m.children(doc).first() {
-        Some(first) if *first != id => vec![Line::default()],
+    let hidden = m.node(id).is_some_and(|n| n.hidden);
+    match m.shown(doc).next() {
+        Some(first) if first != id && !hidden => vec![Line::default()],
         _ => Vec::new(),
     }
 }
