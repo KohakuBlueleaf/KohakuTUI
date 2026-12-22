@@ -432,7 +432,7 @@ impl Component for Matrix {
         self.drawn.set(d);
         let cursor = match ctx.focused {
             true => theme::selection(),
-            false => theme::current_row(),
+            false => theme::inked(theme::current_row()),
         };
         let mut out = self.head_lines(d, width, cursor);
         for r in 0..self.rows.len() {

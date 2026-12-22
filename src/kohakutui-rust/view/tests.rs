@@ -1422,6 +1422,8 @@ fn plain_text_on_a_colour_of_the_theme_takes_the_themes_ink() {
         ("background", "surface".into()),
     ];
     create(&mut m, 31, "tabstrip", BOTTOM, map(look));
+    let columns = Value::Array(vec!["cell".into()]);
+    create(&mut m, 44, "matrix", TRANSCRIPT, map(vec![("columns", columns)]));
     let red = map(vec![("value", "loud".into()), ("tone", "danger".into())]);
     create(&mut m, 43, "text", 40, red);
     let mut vs = ViewState::new(Mode::Fullscreen);
@@ -1440,7 +1442,7 @@ fn plain_text_on_a_colour_of_the_theme_takes_the_themes_ink() {
     let text = crate::text::theme::inked(crate::text::theme::user_band())
         .fg
         .unwrap();
-    for word in ["side", "row", "mine"] {
+    for word in ["side", "row", "mine", "cell"] {
         assert_eq!(ink(word), (text, true), "{word}");
     }
     let danger = crate::text::theme::danger().fg.unwrap();
