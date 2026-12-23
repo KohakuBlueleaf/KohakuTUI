@@ -229,13 +229,17 @@ impl Picker {
             .collect()
     }
 
-    /// After the filter changed: back to the top, and to a category with matches if this one
-    /// has none.
+    /// After the filter changed: back to the top, where there are matches.
     fn refiltered(&mut self, out: &mut Vec<Emit>) {
         if self.report_filter {
             out.push(Emit::Change(map(vec![("filter", self.filter.text().into())])));
         }
         self.selected = 0;
+        self.follow_matches();
+    }
+
+    /// To a category with matches if this one has none.
+    fn follow_matches(&mut self) {
         if self.sidebar_on() && self.view().is_empty() {
             if let Some(&first) = self.filtered().first() {
                 let cat = category_of(&self.items[first]).to_owned();
@@ -571,6 +575,7 @@ impl Component for Picker {
             Value::Array(items) => self.items.extend(items.iter().map(item_of)),
             item => self.items.push(item_of(item)),
         }
+        self.follow_matches();
         Ok(())
     }
 

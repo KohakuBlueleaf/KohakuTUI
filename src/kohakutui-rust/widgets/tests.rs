@@ -589,6 +589,17 @@ fn a_sidebar_picker_lists_one_category_at_a_time_and_follows_the_filter() {
         "{shown:#?}"
     );
 
+    // nothing matches yet: the list goes to the first match that is appended, and stays
+    // there when another category gets one
+    keys(p.as_mut(), &chars("-9"), TYPED);
+    for group in ["openai", "codex"] {
+        p.append(&Value::Array(vec![item("opus-9", group, false)]))
+            .unwrap();
+        let shown = texts(p.as_ref(), 70);
+        assert!(shown.iter().any(|l| l.starts_with("› openai")), "{shown:#?}");
+        assert!(shown[1].contains("│ › opus-9"), "{shown:#?}");
+    }
+
     // `section` opens on a named section
     let named = map(vec![
         (
