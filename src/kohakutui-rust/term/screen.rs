@@ -14,7 +14,7 @@ use super::clipboard::{self, Clipboard};
 use super::guard::{mark_active, mark_fullscreen, restore_bytes};
 use super::out::TtyOut;
 use super::{Backend, History, Out, Term, TermError};
-use crate::text::{link, source, theme};
+use crate::text::{display_width, link, source, theme};
 
 /// Prints changed cells; each run of cells sharing a link sits between OSC 8 open and close,
 /// and the mark (`underline_color`, see `text::link`) is stripped before the cell is printed.
@@ -53,6 +53,34 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
         out.write_all(link::CLOSE.as_bytes())?;
     }
     Ok(())
+}
+
+/// The cells that turn `prev` into `next`. A terminal blanks the second half of a wide character
+/// whose first half is written over, in the colours of the new one: that half is written too.
+fn changed<'a>(prev: &Buffer, next: &'a Buffer) -> Vec<(u16, u16, &'a Cell)> {
+    let mut out = Vec::new();
+    let mut cells = prev.diff(next).into_iter().peekable();
+    while let Some((mut x, y, mut cell)) = cells.next() {
+        loop {
+            out.push((x, y, cell));
+            let end = x + display_width(cell.symbol()).max(1) as u16;
+            let halved = prev
+                .cell((end - 1, y))
+                .is_some_and(|c| display_width(c.symbol()) > 1);
+            if !halved
+                || cells
+                    .peek()
+                    .is_some_and(|(x, row, _)| (*x, *row) == (end, y))
+            {
+                break;
+            }
+            let Some(half) = next.cell((end, y)) else {
+                break;
+            };
+            (x, cell) = (end, half);
+        }
+    }
+    out
 }
 
 /// SGR-encoded reports of clicks, the wheel, and motion while a button is down (a drag).
@@ -253,7 +281,7 @@ impl Term {
         };
 
         // diffed with the link marks in place, so a cell whose link changed is redrawn
-        draw_cells(&mut self.out, prev.diff(buf))?;
+        draw_cells(&mut self.out, changed(&prev, buf))?;
         match cursor {
             Some((x, y)) => queue!(self.out, MoveTo(x, y), Show)?,
             None => queue!(self.out, Hide)?,

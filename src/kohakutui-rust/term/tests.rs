@@ -154,6 +154,34 @@ fn linked_cells_and_lines_are_wrapped_in_osc8_and_printed_without_the_mark() {
 }
 
 #[test]
+fn a_chosen_word_over_a_wide_one_colours_only_its_own_cells() {
+    use ratatui::style::{Color, Style};
+    use ratatui::text::Span;
+    let (mut t, screen) = term(12, 2, 0, History::Region);
+    let chosen = Style::new().bg(Color::Indexed(4));
+    // the last cell of "root" lies on the first half of a wide character
+    for (before, after) in [("可少", "ro"), ("abc少", "root"), ("可以", "r少")] {
+        let mut show = |line: Line| {
+            t.begin_frame().unwrap();
+            t.set_viewport(1).unwrap();
+            let mut buf = Buffer::empty(t.area());
+            buf.set_line(0, buf.area.y, &line, 12);
+            t.draw(&buf, None).unwrap();
+            t.end_frame().unwrap();
+        };
+        show(Line::from(before));
+        show(Line::from(vec![Span::styled(after, chosen), Span::raw(" x")]));
+        let coloured: String = screen.cells()[0]
+            .iter()
+            .filter(|run| run.style.bg.is_some())
+            .map(|run| run.text.as_str())
+            .collect();
+        assert_eq!(coloured, after, "over {before:?}");
+        assert_eq!(screen.screen()[0].trim_end(), format!("{after} x"));
+    }
+}
+
+#[test]
 fn a_flush_that_fills_the_screen_keeps_its_last_line_when_the_viewport_is_gone() {
     let (mut t, screen) = term(30, 8, 0, History::Region);
     t.enter_fullscreen().unwrap();
