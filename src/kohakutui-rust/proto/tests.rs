@@ -34,6 +34,7 @@ fn all_ops() -> Vec<Op> {
             overrides: vec![("accent".into(), "#ff8800".into())],
             truecolor: Some(false),
         },
+        Op::SetWords { words: vec![("no matches".into(), "kein Treffer".into())] },
     ]
 }
 

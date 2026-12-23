@@ -105,19 +105,23 @@ impl Op {
             Op::SetTheme { scheme, overrides, truecolor } => map(vec![
                 ("op", "set_theme".into()),
                 ("scheme", scheme.as_str().into()),
-                (
-                    "overrides",
-                    Value::Map(
-                        overrides
-                            .iter()
-                            .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
-                            .collect(),
-                    ),
-                ),
+                ("overrides", str_map(overrides)),
                 ("truecolor", truecolor.map_or(Value::Nil, Value::Boolean)),
             ]),
+            Op::SetWords { words } => {
+                map(vec![("op", "set_words".into()), ("words", str_map(words))])
+            }
         }
     }
+}
+
+fn str_map(pairs: &[(String, String)]) -> Value {
+    Value::Map(
+        pairs
+            .iter()
+            .map(|(k, v)| (k.as_str().into(), v.as_str().into()))
+            .collect(),
+    )
 }
 
 impl Event {

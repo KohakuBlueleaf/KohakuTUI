@@ -14,6 +14,7 @@ use super::props::{upd_opt_num, upd_strings, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, theme};
 
 /// One drawn row: label (`None` below the first row of a label), segments as (series index,
@@ -155,7 +156,7 @@ impl Component for Bars {
         }
         let rows = self.rows();
         if rows.is_empty() {
-            out.push(Line::from(Span::styled("no data", theme::muted())));
+            out.push(Line::from(Span::styled(word("no data"), theme::muted())));
             return out;
         }
         let label_w = rows

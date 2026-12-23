@@ -36,6 +36,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
+use crate::text::words::{fill, word};
 use crate::text::{display_width, source, theme};
 
 /// Keys closer together than this are a paste, so an Enter among them is a newline.
@@ -257,7 +258,10 @@ impl Composer {
             self.editor.insert(s);
             return;
         }
-        let token = format!("[Pasted text #{} +{lines} lines]", self.pastes.len() + 1);
+        let token = fill(
+            "[Pasted text #{n} +{lines} lines]",
+            &[("n", &(self.pastes.len() + 1)), ("lines", &lines)],
+        );
         self.editor.insert(&token);
         self.pastes.push((token, s.to_owned()));
     }
@@ -566,9 +570,8 @@ impl Composer {
                 .and_then(|h| self.history.get(h))
                 .map(|t| t.lines().next().unwrap_or_default().to_owned());
             let label = match found {
-                Some(_) => "search history",
-                None if search.query.is_empty() => "search history",
-                None => "no match",
+                None if !search.query.is_empty() => word("no match"),
+                _ => word("search history"),
             };
             let head = format!("({label}) {}", search.query);
             let col = display_width(&head) as u16 + 2;

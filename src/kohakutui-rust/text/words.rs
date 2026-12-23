@@ -1,0 +1,103 @@
+//! The words the engine writes itself, in the language the application gave it: hints of
+//! dialogs, notes about hidden rows. The English sentence is the key and the fallback.
+
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+static CURRENT: RwLock<Option<Arc<HashMap<String, String>>>> = RwLock::new(None);
+
+/// Every sentence `word` and `fill` are asked for; `{name}` is filled in where it is drawn.
+pub const WORDS: &[&str] = &[
+    "Yes",
+    "No",
+    "y/n · ←→ · enter",
+    "enter submit · esc cancel",
+    "enter submit · alt+enter newline · esc cancel",
+    "type to filter",
+    "no matches",
+    "unavailable",
+    "sections",
+    "list",
+    "options",
+    "↑↓ section",
+    "↑↓ move",
+    "↑↓ move · space tick",
+    "↑↓ change {name}",
+    "enter select · esc cancel",
+    "{shown} of {total}",
+    "↑ {n} more",
+    "←/→ choose",
+    "space",
+    "type · enter",
+    "search history",
+    "no match",
+    "[Pasted text #{n} +{lines} lines]",
+    "{from}–{to} of {total}",
+    "↑↓ scroll",
+    "wheel scrolls in full screen",
+    "esc close",
+    "enter use",
+    "↑↓ move · esc",
+    "find:",
+    "↑ older · ↓ newer · esc",
+    "↓ {n} new · ctrl+end",
+    "↓ {n} more · ctrl+end",
+    "{n} waiting · {key} to answer",
+    "{n} waiting · {key} to answer after this dialog",
+    "⋯ {n} more lines above",
+    "… {n} more lines",
+    "… {n} earlier rows",
+    "+{n} more",
+    "ctrl+o expands",
+    "(ctrl+o to expand)",
+    "done",
+    "running…",
+    "no data",
+    "no data yet",
+    "(no changes)",
+    "(empty)",
+];
+
+/// Installs the translations for every later frame; an empty map is English again.
+pub fn set_current(words: HashMap<String, String>) {
+    if let Ok(mut g) = CURRENT.write() {
+        *g = Some(Arc::new(words));
+    }
+}
+
+/// `english` in the language of the application.
+pub fn word(english: &str) -> String {
+    debug_assert!(WORDS.contains(&english), "not in WORDS: {english}");
+    CURRENT
+        .read()
+        .ok()
+        .and_then(|g| g.as_ref()?.get(english).cloned())
+        .unwrap_or_else(|| english.to_owned())
+}
+
+/// `word(english)` with each `{name}` replaced by its value.
+pub fn fill(english: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let mut out = String::new();
+    let text = word(english);
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let known = values.iter().find(|(name, _)| {
+            rest[1..]
+                .strip_prefix(name)
+                .is_some_and(|r| r.starts_with('}'))
+        });
+        match known {
+            Some((name, value)) => {
+                out.push_str(&value.to_string());
+                rest = &rest[name.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out + rest
+}

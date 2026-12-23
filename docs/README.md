@@ -10,6 +10,7 @@ and a Python SDK (`kohakutui`) that describes what is on screen.
 | [Components](components.md) | Every component kind and its props |
 | [Dialogs and input](dialogs.md) | Pickers, prompts, cards, docking, the composer, keys |
 | [Themes](themes.md) | Schemes, colour roles, overrides, truecolor |
+| [Languages](languages.md) | The engine's own words in another language |
 | [Testing](testing.md) | The headless backend: inject input, read the screen, screenshots |
 | [Releasing](releasing.md) | CI, nightlies, stable releases, PyPI trusted publishing |
 

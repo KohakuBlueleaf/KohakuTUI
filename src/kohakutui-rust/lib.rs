@@ -39,6 +39,7 @@ mod py {
     fn _rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(version, m)?)?;
         m.add("PROTOCOL", crate::proto::PROTOCOL)?;
+        m.add("WORDS", pyo3::types::PyTuple::new(m.py(), crate::text::words::WORDS)?)?;
         crate::runtime::python::register(m)?;
         Ok(())
     }

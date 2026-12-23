@@ -14,7 +14,7 @@ bindings in `python.rs` (gated on the `python` feature, registered from `lib.rs`
 | ------ | -------------- | --------- |
 | `lib.rs` | Crate root, `VERSION`, the `_rs` pymodule | |
 | `proto/` | `Op`, `Event`, value helpers, Python ↔ value conversion | `decode.rs`, `encode.rs`, `value.rs`, `python.rs` |
-| `text/` | Wrapping by display width, Markdown to lines tagged with source offsets, streaming hold-back, theme | `wrap.rs`, `markdown.rs`, `stream.rs`, `theme.rs` |
+| `text/` | Wrapping by display width, Markdown to lines tagged with source offsets, streaming hold-back, theme, the engine's own words | `wrap.rs`, `markdown.rs`, `stream.rs`, `theme.rs`, `words.rs` |
 | `widgets/` | The `Component` trait, the registry, every component | `registry.rs`, `cell.rs`, `composer.rs`, `editor.rs`, `picker.rs`, ... |
 | `model/` | Regions, the node tree, seal and flush rules | `tree.rs`, `apply.rs` |
 | `view/` | Scrollback flushing, inline and full-screen layout, key routing, chords | `flush.rs`, `layout.rs`, `render.rs`, `input.rs` |

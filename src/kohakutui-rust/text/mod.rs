@@ -9,6 +9,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 pub mod theme;
+pub mod words;
 mod wrap;
 
 pub use markdown::render as render_markdown;

@@ -15,6 +15,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{display_width, source, theme};
 
 /// A column's width: the least before columns go out of view, what details have room in, the most.
@@ -426,7 +427,7 @@ impl Component for Matrix {
     fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
         let width = width as usize;
         if self.columns.is_empty() && self.rows.is_empty() {
-            return vec![Line::from(Span::styled("(empty)", theme::faint()))];
+            return vec![Line::from(Span::styled(word("(empty)"), theme::faint()))];
         }
         let d = self.layout(width);
         self.drawn.set(d);

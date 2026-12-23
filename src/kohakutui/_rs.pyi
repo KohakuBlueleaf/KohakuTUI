@@ -3,6 +3,7 @@
 from typing import Any
 
 PROTOCOL: tuple[int, int]
+WORDS: tuple[str, ...]
 
 def version() -> str: ...
 def reset_terminal() -> None: ...

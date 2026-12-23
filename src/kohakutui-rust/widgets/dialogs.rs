@@ -11,6 +11,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str};
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, render_markdown, theme, wrap_text};
 
 fn button(label: &str, selected: bool) -> Span<'static> {
@@ -22,24 +23,22 @@ fn button(label: &str, selected: bool) -> Span<'static> {
 }
 
 /// A yes/no question; submits a bool.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Confirm {
     question: String,
-    yes: String,
-    no: String,
+    yes: Option<String>,
+    no: Option<String>,
     choice: bool,
     dock: bool,
 }
 
-impl Default for Confirm {
-    fn default() -> Self {
-        Confirm {
-            question: String::new(),
-            yes: "Yes".into(),
-            no: "No".into(),
-            choice: false,
-            dock: false,
-        }
+impl Confirm {
+    fn yes(&self) -> String {
+        self.yes.clone().unwrap_or_else(|| word("Yes"))
+    }
+
+    fn no(&self) -> String {
+        self.no.clone().unwrap_or_else(|| word("No"))
     }
 }
 
@@ -53,10 +52,10 @@ impl Component for Confirm {
         super::upd_dock(p, &mut self.dock);
         upd_bool(p, "default", &mut self.choice, false);
         if let Some(y) = str_of(p, "yes") {
-            self.yes = y.to_owned();
+            self.yes = Some(y.to_owned());
         }
         if let Some(n) = str_of(p, "no") {
-            self.no = n.to_owned();
+            self.no = Some(n.to_owned());
         }
         Ok(())
     }
@@ -64,10 +63,10 @@ impl Component for Confirm {
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
         let mut out = wrap_text(&self.question, theme::bold(), width as usize);
         let buttons = Line::from(vec![
-            button(&self.yes, self.choice),
+            button(&self.yes(), self.choice),
             Span::raw("  "),
-            button(&self.no, !self.choice),
-            Span::styled("   y/n · ←→ · enter", theme::muted()),
+            button(&self.no(), !self.choice),
+            Span::styled(format!("   {}", word("y/n · ←→ · enter")), theme::muted()),
         ]);
         out.push(clip(buttons, width as usize));
         out
@@ -98,12 +97,12 @@ impl Component for Confirm {
         if m.act != MouseAct::Click || m.row as usize != row {
             return false;
         }
-        let yes_end = display_width(&self.yes) + 2;
+        let yes_end = display_width(&self.yes()) + 2;
         let no_start = yes_end + 2;
         let col = m.col as usize;
         let answer = match col {
             c if c < yes_end => true,
-            c if (no_start..no_start + display_width(&self.no) + 2).contains(&c) => false,
+            c if (no_start..no_start + display_width(&self.no()) + 2).contains(&c) => false,
             _ => return false,
         };
         self.choice = answer;
@@ -193,11 +192,14 @@ impl Component for Prompt {
         let mut out = self.question_lines(width);
         out.extend(self.body(width).0);
         let hint = if self.multiline {
-            "  enter submit · alt+enter newline · esc cancel"
+            word("enter submit · alt+enter newline · esc cancel")
         } else {
-            "  enter submit · esc cancel"
+            word("enter submit · esc cancel")
         };
-        out.push(clip(Line::from(Span::styled(hint, theme::muted())), width as usize));
+        out.push(clip(
+            Line::from(Span::styled(format!("  {hint}"), theme::muted())),
+            width as usize,
+        ));
         out
     }
 

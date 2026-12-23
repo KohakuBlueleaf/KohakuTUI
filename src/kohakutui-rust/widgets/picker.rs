@@ -38,6 +38,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map, str_of};
 use crate::proto::Value;
+use crate::text::words::{fill, word};
 use crate::text::{display_width, theme, wrap_text};
 
 #[derive(Debug, Clone)]
@@ -436,7 +437,7 @@ impl Picker {
             }
         }
         if !item.available && used + 14 <= width {
-            spans.push(Span::styled("  unavailable", theme::warn()));
+            spans.push(Span::styled(format!("  {}", word("unavailable")), theme::warn()));
         }
         Line::from(spans)
     }
@@ -569,15 +570,15 @@ impl Picker {
     fn hint(&self, shown: usize, total: usize, width: usize) -> Line<'static> {
         let zones = self.zones();
         let side = |z: Zone| match z {
-            Zone::Sections => "sections",
-            Zone::List => "list",
-            Zone::Options => "options",
+            Zone::Sections => word("sections"),
+            Zone::List => word("list"),
+            Zone::Options => word("options"),
         };
         let at = zones.iter().position(|z| *z == self.zone).unwrap_or(0);
         let mut keys = match self.zone {
-            Zone::Sections => String::from("↑↓ section"),
-            Zone::List if self.multi => String::from("↑↓ move · space tick"),
-            Zone::List => String::from("↑↓ move"),
+            Zone::Sections => word("↑↓ section"),
+            Zone::List if self.multi => word("↑↓ move · space tick"),
+            Zone::List => word("↑↓ move"),
             Zone::Options => {
                 let name = self
                     .view()
@@ -587,7 +588,7 @@ impl Picker {
                         it.choices.get(it.active).map(|(n, _)| n.clone())
                     })
                     .unwrap_or_default();
-                format!("↑↓ change {name}")
+                fill("↑↓ change {name}", &[("name", &name)])
             }
         };
         if let Some(z) = at.checked_sub(1).and_then(|i| zones.get(i)) {
@@ -596,9 +597,10 @@ impl Picker {
         if let Some(z) = zones.get(at + 1) {
             keys.push_str(&format!(" · → {}", side(*z)));
         }
-        keys.push_str(" · enter select · esc cancel");
+        keys.push_str(&format!(" · {}", word("enter select · esc cancel")));
         let text = if shown < total {
-            format!("  {shown} of {total} · {keys}")
+            let of = fill("{shown} of {total}", &[("shown", &shown), ("total", &total)]);
+            format!("  {of} · {keys}")
         } else {
             format!("  {keys}")
         };
@@ -668,8 +670,9 @@ impl Component for Picker {
         let mut filter = vec![Span::styled("› ", theme::accent())];
         let room = width.saturating_sub(2);
         if self.filter.is_empty() {
-            let ph = self.placeholder.as_deref().unwrap_or("type to filter");
-            filter.push(Span::styled(truncate(ph, room), theme::muted()));
+            let ph = self.placeholder.clone();
+            let ph = ph.unwrap_or_else(|| word("type to filter"));
+            filter.push(Span::styled(truncate(&ph, room), theme::muted()));
         } else {
             filter.push(Span::raw(truncate(self.filter.text(), room)));
         }
@@ -719,7 +722,10 @@ impl Component for Picker {
                 })
                 .collect();
             if view.is_empty() {
-                right.push(Line::from(Span::styled("  no matches", theme::muted())));
+                right.push(Line::from(Span::styled(
+                    format!("  {}", word("no matches")),
+                    theme::muted(),
+                )));
             }
             let cats = self.category_cells(side);
             // the column scrolls to keep the current category in sight
@@ -755,10 +761,13 @@ impl Component for Picker {
         }
 
         if view.is_empty() {
-            out.push(Line::from(Span::styled("  no matches", theme::muted())));
+            out.push(Line::from(Span::styled(format!("  {}", word("no matches")), theme::muted())));
         }
         if start > 0 {
-            out.push(Line::from(Span::styled(format!("  ↑ {start} more"), theme::faint())));
+            out.push(Line::from(Span::styled(
+                format!("  {}", fill("↑ {n} more", &[("n", &start)])),
+                theme::faint(),
+            )));
         }
         for row in self.rows(&view, width) {
             match row {

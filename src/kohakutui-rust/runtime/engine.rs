@@ -434,6 +434,10 @@ impl Engine {
                     None => self.report(None, format!("unknown theme `{scheme}`")),
                 }
             }
+            Op::SetWords { words } => {
+                crate::text::words::set_current(words.into_iter().collect());
+                self.vs.cache.clear();
+            }
             Op::Focus { id } => match self.model.node(id) {
                 Some(n) if n.comp.focusable() && !n.sealed => self.vs.focus_on(id),
                 Some(_) => self.report(Some(id), format!("node {id} cannot take focus")),

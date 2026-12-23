@@ -21,6 +21,7 @@ from kohakutui import (
     Composer,
     Log,
     Markdown,
+    Picker,
     Progress,
     Sparkline,
     Stack,
@@ -46,6 +47,31 @@ class Counter(Widget):
 
 
 class TestApp:
+    def test_the_engine_speaks_the_language_of_the_app(self, app: App):
+        def shows(*words: str) -> bool:
+            screen = "\n".join(app.screen())
+            return all(word in screen for word in words)
+
+        rows = [{"label": f"row {i}", "value": i} for i in range(40)]
+        picker = app.overlays.add(Picker(rows))
+        until(app, lambda: shows("type to filter", "of 40", "↑↓ move"))
+        app.set_words(
+            {
+                "type to filter": "tippen filtert",
+                "{shown} of {total}": "{total}, davon {shown}",
+                "↑↓ move": "↑↓ wählen",
+                "no matches": "kein Treffer",
+            }
+        )
+        # what has no translation stays, a number goes where the sentence has it
+        until(app, lambda: shows("tippen filtert", "40, davon", "↑↓ wählen"))
+        assert shows("enter select")
+        app.inject({"text": "zzz"})
+        until(app, lambda: shows("kein Treffer"))
+        app.set_words({})
+        until(app, lambda: shows("no matches", "↑↓ move"))
+        picker.remove()
+
     def test_node_lifecycle_updates_the_screen_and_reports_bad_ops(self, app: App):
         errors = []
         app.on("error")(errors.append)

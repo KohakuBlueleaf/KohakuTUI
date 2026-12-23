@@ -10,6 +10,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, source, theme};
 
 /// One row of a [`Tree`]: its depth, label, value and whether it can open.
@@ -225,7 +226,7 @@ impl Component for Tree {
     fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
         let rows = self.rows();
         if rows.is_empty() {
-            return vec![Line::from(Span::styled("(empty)", theme::faint()))];
+            return vec![Line::from(Span::styled(word("(empty)"), theme::faint()))];
         }
         // a fixed height keeps the cursor row in view
         let (start, end) = if self.height > 0 && rows.len() > self.height {

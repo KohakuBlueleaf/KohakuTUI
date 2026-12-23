@@ -74,22 +74,13 @@ impl Op {
             }
             "set_theme" => Op::SetTheme {
                 scheme: req_str(v, "scheme")?.to_owned(),
-                overrides: match get(v, "overrides") {
-                    None | Some(Value::Nil) => Vec::new(),
-                    Some(Value::Map(entries)) => entries
-                        .iter()
-                        .map(|(k, val)| match (k.as_str(), val.as_str()) {
-                            (Some(k), Some(val)) => Ok((k.to_owned(), val.to_owned())),
-                            _ => Err(ProtoError::Type("overrides")),
-                        })
-                        .collect::<Result<_, _>>()?,
-                    Some(_) => return Err(ProtoError::Type("overrides")),
-                },
+                overrides: str_pairs(v, "overrides")?,
                 truecolor: match get(v, "truecolor") {
                     None | Some(Value::Nil) => None,
                     Some(b) => Some(b.as_bool().ok_or(ProtoError::Type("truecolor"))?),
                 },
             },
+            "set_words" => Op::SetWords { words: str_pairs(v, "words")? },
             other => return Err(ProtoError::UnknownOp(other.to_owned())),
         })
     }
@@ -127,6 +118,21 @@ fn req_str<'a>(v: &'a Value, key: &'static str) -> Result<&'a str, ProtoError> {
         .ok_or(ProtoError::Missing(key))?
         .as_str()
         .ok_or(ProtoError::Type(key))
+}
+
+/// A map of strings to strings; none without the key.
+fn str_pairs(v: &Value, key: &'static str) -> Result<Vec<(String, String)>, ProtoError> {
+    match get(v, key) {
+        None | Some(Value::Nil) => Ok(Vec::new()),
+        Some(Value::Map(entries)) => entries
+            .iter()
+            .map(|(k, val)| match (k.as_str(), val.as_str()) {
+                (Some(k), Some(val)) => Ok((k.to_owned(), val.to_owned())),
+                _ => Err(ProtoError::Type(key)),
+            })
+            .collect(),
+        Some(_) => Err(ProtoError::Type(key)),
+    }
 }
 
 fn req_id(v: &Value, key: &'static str) -> Result<NodeId, ProtoError> {

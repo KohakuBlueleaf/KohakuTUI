@@ -11,6 +11,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
+use crate::text::words::fill;
 use crate::text::{display_width, source, theme, wrap_spans};
 
 /// Label/value rows with the labels aligned.
@@ -319,7 +320,10 @@ impl Component for Table {
             .join(join);
         out.push(Line::from(Span::styled(sep, source::rule(theme::muted()))));
         if skip > 0 {
-            out.push(Line::from(Span::styled(format!("… {skip} earlier rows"), theme::muted())));
+            out.push(Line::from(Span::styled(
+                fill("… {n} earlier rows", &[("n", &skip)]),
+                theme::muted(),
+            )));
         }
         for row in rows {
             out.push(render(row, Style::default(), None));

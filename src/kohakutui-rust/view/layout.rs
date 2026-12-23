@@ -20,6 +20,7 @@ use super::ViewState;
 use super::{Anchor, Mode};
 use crate::model::{FlushState, Model, BOTTOM, HEAD, LIVE, OVERLAYS, PANELS};
 use crate::proto::{Level, NodeId};
+use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, source, theme};
 use crate::widgets::{Cell, Ctx, Pane, Role};
 
@@ -66,7 +67,7 @@ pub(crate) fn page_input(m: &Model, vs: &ViewState) -> Option<NodeId> {
 
 /// What the keys do on the cell navigation is on: "enter use · c copy · e edit".
 fn nav_hint(m: &Model, id: NodeId) -> Option<String> {
-    let enter = first_control(m, id).map(|_| "enter use".to_owned());
+    let enter = first_control(m, id).map(|_| word("enter use"));
     let actions = m.comp_as::<Cell>(id).and_then(Cell::actions_hint);
     let parts: Vec<String> = enter.into_iter().chain(actions).collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -99,11 +100,12 @@ fn held_lines(m: &Model, vs: &ViewState, width: u16, ctx: &Ctx, cap: usize) -> V
     };
     let key = vs.answer_key.as_ref().map_or("", |(_, name)| name.as_str());
     let when = if m.top_overlay().is_some() {
-        " after this dialog"
+        "{n} waiting · {key} to answer after this dialog"
     } else {
-        ""
+        "{n} waiting · {key} to answer"
     };
-    let head = format!("! {} waiting · {key} to answer{when}", m.held().count());
+    let count = m.held().count();
+    let head = format!("! {}", fill(when, &[("n", &count), ("key", &key)]));
     let mut out = vec![clip(
         Line::from(Span::styled(head, theme::warn())),
         width as usize,
@@ -264,7 +266,7 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
         let cut = upper.len() - room + 1;
         upper.drain(..cut.min(upper.len()));
         if room > 0 {
-            let marker = format!("⋯ {cut} more lines above");
+            let marker = fill("⋯ {n} more lines above", &[("n", &cut)]);
             upper.insert(0, Line::from(Span::styled(marker, theme::muted())));
         }
     }
@@ -634,11 +636,11 @@ pub fn fullscreen(
         let y = main.y + main_h - 1;
         let count = match find.total {
             0 if find.query.is_empty() => String::new(),
-            0 => "  no match".to_owned(),
+            0 => format!("  {}", word("no match")),
             n => format!("  {}/{n}", n - find.current),
         };
-        let hint = "  ↑ older · ↓ newer · esc";
-        let head = format!(" find: {}", find.query);
+        let hint = format!("  {}", word("↑ older · ↓ newer · esc"));
+        let head = format!(" {} {}", word("find:"), find.query);
         select::cover(vs, main, y, buf);
         let line = Line::from(vec![
             Span::styled(head.clone(), theme::selection()),
@@ -653,14 +655,14 @@ pub fn fullscreen(
         select::cover(vs, main, y, buf);
         let line = Line::from(vec![
             Span::styled(format!(" {hint} "), theme::selection()),
-            Span::styled("  ↑↓ move · esc", theme::muted()),
+            Span::styled(format!("  {}", word("↑↓ move · esc")), theme::muted()),
         ]);
         buf.set_line(main.x, y, &line, main.width);
     } else if vs.scroll > 0 && main_h > 0 {
         let text = if vs.unseen > 0 {
-            format!(" ↓ {} new · ctrl+end ", vs.unseen)
+            format!(" {} ", fill("↓ {n} new · ctrl+end", &[("n", &vs.unseen)]))
         } else {
-            format!(" ↓ {} more · ctrl+end ", vs.scroll)
+            format!(" {} ", fill("↓ {n} more · ctrl+end", &[("n", &vs.scroll)]))
         };
         // a mark, not a selection: the keys are elsewhere
         let style = theme::accent().add_modifier(Modifier::BOLD);

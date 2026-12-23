@@ -32,7 +32,8 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     ``"plain"`` or ``"test"`` (an emulated ``size`` screen). ``interrupt`` decides ctrl+c:
     ``"raise"`` (KeyboardInterrupt in the main thread), ``"signal"`` (SIGINT, Unix),
     ``"event"`` (only an ``interrupt`` event) or ``"exit"``; ``"auto"`` is signal on Unix and
-    raise elsewhere. ``theme`` is a scheme from ``THEMES`` applied at start. ``links`` is
+    raise elsewhere. ``theme`` is a scheme from ``THEMES`` and ``words`` a translation of
+    ``WORDS`` (see ``set_words``), both applied at start. ``links`` is
     ``"auto"`` (OSC 8 hyperlinks on a terminal, ``text (url)`` on plain output), ``"osc8"`` or
     ``"text"`` (for terminals that drop OSC 8). With ``open_links``, a link clicked in full
     screen (a ``link`` event) opens in the browser: http, https and mailto only.
@@ -59,6 +60,7 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         report_keys: bool = False,
         backlog: int | None = None,
         backlog_note: str | None = None,
+        words: dict[str, str] | None = None,
     ):
         if interrupt == "auto":
             interrupt = "signal" if os.name == "posix" else "raise"
@@ -89,6 +91,7 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         self.head = Node(self, HEAD, "region")
         self._docs = Node(self, DOCS, "region")
         self._theme = theme
+        self._words = words
 
     def add_document(self) -> Node:
         """A further transcript (one per conversation): add cells to it like to
@@ -112,9 +115,11 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         self.send([op])
 
     def start(self) -> "App":
-        """Takes the terminal, starts the engine and the pump, and applies the theme."""
+        """Takes the terminal, starts the engine and the pump, and applies the theme and the words."""
         started = self.running
         super().start()
         if not started and self._theme:
             self.set_theme(self._theme)
+        if not started and self._words is not None:
+            self.set_words(self._words)
         return self

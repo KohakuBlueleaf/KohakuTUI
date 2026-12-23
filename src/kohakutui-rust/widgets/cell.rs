@@ -20,6 +20,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::get;
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{source, theme, wrap_spans};
 
 /// Who a cell speaks for; decides its icon and colors.
@@ -200,13 +201,16 @@ impl Cell {
         let text = match (&self.summary, &self.trailer) {
             (Some(s), _) => s.clone(),
             (None, Some(t)) if sealed => t.clone(),
-            _ if sealed => "done".to_owned(),
-            _ => "running…".to_owned(),
+            _ if sealed => word("done"),
+            _ => word("running…"),
         };
         let spans = [
             Span::styled("  ⎿  ", source::decor(theme::muted())),
             Span::raw(text),
-            Span::styled("  (ctrl+o to expand)", source::decor(theme::muted())),
+            Span::styled(
+                format!("  {}", word("(ctrl+o to expand)")),
+                source::decor(theme::muted()),
+            ),
         ];
         wrap_spans(&spans, width as usize)
     }

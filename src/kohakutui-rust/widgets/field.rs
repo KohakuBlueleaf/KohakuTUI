@@ -24,6 +24,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, theme};
 
 const SLIDER_CELLS: usize = 20;
@@ -65,12 +66,12 @@ impl Control {
         })
     }
 
-    fn hint(self) -> &'static str {
+    fn hint(self) -> String {
         match self {
-            Control::Slider | Control::Number | Control::Rating => "←/→",
-            Control::Select | Control::Radio => "←/→ choose",
-            Control::Toggle | Control::Checkbox => "space",
-            Control::Text | Control::Date => "type · enter",
+            Control::Slider | Control::Number | Control::Rating => "←/→".to_owned(),
+            Control::Select | Control::Radio => word("←/→ choose"),
+            Control::Toggle | Control::Checkbox => word("space"),
+            Control::Text | Control::Date => word("type · enter"),
         }
     }
 }
@@ -379,7 +380,7 @@ impl Component for Field {
                 .map(|s| display_width(&s.content))
                 .sum::<usize>();
             // the box leaves room for the key hint drawn after it while focused
-            let hint = display_width(self.control.hint()) + 2;
+            let hint = display_width(&self.control.hint()) + 2;
             let widest = match self.control {
                 Control::Date => DATE_BOX,
                 _ => TEXT_BOX,

@@ -14,6 +14,7 @@ use super::props::{upd_opt_num, upd_opt_str, upd_str, upd_usize};
 use super::text::truncate;
 use super::{Component, Ctx, WidgetError};
 use crate::proto::Value;
+use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, source, theme};
 
 /// Above this many cells in the comparison table the middle is shown as replaced whole.
@@ -258,7 +259,7 @@ impl Component for Diff {
             ]));
         }
         if self.rows.is_empty() {
-            out.push(Line::from(Span::styled("(no changes)", theme::muted())));
+            out.push(Line::from(Span::styled(word("(no changes)"), theme::muted())));
             return out;
         }
         let digits = self
@@ -310,7 +311,7 @@ impl Component for Diff {
             out.push(Line::from(spans));
         }
         if self.rows.len() > limit {
-            let more = format!("… {} more lines", self.rows.len() - limit);
+            let more = fill("… {n} more lines", &[("n", &(self.rows.len() - limit))]);
             out.push(Line::from(Span::styled(more, source::rule(theme::muted()))));
         }
         out

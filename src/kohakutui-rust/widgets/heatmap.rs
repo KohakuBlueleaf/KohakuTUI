@@ -12,6 +12,7 @@ use super::text::truncate;
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{get, num};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, source, theme};
 
 const SHADES: [&str; 5] = [" ", "░", "▒", "▓", "█"];
@@ -127,7 +128,7 @@ impl Component for Heatmap {
         let rows = self.values.len().max(self.rows.len());
         if n == 0 || rows == 0 {
             return vec![clip(
-                Line::from(Span::styled("no data", theme::muted())),
+                Line::from(Span::styled(word("no data"), theme::muted())),
                 width,
             )];
         }

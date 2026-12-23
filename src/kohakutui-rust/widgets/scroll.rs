@@ -14,6 +14,7 @@ use super::text::truncate;
 use super::{upd_dock, Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::Value;
 use crate::text::theme;
+use crate::text::words::{fill, word};
 
 const WHEEL: usize = 3;
 
@@ -60,20 +61,23 @@ impl Scroll {
     fn hint(&self, start: usize, end: usize, total: usize) -> String {
         let mut parts = Vec::new();
         if total > end - start {
-            parts.push(format!("{}–{} of {total}", start + 1, end));
+            parts.push(fill(
+                "{from}–{to} of {total}",
+                &[("from", &(start + 1)), ("to", &end), ("total", &total)],
+            ));
             // in the transcript only the wheel reaches it, and only in full screen
             let how = if self.dock {
-                "↑↓ scroll"
+                word("↑↓ scroll")
             } else {
-                "wheel scrolls in full screen"
+                word("wheel scrolls in full screen")
             };
-            parts.push(how.to_owned());
+            parts.push(how);
         }
         for (key, action) in &self.keys {
             parts.push(format!("{key} {action}"));
         }
         if self.dock {
-            parts.push("esc close".to_owned());
+            parts.push(word("esc close"));
         }
         parts.join(" · ")
     }

@@ -4,7 +4,7 @@ The Rust extension (``kohakutui._rs``) owns the terminal, the frame loop and eve
 this package is the Python SDK that describes what is on screen.
 """
 
-from kohakutui._rs import PROTOCOL, reset_terminal, version
+from kohakutui._rs import PROTOCOL, WORDS, reset_terminal, version
 from kohakutui.app import THEMES, App, Event
 from kohakutui.ui import (
     KV,
@@ -55,6 +55,7 @@ __all__ = [
     "Field",
     "PROTOCOL",
     "THEMES",
+    "WORDS",
     "App",
     "Card",
     "Cell",

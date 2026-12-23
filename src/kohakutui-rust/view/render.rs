@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 
 use crate::model::Model;
 use crate::proto::NodeId;
+use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, source, theme, MdLine};
 use crate::widgets::{Cell, Columns, Ctx, Markdown, Role, Stack};
 
@@ -619,7 +620,7 @@ fn batch_header(
         })
         .collect();
     if names.len() > 4 {
-        summary.push(format!("+{} more", names.len() - 4));
+        summary.push(fill("+{n} more", &[("n", &(names.len() - 4))]));
     }
 
     let icon = if running > 0 {
@@ -652,7 +653,10 @@ fn batch_header(
     let marker = crate::widgets::fold_marker(folded);
     spans.push(Span::styled(marker, source::decor(theme::muted())));
     if folded {
-        spans.push(Span::styled("  ctrl+o expands", source::decor(theme::faint())));
+        spans.push(Span::styled(
+            format!("  {}", word("ctrl+o expands")),
+            source::decor(theme::faint()),
+        ));
     }
     crate::text::wrap_spans(&spans, width as usize)
 }

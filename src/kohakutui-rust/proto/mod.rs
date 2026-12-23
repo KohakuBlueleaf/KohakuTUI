@@ -132,6 +132,10 @@ pub enum Op {
         overrides: Vec<(String, String)>,
         truecolor: Option<bool>,
     },
+    /// The engine's own words in another language: English sentence → translation.
+    SetWords {
+        words: Vec<(String, String)>,
+    },
 }
 
 /// Where copied text went.

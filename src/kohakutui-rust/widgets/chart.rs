@@ -21,6 +21,7 @@ use super::props::{upd_bool, upd_opt_num, upd_str, upd_strings, upd_usize};
 use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, num};
 use crate::proto::Value;
+use crate::text::words::word;
 use crate::text::{clip, display_width, source, theme};
 
 /// Braille dot bits for (column 0..2, row 0..4) inside one cell.
@@ -506,7 +507,8 @@ impl Component for Chart {
         let width = width as usize;
         let height = self.height.clamp(2, 60);
         let Some((lo, hi)) = self.y_range() else {
-            let empty = Line::from(Span::styled("  no data yet", theme::muted()));
+            let empty =
+                Line::from(Span::styled(format!("  {}", word("no data yet")), theme::muted()));
             return vec![self.header(width, true), clip(empty, width)];
         };
 

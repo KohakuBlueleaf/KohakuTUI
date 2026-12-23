@@ -50,6 +50,15 @@ class ControlMixin:
             op["truecolor"] = truecolor
         self.send([op])
 
+    def set_words(self, words: dict[str, str]) -> None:
+        """Writes the engine's own words (hints, notes about hidden rows) in another language.
+
+        ``words`` maps the English sentences of ``WORDS`` to translations, in which ``{name}``
+        stays as it is; one that is left out is English, so ``{}`` is English again. They are
+        those of the process, like the theme.
+        """
+        self.send([{"op": "set_words", "words": dict(words)}])
+
     def bind(self, chord: str, action: str) -> None:
         """Makes ``chord`` (e.g. ``"ctrl+k"``) send an ``action`` event named ``action``."""
         self.send([{"op": "bind", "chord": chord, "action": action}])
