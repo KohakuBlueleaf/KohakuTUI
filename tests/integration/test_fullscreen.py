@@ -1,6 +1,11 @@
 """Full-screen chrome end to end on the test backend: documents, panes, the head tab strip,
 trees, follow with "↓ N new", the sticky prompt and pane focus keys."""
 
+import json
+import os
+import subprocess
+import sys
+
 from kohakutui import (
     App,
     Button,
@@ -21,6 +26,38 @@ from kohakutui import (
     Tree,
 )
 from tests.conftest import until
+
+# two controls and tab: the runs of the screen, with the keys on each control in turn
+TWO_CONTROLS = """
+import json, time
+from kohakutui import App, Button, Text
+
+with App(backend="test", size=(40, 8), interrupt="event") as app:
+    app.set_mode("fullscreen")
+    app.live.add(Text("in plain words"))
+    app.bottom.add(Button("Save"))
+    app.bottom.add(Button("Close"))
+    seen = []
+    for _ in range(2):
+        app.inject({"key": "tab"})
+        time.sleep(0.3)
+        app.sync()
+        seen.append([run for row in app.screen_cells() for run in row if run[0].strip()])
+print(json.dumps(seen))
+"""
+
+
+def _looks(**env: str) -> list[list]:
+    """What :data:`TWO_CONTROLS` shows in a process with ``env``."""
+    base = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
+    done = subprocess.run(
+        [sys.executable, "-c", TWO_CONTROLS],
+        env={**base, "PYTHONIOENCODING": "utf-8", **env},
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    return json.loads(done.stdout)
 
 
 def _screen(app: App) -> str:
@@ -485,3 +522,12 @@ class TestFullscreen:
                 ("cell", {"cursor": above}),
                 ("chosen", above),
             ]
+
+    def test_without_colours_the_control_with_the_keys_is_reversed(self):
+        coloured, plain = _looks(), _looks(NO_COLOR="1")
+        assert not [run for seen in coloured for run in seen if "inverse" in run[3]]
+        assert not [run for seen in plain for run in seen if run[1] or run[2]]
+        with_keys = [
+            "".join(run[0] for run in seen if "inverse" in run[3]) for seen in plain
+        ]
+        assert sorted(word.strip(" []") for word in with_keys) == ["Close", "Save"]

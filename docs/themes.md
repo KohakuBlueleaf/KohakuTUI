@@ -68,3 +68,6 @@ draws nothing there, so do not rely on it alone to tell two things apart.
 or the host is one known to (Windows Terminal, VS Code, iTerm2, WezTerm, Ghostty). Otherwise every
 colour falls back to the nearest of the 256-colour palette.
 `truecolor=True` or `False` forces it either way.
+
+With `NO_COLOR` set to any text, no colour is written; what would have the
+selection's colours, such as the control with the keys, is reversed.

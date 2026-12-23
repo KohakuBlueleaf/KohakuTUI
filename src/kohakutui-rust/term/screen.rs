@@ -4,11 +4,12 @@ use std::io::{self, IsTerminal, Write};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
+use crossterm::style::Colored;
 use crossterm::terminal::{self, Clear, ClearType};
 use ratatui::backend::{Backend as _, CrosstermBackend};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use super::clipboard::{self, Clipboard};
 use super::guard::{mark_active, mark_fullscreen, restore_bytes};
@@ -18,8 +19,11 @@ use crate::text::{display_width, link, source, theme};
 
 /// Prints changed cells; each run of cells sharing a link sits between OSC 8 open and close,
 /// and the mark (`underline_color`, see `text::link`) is stripped before the cell is printed.
+/// Without colours (`NO_COLOR`) the selection is reversed instead of coloured.
 pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) -> io::Result<()> {
     let theme = theme::current();
+    let colourless = Colored::ansi_color_disabled_memoized();
+    let selection = theme.color("selection_bg").filter(|c| *c != Color::Reset);
     let mut open: Option<u32> = None;
     let mut run: Vec<(u16, u16, Cell)> = Vec::new();
     let flush = |out: &mut dyn Write, run: &mut Vec<(u16, u16, Cell)>| -> io::Result<()> {
@@ -46,6 +50,14 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
         plain.fg = theme.written(cell.fg, cell.symbol());
         plain.underline_color = Color::Reset;
         plain.modifier = source::strip(plain.modifier);
+        if colourless {
+            // text marked on the selection stands out by not being reversed
+            if selection == Some(cell.bg) {
+                plain.modifier.toggle(Modifier::REVERSED);
+            }
+            // a colour crossterm drops would be written as a reset of every attribute
+            (plain.fg, plain.bg) = (Color::Reset, Color::Reset);
+        }
         run.push((x, y, plain));
     }
     flush(out, &mut run)?;
