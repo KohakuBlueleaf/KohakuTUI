@@ -79,6 +79,9 @@ A fuzzy-filtered list.
 | `dock` | `"input"` |
 | `report_filter` | `change` with `{"filter": text}` as the user types, for items the app looks up |
 
+The `detail` stands beside the label, cut where the row ends. The highlighted item shows a longer
+one in full, wrapped below its row (at most 8 lines).
+
 Items with `choices=[["reasoning", ["low", "high"]], ["speed", ["normal", "fast"]]]` show option
 chips; selecting one answers `{"value": ..., "choices": {"reasoning": "high", "speed": "fast"}}`.
 `current` marks the item it opens on, with ✓; `available: false` greys an item out.
@@ -109,7 +112,8 @@ Yes or no; submits a bool. `question`, `default`, `yes`, `no` (labels), `dock`.
 ## Card
 
 A titled Markdown body with buttons. `title`, `body`, `actions` (strings or `{"id", "label"}`),
-`default` (the id highlighted at first), `back`, `dock`. Enter, a button's digit or a click chooses; the answer is the action's id.
+`default` (the id highlighted at first), `back`, `dock`. ←/→, ↑↓ and tab move between the buttons;
+enter, a button's digit or a click chooses; the answer is the action's id.
 
 ## Scroll as a dialog
 

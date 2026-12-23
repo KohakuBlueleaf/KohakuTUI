@@ -365,7 +365,8 @@ class Picker(Component):
     header; the filter matches ``group/label``), ``current`` (✓, the list opens on it),
     ``available=False`` (dimmed) and ``choices``: ``[[name, [options]], …]`` with an initial
     ``chosen`` ``{name: option}``; selecting such a row gives
-    ``{"value": ..., "choices": {...}}``.
+    ``{"value": ..., "choices": {...}}``. The highlighted row shows a ``detail`` that is too
+    long for it in full, wrapped below.
 
     ``multi=True`` puts ☐/☑ on the rows (an item may start ``checked``): space ticks, and the
     answer is the list of ticked values in item order (the highlighted one when none is).
@@ -419,7 +420,7 @@ class Prompt(Component):
 @dataclass
 class Card(Component):
     """A titled Markdown body with action buttons; choosing one (enter, its digit or a click)
-    selects its id. ``default`` is the id highlighted at first (else the first action). With
+    selects its id; ←/→, ↑↓ and tab move between them. ``default`` is the id highlighted at first (else the first action). With
     ``back=True``, ← closes it with reason ``"back"``."""
 
     kind: ClassVar[str] = "card"

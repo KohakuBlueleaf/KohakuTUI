@@ -152,6 +152,108 @@ fn a_picker_selects_the_clicked_row_and_scrolls_with_the_wheel() {
 }
 
 #[test]
+fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
+    let row = |label: &str, detail: &str, group: &str| {
+        let mut item = vec![("label", label.into()), ("detail", detail.into())];
+        if !group.is_empty() {
+            item.push(("group", group.into()));
+        }
+        map(item)
+    };
+    let long = "signs in with the browser and uses the plan you pay for";
+    let items = Value::Array(vec![
+        row("alpha", "short", ""),
+        row("beta", long, ""),
+        row("gamma", "", ""),
+    ]);
+    let mut p = build("picker", &map(vec![("items", items)])).unwrap();
+    let down = [(KeyCode::Down, KeyModifiers::NONE)];
+    let trimmed = |p: &dyn Component, w: u16| -> Vec<String> {
+        texts(p, w)
+            .iter()
+            .map(|l| l.trim_end().to_owned())
+            .collect()
+    };
+
+    // rows: filter, items, the room for the longest detail, hint
+    let first = trimmed(p.as_ref(), 40);
+    assert_eq!(
+        first[1..4],
+        [
+            "› alpha  short",
+            "  beta  signs in with the browser and u…",
+            "  gamma"
+        ]
+    );
+    assert_eq!(first[4..6], ["", ""]);
+
+    keys(p.as_mut(), &down, TYPED);
+    let second = trimmed(p.as_ref(), 40);
+    assert_eq!(second.len(), first.len(), "moving does not change the height");
+    let expected = [
+        "  alpha  short",
+        "› beta",
+        "    signs in with the browser and uses",
+        "    the plan you pay for",
+        "  gamma",
+    ];
+    assert_eq!(second[1..6], expected);
+    // where it fits beside the label nothing unfolds
+    assert_eq!(trimmed(p.as_ref(), 80)[2], format!("› beta  {long}"));
+    assert_eq!(trimmed(p.as_ref(), 80).len(), 5);
+
+    // a click below the detail finds the row that is drawn there, one on it its own
+    let mut out = Vec::new();
+    assert!(p.on_mouse(&click(4, 6, 40), &mut out));
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "beta".into() }]);
+    out.clear();
+    assert!(p.on_mouse(&click(5, 3, 40), &mut out));
+    assert_eq!(out, vec![Emit::Select { index: 2, value: "gamma".into() }]);
+
+    // beside a sidebar the body keeps one height over the categories
+    let items = Value::Array(vec![row("alpha", "short", "one"), row("beta", long, "two")]);
+    let props = vec![
+        ("items", items),
+        ("sidebar", true.into()),
+        ("max_visible", 3.into()),
+    ];
+    let mut p = build("picker", &map(props)).unwrap();
+    let one = trimmed(p.as_ref(), 60);
+    keys(p.as_mut(), &[(KeyCode::Left, KeyModifiers::NONE), down[0]], TYPED);
+    let two = trimmed(p.as_ref(), 60);
+    assert_eq!(one.len(), two.len());
+    let shown = two.join(" ");
+    assert!(shown.contains("pay for") && !shown.contains('…'), "{two:#?}");
+    out.clear();
+    assert!(p.on_mouse(&click(2, 30, 60), &mut out), "a line of the detail");
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "beta".into() }]);
+
+    // a text without end does not push the dialog off the screen
+    let endless = Value::Array(vec![row("alpha", &"word ".repeat(400), "")]);
+    let p = build("picker", &map(vec![("items", endless)])).unwrap();
+    let rows = trimmed(p.as_ref(), 40);
+    assert_eq!(rows.len(), 11);
+    assert!(rows[9].ends_with('…'), "{rows:#?}");
+}
+
+#[test]
+fn up_and_down_move_between_the_buttons_of_a_card() {
+    let actions = Value::Array(vec!["a".into(), "b".into(), "c".into()]);
+    let props = map(vec![("actions", actions), ("back", true.into())]);
+    let mut card = build("card", &props).unwrap();
+    let mut out = Vec::new();
+    let at = Instant::now();
+    let press = |code| Input::Key { code, mods: KeyModifiers::NONE, at };
+    assert!(!card.on_input(&press(KeyCode::Up), &mut out), "nothing above the first");
+    assert!(card.on_input(&press(KeyCode::Down), &mut out));
+    assert!(card.on_input(&press(KeyCode::Down), &mut out));
+    assert!(!card.on_input(&press(KeyCode::Down), &mut out), "nothing below the last");
+    assert!(card.on_input(&press(KeyCode::Up), &mut out));
+    card.on_input(&press(KeyCode::Enter), &mut out);
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "b".into() }]);
+}
+
+#[test]
 fn card_and_confirm_buttons_answer_a_click() {
     let actions = Value::Array(vec!["Back".into(), "Kill".into()]);
     let props = map(vec![("title", "Task".into()), ("actions", actions)]);

@@ -273,7 +273,8 @@ fn edit(ed: &mut TextEditor, input: &Input, multiline: bool, out: &mut Vec<Emit>
 }
 
 /// A titled Markdown body with action buttons; selecting an action (enter, its digit or a
-/// click) emits its id. With `back`, ← closes it with reason `back` and → / tab move.
+/// click) emits its id. ←/→, ↑↓ and tab move between them; with `back`, ← closes it with
+/// reason `back`.
 #[derive(Debug, Default)]
 pub struct Card {
     title: Option<String>,
@@ -404,6 +405,9 @@ impl Component for Card {
             KeyCode::Left if self.back => out.push(Emit::Close("back".into())),
             KeyCode::Left | KeyCode::BackTab => self.selected = (self.selected + n - 1) % n,
             KeyCode::Right | KeyCode::Tab => self.selected = (self.selected + 1) % n,
+            // past the first and the last button the keys leave the card
+            KeyCode::Up if self.selected > 0 => self.selected -= 1,
+            KeyCode::Down if self.selected + 1 < n => self.selected += 1,
             KeyCode::Enter => self.choose(self.selected, out),
             KeyCode::Char(c @ '1'..='9') if ((*c as u8 - b'1') as usize) < n => {
                 self.choose((*c as u8 - b'1') as usize, out)

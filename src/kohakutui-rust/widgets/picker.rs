@@ -7,6 +7,10 @@
 //! groups `[[name, [options]], …]` with the initially `chosen` `{name: option}`. On a row with
 //! choices selecting it emits `{"value": …, "choices": {name: option}}`.
 //!
+//! A `detail` stands beside its label, cut where the row ends. The highlighted item shows one
+//! that does not fit in full, wrapped below its row; the list keeps the room for the longest,
+//! so moving through it does not change the height.
+//!
 //! With `multi`, rows carry ☐/☑: space ticks the highlighted one, enter answers every ticked
 //! value in item order (the highlighted one when none is ticked); an item may start `checked`.
 //!
@@ -34,7 +38,7 @@ use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map, str_of};
 use crate::proto::Value;
-use crate::text::{display_width, theme};
+use crate::text::{display_width, theme, wrap_text};
 
 #[derive(Debug, Clone)]
 struct Item {
@@ -94,11 +98,12 @@ impl Item {
     }
 }
 
-/// One visible row: a group header or an item index.
+/// One visible row: a group header, an item, or a line of an item's unfolded detail.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Row {
     Header(usize),
     Item(usize),
+    Detail(usize, usize),
 }
 
 #[derive(Debug)]
@@ -153,6 +158,10 @@ impl Default for Picker {
 
 /// Narrower than this, the category column becomes a tab row.
 const SIDEBAR_MIN_WIDTH: usize = 50;
+
+/// Columns an unfolded detail is indented by, and the most lines it takes.
+const DETAIL_INDENT: usize = 4;
+const DETAIL_LINES: usize = 8;
 
 /// Fuzzy score of `query` against `label`: None when it is not a subsequence; higher is better.
 pub fn fuzzy_score(query: &str, label: &str) -> Option<i64> {
@@ -292,19 +301,85 @@ impl Picker {
         self.items.get_mut(i)
     }
 
-    /// Rows of the visible window: a header before each run of one group (no sidebar).
-    fn rows(&self, matches: &[usize], start: usize, end: usize) -> Vec<Row> {
+    /// Rows of the visible window: without a sidebar a header before each run of one group,
+    /// and the unfolded detail under the highlighted item.
+    fn rows(&self, view: &[usize], width: usize) -> Vec<Row> {
+        let (start, end) = self.window(view.len());
+        let headers = !self.sidebar_on();
         let mut rows = Vec::new();
         let mut prev: Option<&Option<String>> = None;
-        for &i in &matches[start..end] {
+        for (at, &i) in view.iter().enumerate().take(end).skip(start) {
             let group = &self.items[i].group;
-            if group.is_some() && prev != Some(group) {
+            if headers && group.is_some() && prev != Some(group) {
                 rows.push(Row::Header(i));
             }
             prev = Some(group);
             rows.push(Row::Item(i));
+            if at == self.selected {
+                let lines = self.unfolded(i, width).len();
+                rows.extend((0..lines).map(|n| Row::Detail(i, n)));
+            }
         }
         rows
+    }
+
+    /// Columns left for the detail in the row of item `i`, 0 when it has no place there.
+    fn detail_room(&self, i: usize, width: usize) -> usize {
+        let item = &self.items[i];
+        let before = if self.multi { 4 } else { 2 };
+        let mut used = before + display_width(&item.label);
+        for ((name, _), opt) in item.choices.iter().zip(&item.chosen) {
+            used += display_width(name) + display_width(opt) + 5;
+        }
+        let room = width.saturating_sub(used + 2);
+        if room > 3 {
+            room
+        } else {
+            0
+        }
+    }
+
+    /// The detail of item `i` wrapped to go below its row; empty when it fits beside the label.
+    fn unfolded(&self, i: usize, width: usize) -> Vec<String> {
+        let Some(detail) = self.items[i].detail.as_deref().map(str::trim_end) else {
+            return Vec::new();
+        };
+        let fits = !detail.contains('\n') && display_width(detail) <= self.detail_room(i, width);
+        if detail.is_empty() || fits {
+            return Vec::new();
+        }
+        let room = width.saturating_sub(DETAIL_INDENT).max(1);
+        let mut lines: Vec<String> = wrap_text(detail, theme::muted(), room)
+            .iter()
+            .map(crate::text::plain)
+            .collect();
+        if lines.len() > DETAIL_LINES {
+            lines.truncate(DETAIL_LINES);
+            let last = format!("{} …", lines[DETAIL_LINES - 1].trim_end());
+            lines[DETAIL_LINES - 1] = truncate(&last, room);
+        }
+        lines
+    }
+
+    /// The most lines a detail of `items` unfolds to.
+    fn detail_height(&self, items: impl Iterator<Item = usize>, width: usize) -> usize {
+        items
+            .map(|i| self.unfolded(i, width).len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Rows of the body beside the sidebar: the same for every category.
+    fn sidebar_height(&self, list_width: usize) -> usize {
+        self.max_visible.max(1) + self.detail_height(0..self.items.len(), list_width)
+    }
+
+    /// Width of the list itself, beside the sidebar when there is one.
+    fn list_width(&self, width: usize) -> usize {
+        match self.sidebar_width(width) {
+            0 => width,
+            side => width.saturating_sub(side + 2),
+        }
     }
 
     fn render_item(&self, i: usize, selected: bool, width: usize) -> Line<'static> {
@@ -356,7 +431,7 @@ impl Picker {
         }
         if let Some(detail) = &item.detail {
             let room = width.saturating_sub(used + 2);
-            if room > 3 {
+            if room > 3 && !(selected && !self.unfolded(i, width).is_empty()) {
                 spans.push(Span::styled(format!("  {}", truncate(detail, room)), theme::muted()));
             }
         }
@@ -613,24 +688,42 @@ impl Component for Picker {
                 _ => line,
             }
         };
+        let detail_row = |line: String, w: usize| -> Line<'static> {
+            let text = format!("{}{line}", " ".repeat(DETAIL_INDENT));
+            let line = Line::from(Span::styled(text, theme::muted()));
+            match list_focused {
+                true => filled(line, w, theme::inked(theme::focus_area())),
+                false => line,
+            }
+        };
+        let list_w = self.list_width(width);
+        let unfolded = match view.get(self.selected) {
+            Some(&i) => self.unfolded(i, list_w),
+            None => Vec::new(),
+        };
 
         if self.sidebar_on() {
             let side = self.sidebar_width(width);
             if side == 0 {
                 out.push(self.tab_row(width));
             }
-            let right_w = width.saturating_sub(side + if side > 0 { 2 } else { 0 });
-            let mut right: Vec<Line<'static>> = view[start..end]
-                .iter()
-                .enumerate()
-                .map(|(row, &i)| item_row(i, start + row == self.selected, right_w))
+            let right_w = list_w;
+            let mut right: Vec<Line<'static>> = self
+                .rows(&view, right_w)
+                .into_iter()
+                .map(|row| match row {
+                    Row::Detail(_, n) => detail_row(unfolded[n].clone(), right_w),
+                    Row::Header(i) | Row::Item(i) => {
+                        item_row(i, view.get(self.selected) == Some(&i), right_w)
+                    }
+                })
                 .collect();
             if view.is_empty() {
                 right.push(Line::from(Span::styled("  no matches", theme::muted())));
             }
             let cats = self.category_cells(side);
             // the column scrolls to keep the current category in sight
-            let height = self.max_visible.max(1);
+            let height = self.sidebar_height(right_w);
             let cat_start = self
                 .cat
                 .saturating_sub(height - 1)
@@ -667,7 +760,7 @@ impl Component for Picker {
         if start > 0 {
             out.push(Line::from(Span::styled(format!("  ↑ {start} more"), theme::faint())));
         }
-        for row in self.rows(&view, start, end) {
+        for row in self.rows(&view, width) {
             match row {
                 Row::Header(i) => {
                     let name = self.items[i].group.clone().unwrap_or_default();
@@ -680,8 +773,12 @@ impl Component for Picker {
                     let selected = view.get(self.selected) == Some(&i);
                     out.push(item_row(i, selected, width));
                 }
+                Row::Detail(_, n) => out.push(detail_row(unfolded[n].clone(), width)),
             }
         }
+        let height = self.detail_height(view[start..end].iter().copied(), width);
+        let spare = height - unfolded.len();
+        out.extend((0..spare).map(|_| detail_row(String::new(), width)));
         out.push(self.hint(end - start, view.len(), width));
         out
     }
@@ -776,7 +873,9 @@ impl Component for Picker {
                 self.selected = (self.selected + 1).min(count.saturating_sub(1))
             }
             MouseAct::Click => {
-                let (start, end) = self.window(count);
+                let (start, _) = self.window(count);
+                let list_w = self.list_width(m.width as usize);
+                let rows = self.rows(&view, list_w);
                 let top = usize::from(!self.title.is_empty()) + 1;
                 let Some(row) = (m.row as usize).checked_sub(top) else {
                     return false;
@@ -787,7 +886,7 @@ impl Component for Picker {
                         return false;
                     }
                     if (m.col as usize) < side {
-                        let height = self.max_visible.max(1);
+                        let height = self.sidebar_height(list_w);
                         let cats = self.categories().len();
                         let cat_start = self
                             .cat
@@ -799,16 +898,15 @@ impl Component for Picker {
                         }
                         return true;
                     }
-                    if row < end - start {
-                        self.selected = start + row;
+                    if let Some(Row::Item(i) | Row::Detail(i, _)) = rows.get(row).copied() {
+                        self.selected = view.iter().position(|&x| x == i).unwrap_or(0);
                         self.emit_selected(out);
                     }
                     return true;
                 }
                 let above = usize::from(start > 0);
-                let rows = self.rows(&view, start, end);
-                let Some(Row::Item(i)) = row.checked_sub(above).and_then(|r| rows.get(r).copied())
-                else {
+                let hit = row.checked_sub(above).and_then(|r| rows.get(r).copied());
+                let Some(Row::Item(i) | Row::Detail(i, _)) = hit else {
                     return false;
                 };
                 let Some(pos) = view.iter().position(|&x| x == i) else {

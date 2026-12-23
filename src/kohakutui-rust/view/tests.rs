@@ -833,6 +833,8 @@ fn down_from_a_dialog_that_does_not_use_it_moves_to_the_input() {
     let mut events = Vec::new();
 
     handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
+    assert_eq!(super::layout::input_target(&m, &vs), Some(50), "↓ goes to the last button");
+    handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
     assert_eq!(super::layout::input_target(&m, &vs), Some(40), "↓ leaves the dialog");
     handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
     assert_eq!(super::layout::input_target(&m, &vs), Some(41), "and keeps stepping down");
