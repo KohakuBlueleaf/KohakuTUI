@@ -213,8 +213,8 @@ impl Theme {
                 }
                 for (k, hex) in [
                     ("text", "#2E2A26"),
-                    ("muted", "#6C655D"),
-                    ("faint", "#8F8880"),
+                    ("muted", "#5A534C"),
+                    ("faint", "#6A635B"),
                     ("border", "#E5DFD7"),
                     ("selection_fg", "#312A7A"),
                     ("selection_bg", "#DDD0F0"),

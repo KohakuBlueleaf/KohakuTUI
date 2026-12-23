@@ -471,13 +471,17 @@ fn punctuation_keeps_only_what_belongs_to_it() {
 }
 
 #[test]
-fn quiet_words_of_the_dark_scheme_are_readable_and_keep_their_order() {
+fn quiet_words_of_the_kohaku_schemes_are_readable_and_keep_their_order() {
     use super::theme::Theme;
 
-    let dark = Theme::scheme("kohaku-dark", true).unwrap();
-    for ground in ["surface", "raised", "user_bg", "focus_bg"] {
-        let on = |role: &str| contrast(dark.color(role).unwrap(), dark.color(ground).unwrap());
-        assert!(on("faint") >= 4.5, "faint on {ground}: {:.2}", on("faint"));
-        assert!(on("text") > on("muted") && on("muted") > on("faint"), "order on {ground}");
+    for name in ["kohaku-dark", "kohaku-light"] {
+        let scheme = Theme::scheme(name, true).unwrap();
+        for ground in ["surface", "raised", "user_bg", "focus_bg"] {
+            let on =
+                |role: &str| contrast(scheme.color(role).unwrap(), scheme.color(ground).unwrap());
+            let faint = on("faint");
+            assert!(faint >= 4.5, "{name}: faint on {ground}: {faint:.2}");
+            assert!(on("text") > on("muted") && on("muted") > faint, "{name}: order on {ground}");
+        }
     }
 }
