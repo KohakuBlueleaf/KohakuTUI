@@ -469,3 +469,15 @@ fn punctuation_keeps_only_what_belongs_to_it() {
     assert_eq!(rows("。。。。。。", 4).concat(), "。。。。。。");
     assert_eq!(rows("（（（（", 1).concat(), "（（（（");
 }
+
+#[test]
+fn quiet_words_of_the_dark_scheme_are_readable_and_keep_their_order() {
+    use super::theme::Theme;
+
+    let dark = Theme::scheme("kohaku-dark", true).unwrap();
+    for ground in ["surface", "raised", "user_bg", "focus_bg"] {
+        let on = |role: &str| contrast(dark.color(role).unwrap(), dark.color(ground).unwrap());
+        assert!(on("faint") >= 4.5, "faint on {ground}: {:.2}", on("faint"));
+        assert!(on("text") > on("muted") && on("muted") > on("faint"), "order on {ground}");
+    }
+}

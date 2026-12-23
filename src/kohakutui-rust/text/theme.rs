@@ -190,7 +190,7 @@ impl Theme {
                 for (k, hex) in [
                     ("text", "#E8E0D8"),
                     ("muted", "#A8A29A"),
-                    ("faint", "#5A5550"),
+                    ("faint", "#968F87"),
                     ("border", "#3D3835"),
                     ("selection_fg", "#DDD0F0"),
                     ("selection_bg", "#312A7A"),
