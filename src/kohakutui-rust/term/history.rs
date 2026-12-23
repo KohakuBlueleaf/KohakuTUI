@@ -19,7 +19,7 @@ use ratatui::style::Modifier;
 use ratatui::text::Line;
 
 use super::{History, Out, Term};
-use crate::text::plain;
+use crate::text::{plain, theme};
 
 impl Term {
     /// Writes `lines` (each at most one row wide) into history above the viewport.
@@ -89,11 +89,16 @@ impl Term {
 
 /// Writes one styled line at the cursor, then resets the style.
 pub(crate) fn write_line(w: &mut impl Write, line: &Line<'static>) -> io::Result<()> {
+    let theme = theme::current();
     for span in line.spans.iter().filter(|s| !s.content.is_empty()) {
         let style = line.style.patch(span.style);
         let linked = crate::text::link::id_of(style.underline_color);
         queue!(w, SetAttribute(Attribute::Reset), ResetColor)?;
-        if let Some(fg) = style.fg {
+        let runs = match style.fg {
+            Some(fg) => theme.runs(fg, &span.content),
+            None => Vec::new(),
+        };
+        if let Some((fg, _)) = runs.first() {
             queue!(w, SetForegroundColor(fg.into_crossterm()))?;
         }
         if let Some(bg) = style.bg {
@@ -112,13 +117,21 @@ pub(crate) fn write_line(w: &mut impl Write, line: &Line<'static>) -> io::Result
                 queue!(w, SetAttribute(a))?;
             }
         }
-        match linked {
-            Some(id) => {
-                let open = crate::text::link::open(id);
-                queue!(w, Print(open), Print(span.content.as_ref()))?;
-                queue!(w, Print(crate::text::link::CLOSE))?;
-            }
-            None => queue!(w, Print(span.content.as_ref()))?,
+        if let Some(id) = linked {
+            queue!(w, Print(crate::text::link::open(id)))?;
+        }
+        queue!(
+            w,
+            Print(
+                runs.first()
+                    .map_or(span.content.as_ref(), |(_, first)| *first)
+            )
+        )?;
+        for (fg, text) in runs.iter().skip(1) {
+            queue!(w, SetForegroundColor(fg.into_crossterm()), Print(text))?;
+        }
+        if linked.is_some() {
+            queue!(w, Print(crate::text::link::CLOSE))?;
         }
     }
     queue!(w, SetAttribute(Attribute::Reset), ResetColor)

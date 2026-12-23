@@ -37,6 +37,10 @@ Components ask for roles, not colours, so a scheme or an override changes them e
 | `current_bg` | the current row of a tree that does not have the keys; follows `focus_bg` unless overridden |
 | `surface`, `raised` | layers for the `background` prop (below) |
 
+In `kohaku-light` and `colorblind-light` the gems are too pale for words, so a word asked for in
+a gem is written in that gem's ink (at least 4.5:1 on the page, its layers and the selection).
+Marks such as `●`, `✓` and frames keep the gem, and so does a colour you override.
+
 `overrides` maps a role or a palette name to `#rrggbb` or another name, so
 `{"accent": "iolite"}` and `{"accent": "#9b8cff"}` both work. A component's `tone` prop takes
 the same names.

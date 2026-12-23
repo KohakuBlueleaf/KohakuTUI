@@ -485,3 +485,55 @@ fn quiet_words_of_the_kohaku_schemes_are_readable_and_keep_their_order() {
         }
     }
 }
+
+#[test]
+fn gem_words_of_the_light_schemes_take_an_ink_that_reads_and_marks_keep_the_gem() {
+    use super::theme::{Theme, SCHEMES};
+    use ratatui::style::Color;
+
+    let gems = [
+        "iolite",
+        "sapphire",
+        "taaffeite",
+        "aquamarine",
+        "amber",
+        "coral",
+        "sage",
+    ];
+    let grounds = ["surface", "raised", "user_bg", "focus_bg", "selection_bg"];
+    for name in SCHEMES {
+        let scheme = Theme::scheme(name, true).unwrap();
+        let light = ["kohaku-light", "colorblind-light"].contains(name);
+        for gem in gems {
+            let own = scheme.color(gem).unwrap();
+            let ink = scheme.written(own, "w");
+            for mark in ["●", "✓", "│", "█", "⠋"] {
+                assert_eq!(scheme.written(own, mark), own, "{name}: {mark} in {gem}");
+            }
+            if !light {
+                assert_eq!(ink, own, "{name}: {gem} has no ink");
+                continue;
+            }
+            let on = grounds.map(|g| scheme.color(g).unwrap());
+            for ground in on.into_iter().chain([Color::Rgb(255, 255, 255)]) {
+                let ratio = contrast(ink, ground);
+                assert!(ratio >= 4.5, "{name}: {gem} on {ground:?}: {ratio:.2}");
+            }
+        }
+    }
+
+    for truecolor in [true, false] {
+        let scheme = Theme::scheme("kohaku-light", truecolor).unwrap();
+        let sage = scheme.color("ok").unwrap();
+        let ink = scheme.written(sage, "d");
+        assert_ne!(ink, sage);
+        assert_eq!(scheme.runs(sage, "✓ done。"), [(sage, "✓"), (ink, " done。")]);
+        assert_eq!(scheme.runs(sage, ""), [(sage, "")]);
+    }
+    let own = [("ok".into(), "#00ff00".into())];
+    let custom = Theme::scheme("kohaku-light", true)
+        .unwrap()
+        .with_overrides(&own);
+    let green = custom.color("ok").unwrap();
+    assert_eq!(custom.written(green, "w"), green, "a colour the user chose stays");
+}

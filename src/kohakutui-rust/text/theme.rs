@@ -52,6 +52,8 @@ pub const ROLES: &[&str] = &[
 pub struct Theme {
     pub name: String,
     colors: HashMap<String, Color>,
+    /// Gem → the ink its words are written with, where the gem itself is too pale for words.
+    inks: Vec<(Color, Color)>,
     truecolor: bool,
 }
 
@@ -153,6 +155,23 @@ const DARK_GEMS: &[(&str, &str)] = &[
     ("sage", "#7CC493"),
 ];
 
+/// The gems of a light scheme as words: at least 4.5:1 on the page, its layers and the selection.
+const LIGHT_INKS: &[(&str, &str)] = &[
+    ("iolite", "#5347CD"),
+    ("taaffeite", "#6B4670"),
+    ("aquamarine", "#1A6757"),
+    ("amber", "#7C5300"),
+    ("coral", "#993F3F"),
+    ("sage", "#376645"),
+];
+
+/// The inks of the three gems `colorblind-light` replaces.
+const COLORBLIND_LIGHT_INKS: &[(&str, &str)] = &[
+    ("amber", "#725800"),
+    ("coral", "#984300"),
+    ("sage", "#006096"),
+];
+
 /// Role → palette entry, shared by the kohaku and colourblind schemes.
 const KOHAKU_ROLES: &[(&str, &str)] = &[
     ("accent", "iolite"),
@@ -171,6 +190,7 @@ impl Theme {
     /// A built-in scheme by name.
     pub fn scheme(name: &str, truecolor: bool) -> Option<Theme> {
         let mut c: HashMap<String, Color> = HashMap::new();
+        let mut inks: HashMap<&str, &str> = HashMap::new();
         let mut put = |k: &str, hex: &str| {
             if let Some(col) = parse_hex(hex) {
                 c.insert(k.to_owned(), col);
@@ -225,7 +245,9 @@ impl Theme {
                 ] {
                     put(k, hex);
                 }
+                inks.extend(LIGHT_INKS.iter().copied());
                 if name == "colorblind-light" {
+                    inks.extend(COLORBLIND_LIGHT_INKS.iter().copied());
                     put("sage", "#0072B2");
                     put("coral", "#D55E00");
                     put("amber", "#B08800");
@@ -311,7 +333,11 @@ impl Theme {
                 c.insert((*role).to_owned(), col);
             }
         }
-        Some(Theme { name: name.to_owned(), colors: c, truecolor })
+        let inks = inks
+            .iter()
+            .filter_map(|(gem, ink)| Some((*c.get(*gem)?, parse_hex(ink)?)))
+            .collect();
+        Some(Theme { name: name.to_owned(), colors: c, inks, truecolor })
     }
 
     /// Replaces entries: keys are roles or palette names, values `#rrggbb` or other key names.
@@ -335,10 +361,40 @@ impl Theme {
             Some(c) => c,
             None => *self.colors.get(key)?,
         };
-        Some(match col {
+        Some(self.reduced(col))
+    }
+
+    /// `col` as this terminal shows it: in 256 colours when it has no more.
+    fn reduced(&self, col: Color) -> Color {
+        match col {
             Color::Rgb(r, g, b) if !self.truecolor => to_256(r, g, b),
             other => other,
-        })
+        }
+    }
+
+    /// The colour `symbol` is written with where `fg` was asked for: a mark keeps its gem, a
+    /// word takes the gem's ink if the scheme has one.
+    pub fn written(&self, fg: Color, symbol: &str) -> Color {
+        if self.inks.is_empty() || is_mark(symbol) {
+            return fg;
+        }
+        let ink = self.inks.iter().find(|(gem, _)| self.reduced(*gem) == fg);
+        ink.map_or(fg, |(_, ink)| self.reduced(*ink))
+    }
+
+    /// `text` cut where its colour changes between marks and words.
+    pub fn runs<'t>(&self, fg: Color, text: &'t str) -> Vec<(Color, &'t str)> {
+        let (mut runs, mut start, mut now) = (Vec::new(), 0, None);
+        for (at, ch) in text.char_indices() {
+            let col = self.written(fg, ch.encode_utf8(&mut [0; 4]));
+            if now.is_some_and(|c| c != col) {
+                runs.push((now.unwrap_or(fg), &text[start..at]));
+                start = at;
+            }
+            now = Some(col);
+        }
+        runs.push((now.unwrap_or(fg), &text[start..]));
+        runs
     }
 
     fn fg(&self, key: &str) -> Style {
@@ -347,6 +403,14 @@ impl Theme {
             None => Style::default(),
         }
     }
+}
+
+/// Whether `symbol` is a mark (arrow, frame, bar, dot, tick, icon) and no part of a word.
+fn is_mark(symbol: &str) -> bool {
+    matches!(
+        symbol.chars().next(),
+        Some('\u{2190}'..='\u{2BFF}' | '\u{E000}'..='\u{F8FF}' | '•' | '‹' | '›' | 'ℹ')
+    )
 }
 
 fn fg(key: &str) -> Style {
