@@ -164,3 +164,20 @@ fn a_flush_that_fills_the_screen_keeps_its_last_line_when_the_viewport_is_gone()
     let shown: Vec<String> = screen.history();
     assert_eq!(shown, lines);
 }
+
+#[test]
+fn a_frame_is_seen_only_once_it_is_whole() {
+    let (mut t, screen) = term(40, 8, 0, History::detect());
+    frame(&mut t, &["first"]);
+    let before = screen.screen();
+    assert_eq!(before[0], "first");
+
+    t.begin_frame().unwrap();
+    t.set_viewport(2).unwrap();
+    let mut buf = Buffer::empty(t.area());
+    buf.set_line(0, t.area().y, &Line::from("second"), 40);
+    t.draw(&buf, None).unwrap();
+    assert_eq!(screen.screen(), before, "a frame in the making");
+    t.end_frame().unwrap();
+    assert_eq!(screen.screen()[0], "second");
+}
