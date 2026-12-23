@@ -66,7 +66,12 @@ impl Term {
             Backend::Test(screen) => {
                 let (cols, rows) = screen.size();
                 let (row, col) = screen.cursor();
-                let mut term = Term::with(Out::Test(screen.clone()), cols, rows, History::detect());
+                let mut term = Term::with(
+                    Out::Test(screen.clone(), Vec::new()),
+                    cols,
+                    rows,
+                    History::detect(),
+                );
                 term.anchor(row, col)?;
                 Ok(term)
             }

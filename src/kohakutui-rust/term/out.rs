@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub enum Out {
     Tty(TtyOut),
     Plain(io::Stdout),
-    Test(TestScreen),
+    /// With what is written since the last flush: the screen shows whole frames only.
+    Test(TestScreen, Vec<u8>),
 }
 
 impl Write for Out {
@@ -16,7 +17,7 @@ impl Write for Out {
         match self {
             Out::Tty(t) => t.write(buf),
             Out::Plain(s) => s.write(buf),
-            Out::Test(t) => t.write(buf),
+            Out::Test(_, pending) => pending.write(buf),
         }
     }
 
@@ -24,7 +25,11 @@ impl Write for Out {
         match self {
             Out::Tty(t) => t.flush(),
             Out::Plain(s) => s.flush(),
-            Out::Test(t) => t.flush(),
+            Out::Test(t, pending) => {
+                t.write_all(pending)?;
+                pending.clear();
+                Ok(())
+            }
         }
     }
 }
