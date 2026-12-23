@@ -96,6 +96,8 @@ struct Engine {
     next_tick: Instant,
     next_edge: Instant,
     syncs: Vec<Sender<()>>,
+    /// The node keys go to, as last reported.
+    keys_at: Option<u64>,
     interrupts: u8,
     last_interrupt: Option<Instant>,
     /// Full screen was entered with ctrl+o from inline: the next ctrl+o goes back.
@@ -151,6 +153,7 @@ impl Engine {
             next_tick: now + TICK,
             next_edge: now,
             syncs: Vec::new(),
+            keys_at: None,
             interrupts: 0,
             last_interrupt: None,
             expand_return: false,
@@ -185,6 +188,18 @@ impl Engine {
     fn raise_cursor(&mut self) {
         if let Some(ev) = self.cursor.take() {
             self.emit(ev);
+        }
+    }
+
+    /// Reports where keys go, when that is another node than last time.
+    fn report_keys(&mut self) {
+        if !self.cfg.report_keys {
+            return;
+        }
+        let id = view::input_target(&self.model, &self.vs);
+        if id != self.keys_at {
+            self.keys_at = id;
+            self.emit(Event::Keys { id });
         }
     }
 
@@ -491,13 +506,17 @@ impl Engine {
                     self.dirty = true;
                 }
                 self.raise(events);
+                self.report_keys();
                 return;
             }
         };
 
         let mut events = Vec::new();
+        // what ops moved since the last frame comes before what this key does
+        self.report_keys();
         let outcome = view::handle_input(&mut self.model, &mut self.vs, input, &mut events);
         self.raise(events);
+        self.report_keys();
         match outcome {
             Outcome::Nothing => {}
             Outcome::Redraw => self.dirty = true,
@@ -571,6 +590,7 @@ impl Engine {
             self.report(None, format!("draw failed: {e}"));
         }
         self.raise_cursor();
+        self.report_keys();
         self.next_draw = Instant::now() + self.frame;
         for done in self.syncs.drain(..) {
             let _ = done.send(());

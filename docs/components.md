@@ -34,7 +34,8 @@ A vertical container.
 
 `Document` and the regions take `tab_order` too: with
 `app.transcript.update(tab_order="newest")` one tab from the input reaches the newest form in
-the transcript, however many older ones there are.
+the transcript, however many older ones there are; a form in the live region, under the
+transcript, comes before them.
 
 ### `Frame`
 

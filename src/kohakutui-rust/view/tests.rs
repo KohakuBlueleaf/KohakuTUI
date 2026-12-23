@@ -1569,6 +1569,61 @@ fn tab_reaches_the_newest_form_first_where_the_transcript_says_so() {
 }
 
 #[test]
+fn a_form_in_the_live_region_is_newer_than_the_transcript() {
+    let mut m = Model::new();
+    let newest = map(vec![("tab_order", "newest".into())]);
+    m.apply(Op::Update { id: TRANSCRIPT, props: newest })
+        .unwrap();
+    let toggle = || map(vec![("control", "toggle".into())]);
+    create(&mut m, 50, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+    create(&mut m, 51, "field", 50, toggle());
+    create(&mut m, 60, "field", LIVE, toggle());
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(30);
+    for next in [60, 51, 30] {
+        press(&mut m, &mut vs, KeyCode::Tab);
+        assert_eq!(vs.focus, Some(next));
+    }
+}
+
+#[test]
+fn enter_on_a_navigated_message_gives_its_first_control_the_keys() {
+    let mut m = Model::new();
+    let screen = |m: &Model, vs: &mut ViewState| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 40, 12));
+        fullscreen(m, vs, &mut buf, &ctx());
+        let row = |y| (0..40).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n";
+        (0..12).map(row).collect::<String>()
+    };
+    for form in [50, 60] {
+        create(&mut m, form, "cell", TRANSCRIPT, map(vec![("role", "assistant".into())]));
+        create(&mut m, form + 1, "text", form, map(vec![("value", "words".into())]));
+        for field in [form + 2, form + 3] {
+            create(&mut m, field, "field", form, map(vec![("control", "toggle".into())]));
+        }
+    }
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(30);
+    screen(&m, &mut vs);
+    let up = |m: &mut Model, vs: &mut ViewState| {
+        handle_input(m, vs, key(KeyCode::Up, KeyModifiers::CONTROL), &mut Vec::new());
+    };
+    up(&mut m, &mut vs);
+    assert_eq!(vs.nav, Some(60), "without actions or a fold it is reached for its controls");
+    up(&mut m, &mut vs);
+    assert!(screen(&m, &mut vs).contains("enter use"));
+    press(&mut m, &mut vs, KeyCode::Enter);
+    assert_eq!((vs.nav, vs.focus), (None, Some(52)));
+    // a sealed one has nothing to use
+    m.apply(Op::Seal { id: 60 }).unwrap();
+    let shown = screen(&m, &mut vs);
+    up(&mut m, &mut vs);
+    assert_eq!(vs.nav, Some(50), "{shown}");
+}
+
+#[test]
 fn a_form_that_gets_the_keys_is_not_under_the_sticky_prompt() {
     let mut m = Model::new();
     create(&mut m, 20, "cell", TRANSCRIPT, map(vec![("role", "user".into())]));

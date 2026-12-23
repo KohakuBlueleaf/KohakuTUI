@@ -38,6 +38,7 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     screen (a ``link`` event) opens in the browser: http, https and mailto only.
 
     ``answer_key`` opens the oldest dialog that arrived unasked (``run_dialog(grab=False)``).
+    ``report_keys`` sends a ``keys`` event (its ``id``) each time keys go to another node.
     ``backlog`` bounds what is written at once when the transcript is shown inline again (from
     full screen, or another document) and at the stop: the newest cells, about that many lines,
     under ``backlog_note`` (``{n}``: how many were left out). None writes everything.
@@ -55,6 +56,7 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         links: str = "auto",
         open_links: bool = True,
         answer_key: str = "f2",
+        report_keys: bool = False,
         backlog: int | None = None,
         backlog_note: str | None = None,
     ):
@@ -68,6 +70,7 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
             max_fps=max_fps,
             links=links,
             answer_key=answer_key,
+            report_keys=report_keys,
             backlog=backlog,
             backlog_note=backlog_note,
         )

@@ -203,6 +203,10 @@ pub enum Event {
     Focus {
         gained: bool,
     },
+    /// Opt-in (`report_keys`): keys go to another node now (None: to none).
+    Keys {
+        id: Option<NodeId>,
+    },
     /// The terminal was given back after `Suspend`: another program may use it now.
     Suspended,
     /// A link clicked in full screen (inline, the terminal handles links itself).

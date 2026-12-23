@@ -374,8 +374,9 @@ pub(crate) fn act(
 }
 
 /// Transcript navigation in full screen: ctrl+↑ enters it on the last header; ↑↓ (j/k) move
-/// between foldable headers, enter or space toggles one, esc or any other key leaves it (the
-/// key then goes on as usual). None when the key is not navigation's.
+/// between the cells it stops on, enter or space folds one or gives its first control the
+/// keys, esc or any other key leaves it (the key then goes on as usual). None when the key is
+/// not navigation's.
 fn navigate(
     m: &mut Model,
     vs: &mut ViewState,
@@ -411,7 +412,15 @@ fn navigate(
             let i = at.map_or(0, |i| (i + 1).min(vs.heads.len().saturating_sub(1)));
             vs.nav = vs.heads.get(i).copied();
         }
-        (Some(id), KeyCode::Enter | KeyCode::Char(' ')) => m.toggle_open(id),
+        (Some(id), KeyCode::Enter | KeyCode::Char(' ')) => {
+            match super::render::first_control(m, id) {
+                Some(control) => {
+                    vs.nav = None;
+                    vs.focus_on(control);
+                }
+                None => m.toggle_open(id),
+            }
+        }
         (Some(_), KeyCode::Esc) => vs.nav = None,
         (Some(_), _) => {
             vs.nav = None;
@@ -519,7 +528,7 @@ pub(crate) fn focusable(m: &Model, mode: Mode) -> Vec<NodeId> {
 }
 
 /// The same nodes in the order tab reaches them: a container with `tab_order: "newest"` gives
-/// its last child first.
+/// its last child first, and a document with it comes after the live region under it.
 fn in_tab_order(m: &Model, mode: Mode) -> Vec<NodeId> {
     fn walk(m: &Model, id: NodeId) -> Vec<NodeId> {
         let kids = m.children(id).iter().copied();
@@ -532,11 +541,15 @@ fn in_tab_order(m: &Model, mode: Mode) -> Vec<NodeId> {
         let inside = kids.into_iter().flat_map(|kid| walk(m, kid));
         std::iter::once(id).chain(inside).collect()
     }
-    inputs(m, mode, walk)
+    let mut found = inputs(m, mode, walk);
+    if m.comp_as::<Stack>(m.doc()).is_some_and(|s| s.tab_newest) {
+        found.sort_by_key(|id| m.region_of(*id) != Some(LIVE));
+    }
+    found
 }
 
 /// Whether `id` can be given the keys: open, on screen and an input.
-fn takes_keys(m: &Model, id: NodeId) -> bool {
+pub(crate) fn takes_keys(m: &Model, id: NodeId) -> bool {
     m.node(id).is_some_and(|n| !n.sealed && n.comp.focusable())
         && !m.ancestors_sealed(id)
         && !m.hidden(id)

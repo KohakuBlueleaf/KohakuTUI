@@ -108,6 +108,7 @@ attributes or `ev.data`:
 | `interrupt` | ctrl+c with `interrupt="event"` | `count` |
 | `mode_changed` | inline ↔ full screen | `mode` |
 | `copy` | text selected in full screen | `text`, `to` (`clipboard`, `tmux` or `terminal`) |
+| `keys` | keys go to another node now (with `App(report_keys=True)`) | `id` (None: to none) |
 | `link` | a link clicked in full screen (opened in the browser unless `open_links=False`) | `url` |
 | `resize`, `ready`, `stopped`, `error` | the engine | |
 

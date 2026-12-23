@@ -135,7 +135,7 @@ answer = app.run_dialog(ktui.Scroll(
 | esc | closes the top dialog; with none open, an `action` event named `escape` |
 | ↓ from the composer | steps onto a button row under it; ↑ back |
 | pgup/pgdn, ctrl+home/ctrl+end | scroll the full-screen transcript, jump to its top or back to following its end |
-| ctrl+↑ (full screen) | keyboard navigation over foldable headers: ↑↓ or j/k move, enter or space toggle, esc leaves |
+| ctrl+↑ (full screen) | keyboard navigation over messages with keys of their own, foldable headers and forms: ↑↓ or j/k move, enter or space folds or enters the form, esc leaves |
 | mouse (full screen) | wheel scrolls (a scroll box under the pointer first), click toggles a header, hover highlights it, drag, double- and triple-click select and copy (a click acts on release) |
 | `ctrl+c` / `esc` with text selected (full screen) | copies it once more and ends the selection / only ends it |
 | F6 / shift+F6 (full screen) | move the keys to the next / previous area: document, head row, panes, bottom |
