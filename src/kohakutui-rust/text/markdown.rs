@@ -8,7 +8,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::wrap::{display_width, wrap_spans};
+use super::wrap::{display_width, wrap_spans, wrap_text};
 use super::MdLine;
 use super::{highlight, link, source, theme};
 
@@ -424,37 +424,34 @@ impl<'a> Renderer<'a> {
         if cols == 0 {
             return;
         }
-        let mut widths = vec![1usize; cols];
-        for row in &t.rows {
-            for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(display_width(cell));
-            }
-        }
         let budget = self.width.saturating_sub(3 * (cols - 1)).max(cols);
-        while widths.iter().sum::<usize>() > budget {
-            let (i, _) = widths.iter().enumerate().max_by_key(|(_, w)| **w).unwrap();
-            if widths[i] <= 3 {
-                break;
-            }
-            widths[i] -= 1;
-        }
+        let widths = column_widths(&t.rows, cols, budget);
         for (r, row) in t.rows.iter().enumerate() {
-            let mut spans = Vec::new();
-            for (i, w) in widths.iter().enumerate() {
-                if i > 0 {
-                    spans.extend(source::column_border(theme::muted()));
+            let style = if r == 0 {
+                theme::bold()
+            } else {
+                Style::default()
+            };
+            let cell = |i: usize| row.get(i).map_or("", String::as_str);
+            let mut cells: Vec<_> = widths
+                .iter()
+                .enumerate()
+                .map(|(i, w)| wrap_text(cell(i), style, *w).into_iter())
+                .collect();
+            let rows = cells.iter().map(ExactSizeIterator::len).max().unwrap_or(1);
+            for _ in 0..rows {
+                let mut spans = Vec::new();
+                for (i, w) in widths.iter().enumerate() {
+                    if i > 0 {
+                        spans.extend(source::column_border(theme::muted()));
+                    }
+                    let line = source::unwrapped(cells[i].next().unwrap_or_default());
+                    let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
+                    spans.extend(line.spans);
+                    spans.push(source::blank(w.saturating_sub(used)));
                 }
-                let cell = row.get(i).map(String::as_str).unwrap_or("");
-                let style = if r == 0 {
-                    theme::bold()
-                } else {
-                    Style::default()
-                };
-                let (text, pad) = fit(cell, *w);
-                spans.push(Span::styled(text, style));
-                spans.push(source::blank(pad));
+                self.emit_unwrapped(spans, t.src);
             }
-            self.emit_unwrapped(spans, t.src);
             if r == 0 {
                 let sep = widths
                     .iter()
@@ -474,23 +471,37 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// `s` cut to at most `w` columns, and the padding that makes it exactly `w`.
-fn fit(s: &str, w: usize) -> (String, usize) {
-    let sw = display_width(s);
-    if sw <= w {
-        return (s.to_owned(), w - sw);
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in s.chars() {
-        let cw = display_width(c.encode_utf8(&mut [0; 4]));
-        if used + cw + 1 > w {
-            break;
+/// A longer word than this may be broken to give other columns room.
+const WORD: usize = 30;
+/// The least a column keeps.
+const LEAST: usize = 3;
+
+/// The columns' widths within `budget`: what their longest cells need, else the widest give way,
+/// down to their longest word while another one still can.
+fn column_widths(rows: &[Vec<String>], cols: usize, budget: usize) -> Vec<usize> {
+    let mut widths = vec![1; cols];
+    let mut words = vec![LEAST; cols];
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            widths[i] = widths[i].max(display_width(cell));
+            let longest = cell
+                .split_whitespace()
+                .map(display_width)
+                .max()
+                .unwrap_or(0);
+            words[i] = words[i].max(longest.min(WORD));
         }
-        out.push(c);
-        used += cw;
     }
-    out.push('…');
-    used += 1;
-    (out, w.saturating_sub(used))
+    let mut over = widths.iter().sum::<usize>().saturating_sub(budget);
+    for least in [words, vec![LEAST; cols]] {
+        while over > 0 {
+            let wide = (0..cols).filter(|&i| widths[i] > least[i]);
+            let Some(i) = wide.max_by_key(|&i| widths[i]) else {
+                break;
+            };
+            widths[i] -= 1;
+            over -= 1;
+        }
+    }
+    widths
 }

@@ -167,6 +167,31 @@ fn markdown_lines_fit_the_width() {
 }
 
 #[test]
+fn a_table_too_wide_wraps_its_cells_and_loses_nothing() {
+    let src = "| File | Change |\n| --- | --- |\n\
+        | src/app/control.py | an empty notice is not shown any more |\n\
+        | docs/a.md | 空的通知會佔一行，所以不顯示 |\n";
+    let rows = |src: &str, width| -> Vec<String> {
+        let out = texts(&render_markdown(src, width));
+        out.iter().map(|l| l.trim_end().to_owned()).collect()
+    };
+    assert_eq!(
+        rows(src, 40),
+        [
+            "File               │ Change",
+            "───────────────────┼────────────────────",
+            "src/app/control.py │ an empty notice is",
+            "                   │ not shown any more",
+            "docs/a.md          │ 空的通知會佔一行，",
+            "                   │ 所以不顯示",
+        ]
+    );
+    // narrower than the words: they break, still whole and side by side
+    let narrow = rows("| abcdefgh | ijklmnop |\n| --- | --- |\n", 13);
+    assert_eq!(narrow[..2], ["abcde │ ijklm", "fgh   │ nop"]);
+}
+
+#[test]
 fn markdown_tags_each_line_with_its_source_line_start() {
     let src = "one\ntwo\n\nthree\n";
     let lines = render_markdown(src, 40);

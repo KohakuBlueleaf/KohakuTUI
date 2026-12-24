@@ -129,7 +129,7 @@ closing punctuation (，。」…) or ends with an opening bracket (「（).
 Markdown with headings, lists, tables, code blocks, quotes and inline styles. `source` sets it;
 with `streaming=True`, `append` streams source in and only finished blocks are laid out as
 final. `[name](url)` shows `name` as a hyperlink, and bare `http(s)://` URLs in prose are
-links too (not in code).
+links too (not in code). The cells of a table wrap when it is wider than the terminal.
 
 ### Links
 
