@@ -254,10 +254,11 @@ fn edit(ed: &mut TextEditor, input: &Input, multiline: bool, out: &mut Vec<Emit>
             }
             true
         }
-        Input::Key { code, mods, .. } => {
-            let newline = mods.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+        Input::Key { code, mods, pasted } => {
+            let newline = *pasted || mods.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
             match code {
                 KeyCode::Enter if multiline && newline => ed.insert("\n"),
+                KeyCode::Enter if *pasted => ed.insert(" "),
                 KeyCode::Enter => out.push(Emit::Submit(Value::from(ed.text()))),
                 KeyCode::Up => {
                     ed.up();

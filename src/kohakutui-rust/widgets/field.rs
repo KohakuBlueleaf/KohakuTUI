@@ -543,6 +543,7 @@ impl Field {
         let before = self.editor.text().to_owned();
         match input {
             Input::Paste(s) => self.editor.insert_in_line(s),
+            Input::Key { code: KeyCode::Enter, pasted: true, .. } => self.editor.insert(" "),
             // enter confirms: the value already went out with every edit
             Input::Key { code: KeyCode::Enter, .. } => {
                 out.push(Emit::Submit(Value::from(self.editor.text())))
