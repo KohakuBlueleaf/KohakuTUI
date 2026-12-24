@@ -49,6 +49,10 @@ impl Op {
                     None | Some(Value::Nil) => 3000,
                     Some(t) => num(t).ok_or(ProtoError::Type("ttl_ms"))?.clamp(0.0, 3.6e6) as u32,
                 },
+                key: match get(v, "key") {
+                    None | Some(Value::Nil) => None,
+                    Some(_) => Some(req_str(v, "key")?.to_owned()),
+                },
             },
             "bell" => Op::Bell,
             "title" => Op::Title { text: req_str(v, "text")?.to_owned() },

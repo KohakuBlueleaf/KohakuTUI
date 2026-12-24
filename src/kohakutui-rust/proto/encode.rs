@@ -71,11 +71,12 @@ impl Op {
             Op::Unbind { chord } => {
                 map(vec![("op", "unbind".into()), ("chord", chord.as_str().into())])
             }
-            Op::Notify { text, level, ttl_ms } => map(vec![
+            Op::Notify { text, level, ttl_ms, key } => map(vec![
                 ("op", "notify".into()),
                 ("text", text.as_str().into()),
                 ("level", level.as_str().into()),
                 ("ttl_ms", (*ttl_ms).into()),
+                ("key", key.as_deref().map_or(Value::Nil, Value::from)),
             ]),
             Op::Bell => map(vec![("op", "bell".into())]),
             Op::Title { text } => map(vec![("op", "title".into()), ("text", text.as_str().into())]),

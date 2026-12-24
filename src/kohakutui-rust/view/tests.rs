@@ -162,11 +162,41 @@ fn a_notice_keeps_a_blank_line_from_what_is_above_it() {
         level: crate::proto::Level::Info,
         until,
         copied: false,
+        key: None,
     });
     take_flushable(&mut m, 60, &c, None);
 
     let screen = inline(&m, &vs, 60, 12, &c);
     assert_eq!(texts(&screen.lines), vec!["", "● done", "", "ℹ saved", "", "› "]);
+}
+
+#[test]
+fn a_notice_takes_the_place_and_the_time_of_the_one_with_its_key() {
+    let mut vs = ViewState::new(Mode::Inline);
+    let now = Instant::now();
+    let texts = |vs: &ViewState| vs.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+    let notify = |vs: &mut ViewState, text: &str, key: Option<&str>, secs| {
+        vs.notify(super::Toast {
+            text: text.into(),
+            level: crate::proto::Level::Info,
+            until: now + Duration::from_secs(secs),
+            copied: false,
+            key: key.map(str::to_owned),
+        })
+    };
+    notify(&mut vs, "lost", Some("link"), 2);
+    notify(&mut vs, "saved", None, 4);
+    notify(&mut vs, "saved", None, 4);
+    notify(&mut vs, "mail", Some("mail"), 4);
+    notify(&mut vs, "back", Some("link"), 6);
+    assert_eq!(texts(&vs), ["back", "saved", "saved", "mail"]);
+
+    assert!(
+        !vs.expire_toasts(now + Duration::from_secs(3)),
+        "the time of the older one is over"
+    );
+    assert!(vs.expire_toasts(now + Duration::from_secs(5)));
+    assert_eq!(texts(&vs), ["back"]);
 }
 
 /// A sealed, folded tool cell with a code child and a summary.

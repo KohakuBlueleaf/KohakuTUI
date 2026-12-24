@@ -357,11 +357,12 @@ impl Engine {
                     self.vs.bindings.retain(|(b, _)| *b != c);
                 }
             }
-            Op::Notify { text, level, ttl_ms } => self.vs.toasts.push(Toast {
+            Op::Notify { text, level, ttl_ms, key } => self.vs.notify(Toast {
                 text,
                 level,
                 until: Instant::now() + Duration::from_millis(ttl_ms.into()),
                 copied: false,
+                key,
             }),
             Op::Bell => {
                 let _ = self.term.bell();
@@ -707,6 +708,7 @@ impl Engine {
             level: crate::proto::Level::Info,
             until: Instant::now() + Duration::from_millis(2500),
             copied: true,
+            key: None,
         });
         if selected {
             self.emit(Event::Copy { text, to });

@@ -66,11 +66,19 @@ class ControlMixin:
     def unbind(self, chord: str) -> None:
         self.send([{"op": "unbind", "chord": chord}])
 
-    def notify(self, text: str, level: str = "info", ttl: float = 3.0) -> None:
-        """Shows a transient one-line notice above the bottom region."""
-        self.send(
-            [{"op": "notify", "text": text, "level": level, "ttl_ms": int(ttl * 1000)}]
-        )
+    def notify(
+        self,
+        text: str,
+        level: str = "info",
+        ttl: float = 3.0,
+        key: str | None = None,
+    ) -> None:
+        """Shows a transient one-line notice above the bottom region.
+
+        ``key`` names what it is about: a notice that is still shown and has the same key
+        gives its place to this one, which stays for its own ``ttl``."""
+        op = {"op": "notify", "text": text, "level": level, "ttl_ms": int(ttl * 1000)}
+        self.send([op if key is None else {**op, "key": key}])
 
     def bell(self) -> None:
         self.send([{"op": "bell"}])
