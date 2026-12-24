@@ -71,9 +71,11 @@ pub(crate) enum Reveal {
 }
 
 impl ViewState {
-    /// Gives node `id` the keys and brings it into view, also when it has them already.
+    /// Gives node `id` the keys and brings it into view, also when it has them already;
+    /// transcript navigation ends.
     pub(crate) fn focus_on(&mut self, id: NodeId) {
         self.focus = Some(id);
+        self.nav = None;
         self.shown_focus = None;
     }
 

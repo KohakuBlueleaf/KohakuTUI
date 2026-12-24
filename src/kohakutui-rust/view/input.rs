@@ -422,10 +422,7 @@ fn navigate(
         }
         (Some(id), KeyCode::Enter | KeyCode::Char(' ')) => {
             match super::render::first_control(m, id) {
-                Some(control) => {
-                    vs.nav = None;
-                    vs.focus_on(control);
-                }
+                Some(control) => vs.focus_on(control),
                 None => m.toggle_open(id),
             }
         }
