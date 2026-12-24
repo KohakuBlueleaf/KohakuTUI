@@ -609,8 +609,8 @@ impl Engine {
         self.vs.track_settling(Instant::now());
         let focus = view::input_target(&self.model, &self.vs);
         let ctx = Ctx::new(Instant::now(), self.epoch).with_focus(focus);
-        let (cols, rows) = self.term.size();
         self.term.begin_frame()?;
+        let (cols, rows) = self.term.size();
 
         // scrollback first, inline only: in full screen flush state waits for the return
         if self.vs.mode == Mode::Inline {

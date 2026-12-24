@@ -111,6 +111,104 @@ fn fullscreen_round_trip_restores_the_inline_screen() {
     );
 }
 
+/// What `screen` holds after its terminal was made `cols`×`rows` and wrapped its rows anew.
+fn rewrapped(screen: &TestScreen, cols: u16, rows: u16) -> TestScreen {
+    let (row, col) = screen.cursor();
+    let (width, shown) = (usize::from(cols), screen.screen());
+    let above = screen.history().len().saturating_sub(shown.len());
+    let mut lines: Vec<String> = Vec::new();
+    let mut caret = (0, col);
+    for (i, line) in screen.history().iter().enumerate() {
+        if i == above + usize::from(row) {
+            caret = (lines.len() + usize::from(col) / width, col % cols);
+        }
+        let chars: Vec<char> = line.chars().collect();
+        lines.extend(chars.chunks(width).map(|c| c.iter().collect::<String>()));
+        if chars.is_empty() {
+            lines.push(String::new());
+        }
+    }
+    let new = TestScreen::new(cols, rows);
+    let top = lines.len().saturating_sub(usize::from(rows));
+    let text = lines.join("\r\n");
+    let place = format!("\x1b[{};{}H", caret.0 - top + 1, caret.1 + 1);
+    std::io::Write::write_all(&mut new.clone(), (text + &place).as_bytes()).unwrap();
+    new
+}
+
+fn frame_with_caret(t: &mut Term, lines: &[&str], caret: (u16, u16)) {
+    t.begin_frame().unwrap();
+    t.set_viewport(lines.len() as u16).unwrap();
+    let area = t.area();
+    let mut buf = Buffer::empty(area);
+    for (i, l) in lines.iter().enumerate() {
+        buf.set_line(0, area.y + i as u16, &Line::from(*l), area.width);
+    }
+    t.draw(&buf, Some((caret.0, area.y + caret.1))).unwrap();
+    t.end_frame().unwrap();
+}
+
+#[test]
+fn a_resize_keeps_every_finished_line_and_leaves_no_old_frame() {
+    let live = ["thinking", "› typing", "footer"];
+    let (mut t, screen) = term(30, 12, 2, History::Region);
+    let all: Vec<String> = (0..60).map(|i| format!("history {i:02}")).collect();
+    let mut said = all.chunks(10);
+    insert(&mut t, said.next().unwrap());
+    frame_with_caret(&mut t, &live, (4, 1));
+
+    for (cols, rows) in [(20, 7), (30, 16), (12, 5), (40, 30), (30, 12)] {
+        screen.set_size(cols, rows);
+        t.resize(cols, rows).unwrap();
+        insert(&mut t, said.next().unwrap());
+        frame_with_caret(&mut t, &live, (4, 1));
+        let shown = screen.history();
+        assert_eq!(shown[shown.len() - 3..], live, "{cols}x{rows}: {shown:#?}");
+    }
+    let shown = screen.history();
+    let body: Vec<&String> = shown.iter().filter(|l| l.starts_with("history")).collect();
+    assert_eq!(body, all.iter().collect::<Vec<_>>());
+    assert_eq!(shown.iter().filter(|l| *l == "footer").count(), 1, "{shown:#?}");
+}
+
+#[test]
+fn a_terminal_that_wraps_its_rows_keeps_the_finished_lines_too() {
+    let wide = "a live row over nearly the whole";
+    let (mut t, screen) = term(32, 10, 0, History::Region);
+    t.wraps = true;
+    let all: Vec<String> = (0..9).map(|i| format!("history {i:02}")).collect();
+    insert(&mut t, &all);
+    frame_with_caret(&mut t, &[wide, "› a prompt of 22 columns", "footer"], (24, 1));
+
+    let narrow = rewrapped(&screen, 15, 10);
+    t.out = super::Out::Test(narrow.clone(), Vec::new());
+    t.resize(15, 10).unwrap();
+    frame_with_caret(&mut t, &["live", "› prompt", "footer"], (8, 1));
+    let mut want = all;
+    want.extend(["live", "› prompt", "footer"].map(str::to_owned));
+    assert_eq!(narrow.history(), want);
+}
+
+#[test]
+fn a_resize_in_full_screen_keeps_the_lines_of_the_main_screen() {
+    let (mut t, screen) = term(30, 12, 0, History::Region);
+    let all: Vec<String> = (0..20).map(|i| format!("history {i:02}")).collect();
+    insert(&mut t, &all);
+    frame_with_caret(&mut t, &["› inline", "footer"], (8, 0));
+
+    t.enter_fullscreen().unwrap();
+    frame(&mut t, &["FULL SCREEN"; 12]);
+    screen.set_size(30, 6);
+    t.resize(30, 6).unwrap();
+    frame(&mut t, &["FULL SCREEN"; 6]);
+    t.leave_fullscreen().unwrap();
+    frame_with_caret(&mut t, &["› inline", "footer"], (8, 0));
+
+    let mut want = all;
+    want.extend(["› inline", "footer"].map(str::to_owned));
+    assert_eq!(screen.history(), want);
+}
+
 #[test]
 fn close_clears_the_viewport_and_keeps_history() {
     let (mut t, screen) = term(30, 8, 0, History::Region);

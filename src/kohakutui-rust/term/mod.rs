@@ -9,6 +9,7 @@ mod clipboard;
 mod guard;
 mod history;
 mod out;
+mod resize;
 mod screen;
 #[cfg(unix)]
 mod signals;
@@ -71,8 +72,18 @@ pub struct Term {
     vh: u16,
     /// What the screen shows inside the viewport, for diffing; None forces a full redraw.
     prev: Option<Buffer>,
+    /// Where the last frame left the cursor: (column, row).
+    caret: (u16, u16),
     fullscreen: bool,
     saved_vt: u16,
+    /// The inline frame the main screen shows while full screen is on.
+    parked: Option<resize::Shown>,
+    /// The inline frame a resize moved, until the viewport is found again.
+    moved: Option<resize::Shown>,
+    /// Whether the terminal wraps its rows when it becomes narrower.
+    wraps: bool,
+    /// Whether the terminal says where its cursor is.
+    answers: bool,
     history: History,
     raw: bool,
     /// Whether mouse reports are on.

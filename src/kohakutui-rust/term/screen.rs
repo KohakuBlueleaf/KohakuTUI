@@ -14,7 +14,7 @@ use ratatui::style::{Color, Modifier};
 use super::clipboard::{self, Clipboard};
 use super::guard::{mark_active, mark_fullscreen, restore_bytes};
 use super::out::TtyOut;
-use super::{Backend, History, Out, Term, TermError};
+use super::{resize, Backend, History, Out, Term, TermError};
 use crate::text::{display_width, link, source, theme};
 
 /// Prints changed cells; each run of cells sharing a link sits between OSC 8 open and close,
@@ -114,6 +114,7 @@ impl Term {
                     rows,
                     History::detect(),
                 );
+                term.wraps = false;
                 term.anchor(row, col)?;
                 Ok(term)
             }
@@ -131,8 +132,13 @@ impl Term {
             vt: 0,
             vh: 0,
             prev: None,
+            caret: (0, 0),
             fullscreen: false,
             saved_vt: 0,
+            parked: None,
+            moved: None,
+            wraps: resize::wraps(),
+            answers: true,
             history,
             raw: false,
             mouse: false,
@@ -201,29 +207,12 @@ impl Term {
         Rect::new(0, self.vt, self.cols, self.vh)
     }
 
-    pub fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        if self.is_plain() {
-            self.cols = cols;
-            return Ok(());
-        }
-        self.cols = cols.max(8);
-        self.rows = rows.max(3);
-        self.vt = self.vt.min(self.rows.saturating_sub(1));
-        if self.fullscreen {
-            self.vt = 0;
-            self.vh = self.rows;
-            queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
-        } else {
-            queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
-            self.vh = 0;
-        }
-        self.prev = None;
-        Ok(())
-    }
-
     /// Starts a frame: the terminal shows nothing until `end_frame` (synchronized output).
     pub fn begin_frame(&mut self) -> io::Result<()> {
         if !self.is_plain() {
+            if !self.fullscreen {
+                self.settle()?;
+            }
             write!(self.out, "\x1b[?2026h")?;
         }
         Ok(())
@@ -296,8 +285,9 @@ impl Term {
         draw_cells(&mut self.out, changed(&prev, buf))?;
         match cursor {
             Some((x, y)) => queue!(self.out, MoveTo(x, y), Show)?,
-            None => queue!(self.out, Hide)?,
+            None => queue!(self.out, Hide, MoveTo(area.x, area.y))?,
         }
+        self.caret = cursor.unwrap_or((area.x, area.y));
         self.prev = Some(buf.clone());
         Ok(())
     }
@@ -307,6 +297,7 @@ impl Term {
             return Ok(());
         }
         self.saved_vt = self.vt;
+        self.parked = self.moved.take().or_else(|| self.shown());
         write!(self.out, "\x1b[?1049h")?;
         queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
         self.fullscreen = true;
@@ -317,8 +308,8 @@ impl Term {
         Ok(())
     }
 
-    /// Back to the main screen; the old viewport position is not trusted (it may have reflowed),
-    /// so the viewport is cleared from there down and redrawn.
+    /// Back to the main screen. When the terminal was resized meanwhile, the viewport is found
+    /// again as after any other resize.
     pub fn leave_fullscreen(&mut self) -> io::Result<()> {
         if !self.fullscreen {
             return Ok(());
@@ -328,9 +319,9 @@ impl Term {
         mark_fullscreen(false);
         self.vt = self.saved_vt.min(self.rows.saturating_sub(1));
         self.vh = 0;
-        queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
         self.prev = None;
-        Ok(())
+        self.moved = self.parked.take();
+        self.settle()
     }
 
     /// Turns reports of clicks, drags and the wheel on or off, on a real terminal only: the
@@ -407,6 +398,7 @@ impl Term {
             write!(self.out, "\x1b[?1049l")?;
         } else {
             // the live rows go; the program starts on a clean line where they were
+            self.settle()?;
             queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
         }
         if cfg!(unix) {
@@ -467,6 +459,7 @@ impl Term {
         }
         self.set_mouse(false)?;
         self.leave_fullscreen()?;
+        self.settle()?;
 
         // reset first: resetting the scroll region homes the cursor
         self.out.write_all(restore_bytes())?;
