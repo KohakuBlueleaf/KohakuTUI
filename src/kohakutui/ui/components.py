@@ -369,7 +369,9 @@ class Picker(Component):
     ``available=False`` (dimmed) and ``choices``: ``[[name, [options]], …]`` with an initial
     ``chosen`` ``{name: option}``; selecting such a row gives
     ``{"value": ..., "choices": {...}}``. The highlighted row shows a ``detail`` that is too
-    long for it in full, wrapped below.
+    long for it in full, wrapped below. ``words`` find an item without being shown (each typed
+    word anywhere in them); ``more="rename, delete"`` offers that on →, which gives
+    ``{"value": ..., "more": True}``.
 
     ``multi=True`` puts ☐/☑ on the rows (an item may start ``checked``): space ticks, and the
     answer is the list of ticked values in item order (the highlighted one when none is).

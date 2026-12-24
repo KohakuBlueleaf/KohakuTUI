@@ -30,6 +30,10 @@ pub enum Outcome {
     ToggleMode,
     /// ctrl+o: open every folded cell (switching to full screen from inline).
     ExpandAll,
+    /// ctrl+l: draw the whole screen again.
+    Repaint,
+    /// ctrl+z: back to the shell until it continues the app.
+    Stop,
     Interrupt,
 }
 
@@ -93,6 +97,12 @@ pub fn handle_input(
         }
         if code == KeyCode::Char('o') && mods == KeyModifiers::CONTROL {
             return Outcome::ExpandAll;
+        }
+        if code == KeyCode::Char('l') && mods == KeyModifiers::CONTROL {
+            return Outcome::Repaint;
+        }
+        if code == KeyCode::Char('z') && mods == KeyModifiers::CONTROL && cfg!(unix) {
+            return Outcome::Stop;
         }
         if let Some(outcome) = navigate(m, vs, code, mods, events) {
             return outcome;

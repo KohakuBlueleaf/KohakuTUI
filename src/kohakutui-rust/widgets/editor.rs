@@ -1,16 +1,27 @@
-//! Multi-line text buffer with a grapheme-safe caret, shared by every text input.
+//! Multi-line text buffer with a grapheme-safe caret, shared by every text input, and the
+//! editing keys of a shell's line.
 
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{display_width, source};
 
+/// Changes that can be undone.
+const UNDO_STEPS: usize = 100;
+
 /// Text plus a caret at a byte offset that always sits on a grapheme boundary.
 #[derive(Debug, Default, Clone)]
 pub struct TextEditor {
     text: String,
     cursor: usize,
+    /// What was deleted last by the word or the line, for ctrl+y.
+    killed: String,
+    /// The text and the caret before each change, the newest last.
+    before: Vec<(String, usize)>,
+    /// The last change typed a character: the next one belongs to the same step.
+    typing: bool,
 }
 
 impl TextEditor {
@@ -29,17 +40,35 @@ impl TextEditor {
     pub fn set(&mut self, text: &str) {
         self.text = normalize(text);
         self.cursor = self.text.len();
+        self.before.clear();
     }
 
     pub fn clear(&mut self) {
-        self.text.clear();
-        self.cursor = 0;
+        self.set("");
+    }
+
+    /// The text and the caret as they are become a step of the undo.
+    fn keep(&mut self) {
+        self.before.push((self.text.clone(), self.cursor));
+        let over = self.before.len().saturating_sub(UNDO_STEPS);
+        self.before.drain(..over);
+        self.typing = false;
     }
 
     pub fn insert(&mut self, s: &str) {
+        self.keep();
+        self.put(s);
+    }
+
+    fn put(&mut self, s: &str) {
         let s = normalize(s);
         self.text.insert_str(self.cursor, &s);
         self.cursor += s.len();
+    }
+
+    /// Inserts `s` where there is one line only.
+    pub fn insert_in_line(&mut self, s: &str) {
+        self.insert(&normalize(s).replace('\n', " "));
     }
 
     fn prev_boundary(&self) -> usize {
@@ -131,17 +160,15 @@ impl TextEditor {
         true
     }
 
-    /// Deletes the word before the caret (and the spaces after it).
-    pub fn delete_word_back(&mut self) {
-        let before = &self.text[..self.cursor];
-        let trimmed = before.trim_end_matches(' ');
-        let start = trimmed.rfind([' ', '\n']).map_or(0, |i| i + 1);
-        self.text.replace_range(start..self.cursor, "");
-        self.cursor = start;
+    /// Where what stands before the caret begins, up to the space or line before it.
+    fn blank_before(&self) -> usize {
+        let trimmed = self.before().trim_end_matches(' ');
+        trimmed.rfind([' ', '\n']).map_or(0, |i| i + 1)
     }
 
     /// Replaces the `n` bytes before the caret with `s` (a completed word, a pasted block).
     pub fn replace_before(&mut self, n: usize, s: &str) {
+        self.keep();
         let start = self.cursor.saturating_sub(n);
         let s = normalize(s);
         self.text.replace_range(start..self.cursor, &s);
@@ -153,10 +180,106 @@ impl TextEditor {
         &self.text[..self.cursor]
     }
 
-    pub fn kill_to_line_start(&mut self) {
-        let start = self.line_start();
-        self.text.replace_range(start..self.cursor, "");
-        self.cursor = start;
+    /// The start of the word before the caret.
+    fn word_start(&self) -> usize {
+        self.before()
+            .split_word_bound_indices()
+            .rev()
+            .find(|(_, w)| w.contains(char::is_alphanumeric))
+            .map_or(0, |(i, _)| i)
+    }
+
+    /// The end of the word after the caret.
+    fn word_end(&self) -> usize {
+        self.text[self.cursor..]
+            .split_word_bound_indices()
+            .find(|(_, w)| w.contains(char::is_alphanumeric))
+            .map_or(self.text.len(), |(i, w)| self.cursor + i + w.len())
+    }
+
+    /// Deletes `from..to`, which ctrl+y brings back.
+    fn kill(&mut self, from: usize, to: usize) {
+        if from < to {
+            self.killed = self.text[from..to].to_owned();
+            self.text.replace_range(from..to, "");
+            self.cursor = from;
+        }
+    }
+
+    fn undo(&mut self) {
+        if let Some((text, cursor)) = self.before.pop() {
+            (self.text, self.cursor) = (text, cursor);
+        }
+        self.typing = false;
+    }
+
+    /// Does what an editing key does; false for a key that is none.
+    pub fn edit_key(&mut self, code: KeyCode, mods: KeyModifiers) -> bool {
+        let ctrl = mods.contains(KeyModifiers::CONTROL);
+        let alt = mods.contains(KeyModifiers::ALT);
+        let undoes = match code {
+            KeyCode::Char('z' | '_' | '/' | '-') => ctrl && !alt,
+            // how a terminal without the newer key reports sends ctrl+_ and ctrl+/
+            KeyCode::Char('7') => ctrl && !alt,
+            _ => false,
+        };
+        if undoes {
+            self.undo();
+            return true;
+        }
+
+        let typed = matches!(code, KeyCode::Char(_)) && ctrl == alt;
+        let goes_on = typed && self.typing;
+        if !goes_on {
+            self.keep();
+        }
+        let used = self.does(code, ctrl, alt);
+        if !goes_on && self.before.last().is_some_and(|(t, _)| *t == self.text) {
+            self.before.pop();
+        }
+        self.typing = typed && used;
+        used
+    }
+
+    fn does(&mut self, code: KeyCode, ctrl: bool, alt: bool) -> bool {
+        let by_word = ctrl || alt;
+        match code {
+            KeyCode::Backspace if by_word => self.kill(self.word_start(), self.cursor),
+            KeyCode::Backspace => _ = self.backspace(),
+            KeyCode::Delete if by_word => self.kill(self.cursor, self.word_end()),
+            KeyCode::Delete => _ = self.delete(),
+            KeyCode::Left if by_word => self.cursor = self.word_start(),
+            KeyCode::Left => self.left(),
+            KeyCode::Right if by_word => self.cursor = self.word_end(),
+            KeyCode::Right => self.right(),
+            KeyCode::Home => self.home(),
+            KeyCode::End => self.end(),
+            KeyCode::Char(c) if ctrl == alt => self.put(c.encode_utf8(&mut [0; 4])),
+            KeyCode::Char(c) if ctrl => match c {
+                'a' => self.home(),
+                'b' => self.left(),
+                'd' => return self.delete(),
+                'e' => self.end(),
+                'f' => self.right(),
+                // the backspace key of some terminals
+                'h' => _ = self.backspace(),
+                'k' => self.kill(self.cursor, self.line_end()),
+                'u' => self.kill(self.line_start(), self.cursor),
+                'w' => self.kill(self.blank_before(), self.cursor),
+                'y' => self.put(&self.killed.clone()),
+                _ => return false,
+            },
+            KeyCode::Char(c) => match c {
+                'b' => self.cursor = self.word_start(),
+                'd' => self.kill(self.cursor, self.word_end()),
+                'f' => self.cursor = self.word_end(),
+                // alt adds nothing to what another keyboard layout writes with it
+                c if !c.is_ascii() => self.put(c.encode_utf8(&mut [0; 4])),
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
     }
 
     /// Lines wrapped by grapheme at `width`, and the caret as (row, col).
@@ -205,7 +328,8 @@ impl TextEditor {
     }
 }
 
-fn normalize(s: &str) -> String {
+/// `s` with one kind of line end.
+pub fn normalize(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
 

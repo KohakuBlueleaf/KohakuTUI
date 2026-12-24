@@ -101,9 +101,13 @@ selected element is a solid bar; the hint line names only that area's keys.
 | ↑↓ | act on the focused area: next section, next item, next value |
 | pgup/pgdn | page the list |
 | enter | select, from any area |
-| typing, backspace, ctrl+u | filter; the focus goes to the list. While filtering, the sidebar counts matches per section |
+| typing, editing keys | filter; the focus goes to the list. While filtering, the sidebar counts matches per section |
 | space | tick a row (`multi`) |
 | esc | cancel |
+
+An item is also found by its `words`, which are not shown: each typed word may stand anywhere in
+them. An item with `more="rename, delete"` offers that on →, which answers `{"value": ..., "more":
+True}`.
 
 ## Prompt
 
@@ -141,6 +145,8 @@ answer = app.run_dialog(ktui.Scroll(
 | --- | ---- |
 | f2 (`answer_key`) | opens the oldest dialog that arrived unasked |
 | ctrl+t | inline ↔ full screen |
+| ctrl+l | draw the screen again |
+| ctrl+z (not on Windows) | back to the shell; `fg` continues the app |
 | ctrl+o | open every folded cell; from inline, a full-screen expanded view and back on the next ctrl+o |
 | ctrl+c | depends on `interrupt=` (see [Getting started](getting-started.md#ctrlc)) |
 | esc | closes the top dialog; with none open, an `action` event named `escape` |

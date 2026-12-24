@@ -542,28 +542,13 @@ impl Field {
     fn on_text(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
         let before = self.editor.text().to_owned();
         match input {
-            Input::Paste(s) => self.editor.insert(&s.replace(['\r', '\n'], " ")),
-            Input::Key { code, mods, .. } => {
-                let ctrl = mods.contains(KeyModifiers::CONTROL);
-                match code {
-                    KeyCode::Char('u') if ctrl => self.editor.kill_to_line_start(),
-                    KeyCode::Char('w') if ctrl => self.editor.delete_word_back(),
-                    KeyCode::Char(c) if !ctrl => self.editor.insert(&c.to_string()),
-                    KeyCode::Backspace => {
-                        self.editor.backspace();
-                    }
-                    KeyCode::Delete => {
-                        self.editor.delete();
-                    }
-                    KeyCode::Left => self.editor.left(),
-                    KeyCode::Right => self.editor.right(),
-                    KeyCode::Home => self.editor.home(),
-                    KeyCode::End => self.editor.end(),
-                    // enter confirms: the value already went out with every edit
-                    KeyCode::Enter => out.push(Emit::Submit(Value::from(self.editor.text()))),
-                    _ => return false,
-                }
+            Input::Paste(s) => self.editor.insert_in_line(s),
+            // enter confirms: the value already went out with every edit
+            Input::Key { code: KeyCode::Enter, .. } => {
+                out.push(Emit::Submit(Value::from(self.editor.text())))
             }
+            Input::Key { code, mods, .. } if !self.editor.edit_key(*code, *mods) => return false,
+            Input::Key { .. } => {}
         }
         if self.editor.text() != before {
             let text = self.editor.text().to_owned();

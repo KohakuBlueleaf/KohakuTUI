@@ -248,44 +248,24 @@ impl Component for Prompt {
 fn edit(ed: &mut TextEditor, input: &Input, multiline: bool, out: &mut Vec<Emit>) -> bool {
     match input {
         Input::Paste(s) => {
-            let s = if multiline {
-                s.clone()
-            } else {
-                s.replace('\n', " ")
-            };
-            ed.insert(&s);
+            match multiline {
+                true => ed.insert(s),
+                false => ed.insert_in_line(s),
+            }
             true
         }
         Input::Key { code, mods, .. } => {
-            let ctrl = mods.contains(KeyModifiers::CONTROL);
             let newline = mods.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
             match code {
                 KeyCode::Enter if multiline && newline => ed.insert("\n"),
                 KeyCode::Enter => out.push(Emit::Submit(Value::from(ed.text()))),
-                KeyCode::Backspace => {
-                    ed.backspace();
-                }
-                KeyCode::Delete => {
-                    ed.delete();
-                }
-                KeyCode::Left => ed.left(),
-                KeyCode::Right => ed.right(),
-                KeyCode::Home => ed.home(),
-                KeyCode::End => ed.end(),
                 KeyCode::Up => {
                     ed.up();
                 }
                 KeyCode::Down => {
                     ed.down();
                 }
-                KeyCode::Char('a') if ctrl => ed.home(),
-                KeyCode::Char('e') if ctrl => ed.end(),
-                KeyCode::Char('u') if ctrl => ed.kill_to_line_start(),
-                KeyCode::Char('w') if ctrl => ed.delete_word_back(),
-                KeyCode::Char(c) if !ctrl || mods.contains(KeyModifiers::ALT) => {
-                    ed.insert(c.encode_utf8(&mut [0; 4]))
-                }
-                _ => return false,
+                _ => return ed.edit_key(*code, *mods),
             }
             true
         }

@@ -445,6 +445,15 @@ impl Term {
         self.out.flush()
     }
 
+    /// Forgets what the screen shows, so the next frame writes all of it.
+    pub fn repaint(&mut self) -> io::Result<()> {
+        self.prev = None;
+        if self.fullscreen {
+            queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
+        }
+        Ok(())
+    }
+
     pub fn bell(&mut self) -> io::Result<()> {
         if !self.is_plain() {
             write!(self.out, "\x07")?;

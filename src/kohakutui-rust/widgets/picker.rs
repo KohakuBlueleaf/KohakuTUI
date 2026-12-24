@@ -11,6 +11,9 @@
 //! that does not fit in full, wrapped below its row; the list keeps the room for the longest,
 //! so moving through it does not change the height.
 //!
+//! `words` of an item find it too without being shown, each of the typed words anywhere in them.
+//! An item with `more` (a word for the hint) answers `{"value": …, "more": true}` to →.
+//!
 //! A blank `placeholder` is for a list too short to filter: the filter's row is there only once
 //! something is typed.
 //!
@@ -60,9 +63,23 @@ struct Item {
     active: usize,
     /// Ticked in a `multi` picker.
     checked: bool,
+    /// Finds the item too, in lower case; not shown.
+    words: String,
+    /// What → offers for it, as the hint calls it.
+    more: Option<String>,
 }
 
 impl Item {
+    /// How well `query` finds it, better first; a hit in `words` comes after every other.
+    fn score(&self, query: &str) -> Option<(bool, i64)> {
+        if let Some(score) = fuzzy_score(query, &self.haystack()) {
+            return Some((true, score));
+        }
+        let query = query.to_lowercase();
+        let found = query.split_whitespace().all(|w| self.words.contains(w));
+        (found && !self.words.is_empty()).then_some((false, 0))
+    }
+
     fn haystack(&self) -> String {
         match &self.group {
             Some(g) => format!("{g}/{}", self.label),
@@ -215,11 +232,11 @@ impl Picker {
     /// Indices of matching items, best first.
     fn filtered(&self) -> Vec<usize> {
         let q = self.filter.text();
-        let mut scored: Vec<(i64, usize)> = self
+        let mut scored: Vec<((bool, i64), usize)> = self
             .items
             .iter()
             .enumerate()
-            .filter_map(|(i, it)| fuzzy_score(q, &it.haystack()).map(|s| (s, i)))
+            .filter_map(|(i, it)| it.score(q).map(|s| (s, i)))
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         scored.into_iter().map(|(_, i)| i).collect()
@@ -312,6 +329,13 @@ impl Picker {
             values.push(self.items[i].select_value());
         }
         out.push(Emit::Select { index: i as u32, value: Value::Array(values) });
+    }
+
+    /// What → offers for the highlighted item while the list has the keys.
+    fn more(&self) -> Option<&str> {
+        let i = *self.view().get(self.selected)?;
+        let more = self.items[i].more.as_deref();
+        more.filter(|_| self.zone == Zone::List)
     }
 
     /// The highlighted item, if any.
@@ -752,6 +776,8 @@ impl Picker {
         }
         if let Some(z) = zones.get(at + 1) {
             keys.push_str(&format!(" · → {}", side(*z)));
+        } else if let Some(more) = self.more() {
+            keys.push_str(&format!(" · → {more}"));
         }
         let close = match &self.esc {
             Some(esc) => fill("enter select · esc {esc}", &[("esc", esc)]),
@@ -849,7 +875,7 @@ impl Component for Picker {
         }
         match input {
             Input::Paste(s) => {
-                self.filter.insert(&s.replace('\n', " "));
+                self.filter.insert_in_line(s);
                 self.zone = Zone::List;
                 self.refiltered(out);
             }
@@ -882,7 +908,14 @@ impl Component for Picker {
                     (_, KeyCode::Left) if self.move_zone(-1, false) => {}
                     (_, KeyCode::Left) if self.back => out.push(Emit::Close("back".into())),
                     (_, KeyCode::Left) => {}
-                    (_, KeyCode::Right) => _ = self.move_zone(1, false),
+                    (_, KeyCode::Right) if self.move_zone(1, false) => {}
+                    (_, KeyCode::Right) if self.more().is_some() => {
+                        let i = self.view()[self.selected];
+                        let value = self.items[i].select_value();
+                        let value = map(vec![("value", value), ("more", true.into())]);
+                        out.push(Emit::Select { index: i as u32, value });
+                    }
+                    (_, KeyCode::Right) => {}
                     (_, KeyCode::Tab) => _ = self.move_zone(1, true),
                     (_, KeyCode::BackTab) => _ = self.move_zone(-1, true),
 
@@ -892,21 +925,16 @@ impl Component for Picker {
                             it.checked = !it.checked;
                         }
                     }
-                    (_, KeyCode::Backspace) => {
-                        self.filter.backspace();
-                        self.zone = Zone::List;
-                        self.refiltered(out);
+                    _ => {
+                        let before = self.filter.text().to_owned();
+                        if !self.filter.edit_key(*code, *mods) {
+                            return false;
+                        }
+                        if self.filter.text() != before {
+                            self.zone = Zone::List;
+                            self.refiltered(out);
+                        }
                     }
-                    (_, KeyCode::Char('u')) if ctrl => {
-                        self.filter.clear();
-                        self.refiltered(out);
-                    }
-                    (_, KeyCode::Char(c)) if !ctrl || mods.contains(KeyModifiers::ALT) => {
-                        self.filter.insert(c.encode_utf8(&mut [0; 4]));
-                        self.zone = Zone::List;
-                        self.refiltered(out);
-                    }
-                    _ => return false,
                 }
             }
         }
@@ -1013,6 +1041,8 @@ fn item_of(v: &Value) -> Item {
         chosen: Vec::new(),
         active: 0,
         checked: false,
+        words: String::new(),
+        more: None,
     };
     let Value::Map(_) = v else {
         item.label = display(v);
@@ -1026,6 +1056,8 @@ fn item_of(v: &Value) -> Item {
         .unwrap_or_else(|| Value::from(item.label.as_str()));
     item.detail = str_of(v, "detail").map(str::to_owned);
     item.group = str_of(v, "group").map(str::to_owned);
+    item.words = str_of(v, "words").unwrap_or_default().to_lowercase();
+    item.more = str_of(v, "more").map(str::to_owned);
     item.current = get(v, "current").and_then(Value::as_bool).unwrap_or(false);
     item.available = get(v, "available").and_then(Value::as_bool).unwrap_or(true);
     item.checked = get(v, "checked").and_then(Value::as_bool).unwrap_or(false);

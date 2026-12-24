@@ -549,8 +549,33 @@ impl Engine {
                 }
                 self.dirty = true;
             }
+            Outcome::Repaint => {
+                if let Err(e) = self.term.repaint() {
+                    self.report(None, e);
+                }
+                self.dirty = true;
+            }
+            Outcome::Stop => self.stop(),
             Outcome::Interrupt => self.interrupt(),
         }
+    }
+
+    /// Gives the terminal back and stops the job; goes on where it was once the shell continues it.
+    fn stop(&mut self) {
+        if self.suspended.is_some() || !self.term.is_tty() {
+            return;
+        }
+        self.paused.store(true, Ordering::SeqCst);
+        let resumed = self.term.suspend().and_then(|was_full| {
+            stop_job();
+            self.term.resume(was_full)
+        });
+        if let Err(e) = resumed {
+            self.report(None, e);
+        }
+        self.paused.store(false, Ordering::SeqCst);
+        self.vs.cache.clear();
+        self.dirty = true;
     }
 
     fn interrupt(&mut self) {
@@ -761,3 +786,15 @@ fn send_sigint() {
 
 #[cfg(not(unix))]
 fn send_sigint() {}
+
+/// Stops the whole job, as ctrl+z does in a shell; returns when it goes on.
+#[cfg(unix)]
+fn stop_job() {
+    // SAFETY: kill(0, SIGTSTP) only sends a signal to our own process group
+    unsafe {
+        libc::kill(0, libc::SIGTSTP);
+    }
+}
+
+#[cfg(not(unix))]
+fn stop_job() {}

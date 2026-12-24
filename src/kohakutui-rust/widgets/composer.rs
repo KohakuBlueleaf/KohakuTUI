@@ -12,7 +12,8 @@
 //! * ctrl+r: reverse search through the history (typing narrows, ctrl+r goes older, enter or
 //!   → takes the match, esc goes back to what was typed).
 //! * `fold_paste` (lines): a longer paste shows as `[Pasted text #n +L lines]`; submit sends the
-//!   whole text, backspace after the token removes the paste.
+//!   whole text, backspace after the token removes the paste. A long entry that ↑ or ctrl+r
+//!   brings back folds as well.
 //! * `modes` (`[{prefix, label}]`): text starting with the prefix (`!`) shows the prefix as the
 //!   prompt and the label on the box.
 //! * `attachments` (labels): chips above the text; backspace at the start of an empty input
@@ -29,7 +30,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::editor::TextEditor;
+use super::editor::{normalize, TextEditor};
 use super::picker::fuzzy_score;
 use super::props::{upd_bool, upd_opt_str, upd_strings, upd_usize};
 use super::text::truncate;
@@ -247,11 +248,12 @@ impl Composer {
     }
 
     fn paste(&mut self, s: &str) {
+        let s = normalize(s);
         let lines = s.lines().count();
         let fold =
             self.fold_paste > 0 && (lines > self.fold_paste || s.chars().count() > FOLD_CHARS);
         if !fold {
-            self.editor.insert(s);
+            self.editor.insert(&s);
             return;
         }
         let token = fill(
@@ -259,20 +261,27 @@ impl Composer {
             &[("n", &(self.pastes.len() + 1)), ("lines", &lines)],
         );
         self.editor.insert(&token);
-        self.pastes.push((token, s.to_owned()));
+        self.pastes.push((token, s));
     }
 
-    /// Backspace: a paste token goes whole; at the start of an empty input, the last chip.
-    fn backspace(&mut self, out: &mut Vec<Emit>) {
+    /// Puts an entry of the history in the input.
+    fn recall(&mut self, text: &str) {
+        self.editor.clear();
+        match self.pastes.iter().find(|(_, content)| content == text) {
+            Some((token, _)) => self.editor.insert(token),
+            None => self.paste(text),
+        }
+    }
+
+    /// Deleting backwards: a paste token goes whole; in an empty input, the last chip.
+    fn backspace(&mut self, code: KeyCode, mods: KeyModifiers, out: &mut Vec<Emit>) {
         let before = self.editor.before();
-        if let Some(i) = self
+        let token = self
             .pastes
             .iter()
-            .position(|(t, _)| before.ends_with(t.as_str()))
-        {
-            let len = self.pastes[i].0.len();
-            self.editor.replace_before(len, "");
-            self.pastes.remove(i);
+            .find(|(t, _)| before.ends_with(t.as_str()));
+        if let Some((token, _)) = token {
+            self.editor.replace_before(token.len(), "");
             return;
         }
         if self.editor.is_empty() && !self.attachments.is_empty() {
@@ -280,7 +289,7 @@ impl Composer {
             out.push(Emit::Change(Value::Map(vec![("detach".into(), Value::from(last as f64))])));
             return;
         }
-        self.editor.backspace();
+        self.editor.edit_key(code, mods);
     }
 
     fn submit(&mut self, out: &mut Vec<Emit>) {
@@ -320,14 +329,14 @@ impl Composer {
             Some(p) => p.saturating_sub(1),
         };
         self.hist_pos = Some(pos);
-        self.editor.set(&self.history[pos].clone());
+        self.recall(&self.history[pos].clone());
     }
 
     fn history_next(&mut self) {
         let Some(p) = self.hist_pos else { return };
         if p + 1 < self.history.len() {
             self.hist_pos = Some(p + 1);
-            self.editor.set(&self.history[p + 1].clone());
+            self.recall(&self.history[p + 1].clone());
         } else {
             self.hist_pos = None;
             let draft = std::mem::take(&mut self.draft);
@@ -361,8 +370,10 @@ impl Composer {
                 return true;
             }
             KeyCode::Enter | KeyCode::Tab | KeyCode::Right | KeyCode::End => {
-                let text = search.hit.map(|h| self.history[h].clone());
-                self.editor.set(&text.unwrap_or(search.saved));
+                match search.hit.map(|h| self.history[h].clone()) {
+                    Some(text) => self.recall(&text),
+                    None => self.editor.set(&search.saved),
+                }
                 return true;
             }
             KeyCode::Backspace => {
@@ -447,24 +458,14 @@ impl Composer {
                 self.popup_hidden = true;
                 out.push(Emit::Change(map(vec![("dismissed", which.into())])));
             }
-            KeyCode::Backspace => self.backspace(out),
-            KeyCode::Delete => {
-                self.editor.delete();
-            }
-            KeyCode::Left => self.editor.left(),
-            KeyCode::Right => self.editor.right(),
-            KeyCode::Home => self.editor.home(),
-            KeyCode::End => self.editor.end(),
-            KeyCode::Char('a') if ctrl && !alt => self.editor.home(),
-            KeyCode::Char('e') if ctrl && !alt => self.editor.end(),
-            KeyCode::Char('u') if ctrl && !alt => self.editor.kill_to_line_start(),
-            KeyCode::Char('w') if ctrl && !alt => self.editor.delete_word_back(),
-            KeyCode::Char(c) if !ctrl || alt => {
-                self.editor.insert(c.encode_utf8(&mut [0; 4]));
+            KeyCode::Backspace => self.backspace(code, mods, out),
+            KeyCode::Char('h' | 'w') if ctrl && !alt => self.backspace(code, mods, out),
+            KeyCode::Char(_) if ctrl == alt => {
+                self.editor.edit_key(code, mods);
                 self.popup_hidden = false;
                 self.popup_sel = 0;
             }
-            _ => return false,
+            _ => return self.editor.edit_key(code, mods),
         }
         true
     }

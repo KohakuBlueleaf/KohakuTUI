@@ -454,6 +454,27 @@ fn sent(pieces: &[Piece]) -> (Vec<String>, String) {
     (told, draft)
 }
 
+/// A paste that a console without marks sends as keys folds like any other.
+#[test]
+fn many_keys_at_once_are_one_paste() {
+    let s = session(60, 12);
+    let props = map(vec![("fold_paste", 5.0.into())]);
+    s.apply(vec![create(40, "composer", 3, props)]).unwrap();
+    let trace = (1..=300)
+        .map(|n| format!("\tat line {n}\n"))
+        .collect::<String>();
+    s.inject(typed(&format!("Traceback\n{trace}"), 0)).unwrap();
+    assert!(s.sync(WAIT));
+    let screen = s.screen().unwrap().screen().join("\n");
+    assert!(screen.contains("[Pasted text #1 +301 lines]"), "{screen}");
+    s.inject(typed("\n", 60)).unwrap();
+    assert!(s.sync(WAIT));
+    let whole = format!("Traceback\n{trace}");
+    let sent = Event::Submit { id: 40, value: whole.into() };
+    let told = events(&s);
+    assert!(told.contains(&sent), "{told:?}");
+}
+
 /// Waiting keys are read at once (0 ms); a held key repeats every 33 ms, a hand is slower.
 #[test]
 fn enter_sends_unless_more_of_a_paste_comes_behind_it() {

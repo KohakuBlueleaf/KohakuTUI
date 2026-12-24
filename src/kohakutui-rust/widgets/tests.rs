@@ -1435,6 +1435,97 @@ fn composer_ctrl_r_searches_history_and_esc_restores_the_draft() {
     assert_eq!(texts(c.as_ref(), 60)[0], "› cargo test");
 }
 
+/// A caret drawn as `|` in the text.
+fn with_caret(ed: &TextEditor) -> String {
+    let (before, after) = ed.text().split_at(ed.cursor());
+    format!("{before}|{after}")
+}
+
+#[test]
+fn an_input_is_edited_with_the_keys_of_a_shell() {
+    let alt = |c| (KeyCode::Char(c), KeyModifiers::ALT);
+    let with = |code, mods| (code, mods);
+    let (c, a) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+    type Press = (KeyCode, KeyModifiers);
+    let cases: &[(&str, &[Press], &str)] = &[
+        ("one two-three", &[with(KeyCode::Left, c)], "one two-|three"),
+        ("one two-three", &[with(KeyCode::Left, a), alt('b')], "one |two-three"),
+        ("one two", &[ctrl('a'), with(KeyCode::Right, c)], "one| two"),
+        ("one two", &[ctrl('a'), alt('f'), alt('f')], "one two|"),
+        ("one two-three", &[ctrl('w')], "one |"),
+        ("one two-three", &[with(KeyCode::Backspace, a)], "one two-|"),
+        ("one two-three", &[with(KeyCode::Backspace, c)], "one two-|"),
+        ("one two", &[ctrl('a'), alt('d')], "| two"),
+        ("one two", &[ctrl('a'), with(KeyCode::Delete, c)], "| two"),
+        ("one", &[ctrl('h')], "on|"),
+        ("one two", &[ctrl('b'), ctrl('k'), ctrl('a'), ctrl('y')], "o|one tw"),
+        ("one two", &[ctrl('u'), ctrl('y'), ctrl('y')], "one twoone two|"),
+        ("one two", &[ctrl('w'), ctrl('_')], "one two|"),
+        ("one", &[key(KeyCode::Char('x')), key(KeyCode::Char('y')), ctrl('7')], "one|"),
+        ("one", &[alt('x'), ctrl('_')], "one|"),
+        // AltGr writes, and so does alt with a letter another layout has there
+        ("", &[with(KeyCode::Char('@'), c | a), alt('ł')], "@ł|"),
+    ];
+    for (text, pressed, want) in cases {
+        let mut ed = TextEditor::default();
+        ed.set(text);
+        for (code, mods) in *pressed {
+            ed.edit_key(*code, *mods);
+        }
+        assert_eq!(with_caret(&ed), *want, "{text:?} {pressed:?}");
+    }
+}
+
+#[test]
+fn a_paste_has_one_kind_of_line_end_in_every_input() {
+    let pasted = Input::Paste("a\r\nb\rc".into());
+    let cases = [
+        ("composer", map(vec![]), "a\nb\nc"),
+        ("prompt", map(vec![("multiline", true.into())]), "a\nb\nc"),
+        ("prompt", map(vec![]), "a b c"),
+    ];
+    for (kind, props, want) in cases {
+        let mut c = build(kind, &props).unwrap();
+        let mut out = Vec::new();
+        c.on_input(&pasted, &mut out);
+        out.extend(keys(c.as_mut(), &[key(KeyCode::Enter)]));
+        assert_eq!(out.last(), Some(&Emit::Submit(want.into())), "{kind}");
+    }
+}
+
+#[test]
+fn a_picker_finds_items_by_words_it_does_not_show_and_offers_more_on_the_right() {
+    let item = |label: &str, words: &str| {
+        map(vec![
+            ("label", label.into()),
+            ("value", label.into()),
+            ("words", words.into()),
+            ("more", "rename, delete".into()),
+        ])
+    };
+    let items = vec![
+        item("Monday", "why is the Scheduler late"),
+        item("sched notes", ""),
+    ];
+    let mut p = build("picker", &map(vec![("items", Value::Array(items))])).unwrap();
+    let all = texts(p.as_ref(), 80).join("\n");
+    assert!(!all.contains("Scheduler") && all.contains("→ rename, delete"), "{all}");
+    keys(p.as_mut(), &chars("sched"));
+    let found = texts(p.as_ref(), 80);
+    let at = |name: &str| found.iter().position(|l| l.contains(name));
+    assert!(at("sched notes") < at("Monday") && at("Monday").is_some(), "{found:?}");
+    keys(p.as_mut(), &chars("uler late"));
+    let out = keys(p.as_mut(), &[key(KeyCode::Right), key(KeyCode::Enter)]);
+    let more = map(vec![("value", "Monday".into()), ("more", true.into())]);
+    assert_eq!(
+        out,
+        vec![
+            Emit::Select { index: 0, value: more },
+            Emit::Select { index: 0, value: "Monday".into() },
+        ]
+    );
+}
+
 #[test]
 fn composer_folds_a_long_paste_and_submits_it_whole() {
     let mut c = build("composer", &map(vec![("fold_paste", 3.0.into())])).unwrap();
@@ -1444,6 +1535,15 @@ fn composer_folds_a_long_paste_and_submits_it_whole() {
     assert_eq!(texts(c.as_ref(), 60)[0], "› [Pasted text #1 +5 lines]");
     out.extend(keys(c.as_mut(), &[key(KeyCode::Enter)]));
     assert_eq!(out, vec![Emit::Submit(body.into())]);
+    // it comes back folded, and whole when it is sent again
+    keys(c.as_mut(), &[key(KeyCode::Up)]);
+    assert_eq!(texts(c.as_ref(), 60)[0], "› [Pasted text #1 +5 lines]");
+    let out_again = keys(c.as_mut(), &[key(KeyCode::Enter)]);
+    assert_eq!(out_again, vec![Emit::Submit(body.into())]);
+    // undo takes a paste back whole
+    c.on_input(&Input::Paste("x\ny".into()), &mut out);
+    keys(c.as_mut(), &[ctrl('_')]);
+    assert_eq!(texts(c.as_ref(), 60)[0], "› ");
     // backspace after the token drops the paste whole
     c.on_input(&Input::Paste(body.into()), &mut out);
     keys(c.as_mut(), &[key(KeyCode::Backspace)]);

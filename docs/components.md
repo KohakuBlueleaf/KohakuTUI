@@ -266,6 +266,22 @@ Keys: enter submits; shift+enter, alt+enter, ctrl+j or `\` before enter insert a
 list under the text ↑↓ move, tab or enter takes the entry, and esc closes it and sends `change`
 `{"dismissed": "suggestions"}`, or `"commands"` for the list of the commands.
 
+Every text input takes the editing keys of a shell; a key the app binds is the app's.
+
+| Key | Does |
+| --- | ---- |
+| ctrl+a / ctrl+e, home / end | start / end of the line |
+| ctrl+←/→, alt+←/→, alt+b / alt+f | one word back / on |
+| ctrl+w | delete back to the space before |
+| alt+backspace, ctrl+backspace | delete the word before |
+| alt+d, ctrl+del | delete the word after |
+| ctrl+u / ctrl+k | delete to the start / end of the line |
+| ctrl+y | insert what one of these deleted last |
+| ctrl+_ (ctrl+z on Windows) | undo |
+
+A long paste shows as one short token and is sent whole, also from a console that sends a paste as
+keys.
+
 ### `Button`
 
 One focusable line (↓ from the composer reaches it). `label`, `value`, `hint`,

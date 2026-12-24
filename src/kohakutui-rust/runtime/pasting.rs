@@ -3,7 +3,8 @@
 //! A terminal with bracketed paste sends a paste as one event, and there every Enter is a key.
 //! A console without it (Windows, and ssh from an old one) sends the text as keys: an Enter
 //! right after text is a line of a paste when more text comes right behind it. The answer is
-//! worth a short wait, since such a paste arrives in pieces that may end at any key.
+//! worth a short wait, since such a paste arrives in pieces that may end at any key. Many keys
+//! at once are one paste, whatever they write.
 
 use std::collections::VecDeque;
 use std::io;
@@ -16,6 +17,9 @@ use crate::widgets::Input;
 
 /// The keys of a paste follow each other within this time; a hand and a held key are slower.
 pub(crate) const TOGETHER: Duration = Duration::from_millis(30);
+
+/// This many keys that wait together were pasted: nobody types so many at once.
+const PASTED: usize = 8;
 
 /// Where input comes from, with the clock it arrives by.
 pub(crate) trait Source {
@@ -60,6 +64,19 @@ fn kind(ev: &InputEv) -> Kind {
     }
 }
 
+/// What a key of a paste writes.
+fn written(ev: &InputEv) -> Option<char> {
+    let InputEv::Input(Input::Key { code, .. }) = ev else {
+        return None;
+    };
+    match (kind(ev), code) {
+        (Kind::Text, KeyCode::Char(c)) => Some(*c),
+        (Kind::Enter, _) => Some('\n'),
+        (Kind::Tab, _) => Some('\t'),
+        _ => None,
+    }
+}
+
 impl<S: Source> Reader<S> {
     pub fn new(source: S) -> Self {
         Reader { source, ahead: VecDeque::new(), marked: false, in_lines: false, text_at: None }
@@ -74,6 +91,14 @@ impl<S: Source> Reader<S> {
                 None => return Ok(None),
             },
         };
+
+        if matches!(kind(&ev), Kind::Text) && !self.marked {
+            if let Some(text) = self.pasted(&ev)? {
+                self.in_lines = text.contains('\n');
+                self.text_at = Some(self.source.now());
+                return Ok(Some(InputEv::Input(Input::Paste(text))));
+            }
+        }
 
         let close = self
             .text_at
@@ -97,6 +122,43 @@ impl<S: Source> Reader<S> {
             Kind::NoKey => {}
         }
         Ok(Some(ev))
+    }
+
+    /// The text of a paste that begins with `first`; `None` when that key is typed. Line ends
+    /// with nothing behind them belong to it only when it has more lines.
+    fn pasted(&mut self, first: &InputEv) -> io::Result<Option<String>> {
+        let mut text = String::from_iter(written(first));
+        let (mut keys, mut end) = (0, 0);
+        loop {
+            while let Some((_, ev)) = self.ahead.get(keys) {
+                let Some(c) = written(ev) else { break };
+                text.push(c);
+                keys += 1;
+                if c != '\n' {
+                    end = keys;
+                }
+            }
+            if keys < self.ahead.len() {
+                break;
+            }
+            let within = if keys + 1 < PASTED {
+                Duration::ZERO
+            } else {
+                TOGETHER
+            };
+            match self.source.next(within)? {
+                Some(ev) => self.ahead.push_back((self.source.now(), ev)),
+                None => break,
+            }
+        }
+        if !text.trim_end_matches('\n').contains('\n') {
+            (keys, text) = (end, text.trim_end_matches('\n').to_owned());
+        }
+        if keys + 1 < PASTED {
+            return Ok(None);
+        }
+        self.ahead.drain(..keys);
+        Ok(Some(text))
     }
 
     /// Whether text comes right behind, after more line ends and tabs at most.
