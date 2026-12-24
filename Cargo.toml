@@ -1,6 +1,6 @@
 [package]
 name = "kohakutui"
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 description = "Terminal UI engine (kohakutui._rs) driven by a Python SDK"
 license = "Apache-2.0"

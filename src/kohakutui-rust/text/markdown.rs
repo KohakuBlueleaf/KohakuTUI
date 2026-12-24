@@ -4,11 +4,11 @@
 //! separator belongs to the block after it, so rendering a prefix of the source gives a prefix of
 //! the lines rendering the whole source gives.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::wrap::{display_width, wrap_spans, wrap_text};
+use super::wrap::{display_width, wrap_code, wrap_spans, wrap_text};
 use super::MdLine;
 use super::{highlight, link, source, theme};
 
@@ -30,6 +30,8 @@ enum Container {
 
 struct Table {
     src: usize,
+    /// Where the cells of each column stand.
+    aligned: Vec<Alignment>,
     rows: Vec<Vec<String>>,
     row: Vec<String>,
     cell: String,
@@ -181,10 +183,14 @@ impl<'a> Renderer<'a> {
     /// Emits one source line's spans, wrapped under the container prefixes.
     fn emit(&mut self, spans: Vec<Span<'static>>, src: usize) {
         self.separate(src);
+        let wrap: fn(&[Span<'_>], usize) -> Vec<Line<'static>> = match self.code {
+            Some(_) => wrap_code,
+            None => wrap_spans,
+        };
         let (first_prefix, pw) = self.prefix(true);
         let (rest_prefix, _) = self.prefix(false);
         let avail = self.width.saturating_sub(pw).max(4);
-        for (i, line) in wrap_spans(&spans, avail).into_iter().enumerate() {
+        for (i, line) in wrap(&spans, avail).into_iter().enumerate() {
             let mut all = if i == 0 {
                 first_prefix.clone()
             } else {
@@ -322,10 +328,11 @@ impl<'a> Renderer<'a> {
                 self.text("[image: ", at, theme::muted());
                 self.push_style(theme::muted());
             }
-            Tag::Table(_) => {
+            Tag::Table(aligned) => {
                 self.flush_inline();
                 self.table = Some(Table {
                     src: self.line_start(at),
+                    aligned,
                     rows: Vec::new(),
                     row: Vec::new(),
                     cell: String::new(),
@@ -446,13 +453,13 @@ impl<'a> Renderer<'a> {
         let apart = wrapped.iter().skip(1).any(|cells| height(cells) > 1);
         for (r, cells) in wrapped.into_iter().enumerate() {
             if apart && r > 1 {
-                self.table_line(&widths, Vec::new(), t.src);
+                self.table_line(&widths, &t.aligned, Vec::new(), t.src);
             }
             let rows = height(&cells);
             let mut cells: Vec<_> = cells.into_iter().map(Vec::into_iter).collect();
             for _ in 0..rows {
                 let line = cells.iter_mut().map(|c| c.next().unwrap_or_default());
-                self.table_line(&widths, line.collect(), t.src);
+                self.table_line(&widths, &t.aligned, line.collect(), t.src);
             }
             if r == 0 {
                 let sep = widths
@@ -466,7 +473,13 @@ impl<'a> Renderer<'a> {
     }
 
     /// One line of a table: a line of each cell, empty where there is none.
-    fn table_line(&mut self, widths: &[usize], cells: Vec<Line<'static>>, src: usize) {
+    fn table_line(
+        &mut self,
+        widths: &[usize],
+        aligned: &[Alignment],
+        cells: Vec<Line<'static>>,
+        src: usize,
+    ) {
         let mut spans = Vec::new();
         let mut cells = cells.into_iter();
         for (i, w) in widths.iter().enumerate() {
@@ -475,8 +488,17 @@ impl<'a> Renderer<'a> {
             }
             let line = source::unwrapped(cells.next().unwrap_or_default());
             let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
+            let spare = w.saturating_sub(used);
+            let before = match aligned.get(i) {
+                Some(Alignment::Right) => spare,
+                Some(Alignment::Center) => spare / 2,
+                _ => 0,
+            };
+            if before > 0 {
+                spans.push(source::blank(before));
+            }
             spans.extend(line.spans);
-            spans.push(source::blank(w.saturating_sub(used)));
+            spans.push(source::blank(spare - before));
         }
         self.emit_unwrapped(spans, src);
     }

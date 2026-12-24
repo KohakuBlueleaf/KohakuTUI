@@ -6,7 +6,8 @@ use ratatui::text::Span;
 
 use super::source::{self, Row};
 use super::{
-    display_width, highlight, plain, render_markdown, wrap_spans, wrap_text, MdLine, MdStream,
+    display_width, highlight, plain, render_markdown, wrap_code, wrap_spans, wrap_text, MdLine,
+    MdStream,
 };
 
 const REPLY: &str = "# Plan\n\nHere is the plan for **the refactor**, step by step:\n\n\
@@ -193,6 +194,47 @@ fn a_table_too_wide_wraps_its_cells_and_loses_nothing() {
     // narrower than the words: they break, still whole and side by side
     let narrow = rows("| abcdefgh | ijklmnop |\n| --- | --- |\n", 13);
     assert_eq!(narrow[..2], ["abcde │ ijklm", "fgh   │ nop"]);
+}
+
+#[test]
+fn the_cells_of_a_table_stand_where_its_rule_says() {
+    let src =
+        "| Tide | m | when |\n| :-- | --: | :-: |\n| 高潮 | 12.5 | a |\n| low | 3 | night |\n";
+    let out: Vec<_> = render_markdown(src, 40).into_iter().collect();
+    let rows: Vec<String> = texts(&out).iter().map(|l| l.trim_end().into()).collect();
+    assert_eq!(
+        rows,
+        [
+            "Tide │    m │ when",
+            "─────┼──────┼──────",
+            "高潮 │ 12.5 │   a",
+            "low  │    3 │ night",
+        ]
+    );
+    // what stands before a cell is not part of it
+    assert_eq!(source::text(&[Row::read(&out[3].line)], 0, usize::MAX), "low\t3\tnight");
+}
+
+#[test]
+fn a_wrapped_line_of_code_goes_on_past_its_own_indentation() {
+    let rows = |line: &str, width| -> Vec<String> {
+        let rows = wrap_code(&[Span::raw(line)], width);
+        rows.iter().map(plain).collect()
+    };
+    assert_eq!(rows("    a = one(two, three)", 16), ["    a = one(two,", "      three)"]);
+    assert_eq!(rows("+  keep this one", 12), ["+  keep this", "     one"]);
+    assert_eq!(rows("short", 12), ["short"]);
+    // deep in a narrow place half of the width is left
+    assert_eq!(rows("      ab cd ef", 8)[1..], ["    cd", "    ef"]);
+    let long = "\t\tif a.very_long_name_that_breaks(everywhere) {  // 五六七八九十 end";
+    for width in 9..60 {
+        let rows = wrap_code(&[Span::raw(long)], width);
+        assert!(rows.iter().all(|r| display_width(&plain(r)) <= width), "{width}");
+        let read: Vec<Row> = rows.iter().map(Row::read).collect();
+        assert_eq!(source::text(&read, 0, usize::MAX), long, "at width {width}");
+    }
+    let fenced = texts(&render_markdown("```\n  let a = one two\n```\n", 16));
+    assert_eq!(fenced, ["    let a = one", "      two"]);
 }
 
 #[test]

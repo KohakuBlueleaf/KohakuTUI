@@ -10,7 +10,9 @@ use super::{Component, Ctx, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
 use crate::text::words::fill;
-use crate::text::{display_width, highlight, link, source, theme, wrap_spans, wrap_text};
+use crate::text::{
+    display_width, highlight, link, source, theme, wrap_code, wrap_spans, wrap_text,
+};
 
 fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
     match data {
@@ -24,11 +26,13 @@ fn text_data(kind: &'static str, data: &Value) -> Result<String, WidgetError> {
 
 /// Wrapped text in one style; with `link`, the whole text is a link to that URL. `spans` are
 /// runs with a style each, drawn instead of `value`; `hang` indents the rows after the first.
+/// `code` wraps every line as one of code or of a diff: its later rows keep its indentation.
 #[derive(Debug, Default)]
 pub struct Text {
     value: String,
     spans: Vec<(Text, Option<String>)>,
     hang: usize,
+    code: bool,
     tone: String,
     bold: bool,
     dim: bool,
@@ -133,6 +137,7 @@ impl Component for Text {
         upd_bool(p, "italic", &mut self.italic, false);
         upd_opt_str(p, "link", &mut self.link);
         upd_usize(p, "hang", &mut self.hang, 0);
+        upd_bool(p, "code", &mut self.code, false);
         if let Some(v) = get(p, "spans") {
             self.spans.clear();
             for run in v.as_array().into_iter().flatten() {
@@ -158,6 +163,10 @@ impl Component for Text {
 
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
         let width = width as usize;
+        if self.code {
+            let lines = split_lines(self.runs());
+            return lines.iter().flat_map(|l| wrap_code(l, width)).collect();
+        }
         if self.spans.is_empty() && self.hang == 0 {
             return wrap_text(&self.shown(), self.style(), width);
         }
@@ -225,7 +234,7 @@ impl Component for Code {
             )));
         }
         for line in &src[skip..] {
-            for wrapped in wrap_spans(&highlight::code(line, self.lang.as_deref()), avail) {
+            for wrapped in wrap_code(&highlight::code(line, self.lang.as_deref()), avail) {
                 let mut spans = vec![Span::styled("│ ", source::decor(theme::muted()))];
                 spans.extend(wrapped.spans);
                 out.push(Line::from(spans));

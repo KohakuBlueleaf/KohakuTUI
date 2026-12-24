@@ -134,6 +134,30 @@ fn a_picker_selects_the_clicked_row_and_scrolls_with_the_wheel() {
 }
 
 #[test]
+fn a_picker_with_a_blank_placeholder_draws_its_filter_once_something_is_typed() {
+    let items = Value::Array(vec!["allow".into(), "deny".into()]);
+    let props = map(vec![
+        ("title", "Run?".into()),
+        ("items", items),
+        ("placeholder", " ".into()),
+    ]);
+    let mut p = build("picker", &props).unwrap();
+    let rows = |p: &dyn Component| -> Vec<String> {
+        let rows = texts(p, 30);
+        rows.iter().map(|r| r.trim_end().to_owned()).collect()
+    };
+    assert_eq!(rows(p.as_ref())[..3], ["Run?", "› allow", "  deny"]);
+    assert_eq!(p.cursor(30), None);
+    let mut out = Vec::new();
+    assert!(p.on_mouse(&click(2, 3, 30), &mut out));
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "deny".into() }]);
+
+    keys(p.as_mut(), &chars("d"));
+    assert_eq!(rows(p.as_ref())[..3], ["Run?", "› d", "› deny"]);
+    assert_eq!(p.cursor(30), Some((1, 3)));
+}
+
+#[test]
 fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
     let row = |label: &str, detail: &str, group: &str| {
         let mut item = vec![("label", label.into()), ("detail", detail.into())];
@@ -1019,6 +1043,13 @@ fn text_runs_keep_their_styles_and_later_rows_hang() {
 }
 
 #[test]
+fn text_of_code_keeps_its_indentation_line_by_line() {
+    let value = "+    one two six\n plain";
+    let t = build("text", &map(vec![("value", value.into()), ("code", true.into())])).unwrap();
+    assert_eq!(texts(t.as_ref(), 14), vec!["+    one two", "       six", " plain"]);
+}
+
+#[test]
 fn a_bar_stands_at_every_row_and_a_heading_before_its_rule() {
     let bar = build("frame", &map(vec![("bar", true.into()), ("title", "Take care".into())]));
     let bar = bar.unwrap();
@@ -1365,6 +1396,26 @@ fn composer_asks_for_completions_and_puts_the_chosen_one_in_place() {
     c.update(&props).unwrap();
     keys(c.as_mut(), &[key(KeyCode::Enter)]);
     assert_eq!(texts(c.as_ref(), 40)[0], "› see @src/main.rs ");
+}
+
+#[test]
+fn composer_says_which_list_esc_closed() {
+    let cmds = Value::Array(vec![map(vec![("name", "help".into())])]);
+    let triggers = Value::Array(vec!["@".into()]);
+    let props = map(vec![("triggers", triggers), ("commands", cmds)]);
+    let mut c = build("composer", &props).unwrap();
+    let dismissed = |which: &str| Emit::Change(map(vec![("dismissed", which.into())]));
+    keys(c.as_mut(), &chars("/he"));
+    assert_eq!(keys(c.as_mut(), &[key(KeyCode::Esc)]), vec![dismissed("commands")]);
+
+    keys(c.as_mut(), &[ctrl('u')]);
+    keys(c.as_mut(), &chars("@s"));
+    c.update(&map(vec![("suggestions", Value::Array(vec!["src/".into()]))]))
+        .unwrap();
+    assert_eq!(keys(c.as_mut(), &[key(KeyCode::Esc)]), vec![dismissed("suggestions")]);
+    assert_eq!(texts(c.as_ref(), 40), vec!["› @s"], "the text stays");
+    // nothing is listed any more: esc is not the input's
+    assert_eq!(keys(c.as_mut(), &[key(KeyCode::Esc)]), vec![]);
 }
 
 #[test]

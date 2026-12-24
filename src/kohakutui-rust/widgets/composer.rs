@@ -6,7 +6,9 @@
 //! * `triggers` (e.g. `["@"]`): a word starting with one asks the app for completions with a
 //!   `change` `{"complete": {"trigger", "query"}}`; the app answers with `suggestions`
 //!   (`[{label, value, detail}]`), shown in the popup; tab / enter puts the value in place of
-//!   the word (a value ending in `/` keeps completing, as a folder does).
+//!   the word (a value ending in `/` keeps completing, as a folder does). esc closes the popup,
+//!   this one or the one of the commands, and sends `change` `{"dismissed": "suggestions"}` or
+//!   `{"dismissed": "commands"}`.
 //! * ctrl+r: reverse search through the history (typing narrows, ctrl+r goes older, enter or
 //!   → takes the match, esc goes back to what was typed).
 //! * `fold_paste` (lines): a longer paste shows as `[Pasted text #n +L lines]`; submit sends the
@@ -32,7 +34,7 @@ use super::picker::fuzzy_score;
 use super::props::{upd_bool, upd_opt_str, upd_strings, upd_usize};
 use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, WidgetError};
-use crate::proto::value::{display, get, str_of};
+use crate::proto::value::{display, get, map, str_of};
 use crate::proto::Value;
 use crate::text::words::{fill, word};
 use crate::text::{display_width, source, theme};
@@ -437,7 +439,14 @@ impl Composer {
                     self.history_next();
                 }
             }
-            KeyCode::Esc if popup => self.popup_hidden = true,
+            KeyCode::Esc if popup => {
+                let which = match self.popup() {
+                    Popup::Commands(_) => "commands",
+                    _ => "suggestions",
+                };
+                self.popup_hidden = true;
+                out.push(Emit::Change(map(vec![("dismissed", which.into())])));
+            }
             KeyCode::Backspace => self.backspace(out),
             KeyCode::Delete => {
                 self.editor.delete();

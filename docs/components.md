@@ -114,10 +114,12 @@ Wrapped text in one style. `value`, `tone`, `bold`, `dim`, `italic`; `append` ad
 
 `spans` gives runs with a style each, drawn instead of `value`: strings, or `{"text", "tone",
 "bold", "italic", "dim", "link", "background"}`. `hang` indents every row after the first, so a
-long entry stays clear of its mark:
+long entry stays clear of its mark. `code=True` wraps every line as one of code or of a diff:
+its later rows stand a little further in than the line itself.
 
 ```python
 Text(spans=[{"text": "✓ ", "tone": "ok"}, "Create the branch", {"text": "  main", "tone": "muted"}], hang=2)
+Text("+    total = sum(prices)", tone="ok", code=True)
 Text(spans=[{"text": " live ", "tone": "ok", "background": "raised"}])
 ```
 
@@ -130,7 +132,8 @@ Markdown with headings, lists, tables, code blocks, quotes and inline styles. `s
 with `streaming=True`, `append` streams source in and only finished blocks are laid out as
 final. `[name](url)` shows `name` as a hyperlink, and bare `http(s)://` URLs in prose are
 links too (not in code). The cells of a table wrap when it is wider than the terminal,
-and its rows then stand apart.
+and its rows then stand apart; `:--:` and `---:` set the text of a column in its middle or at its
+right. A line of code that wraps goes on a little further in than it starts.
 
 ### Links
 
@@ -252,12 +255,16 @@ The input box: multi-line editing, history (↑↓), a `/` command popup, paste 
 | `commands` | `[{"name", "desc"}]` for the `/` popup |
 | `history` | previous entries |
 | `rich_submit` | submit `{"text", "now"}`: `now` is true for ctrl+enter or ctrl+s |
+| `triggers` | `["@"]`: a word starting with one sends `change` `{"complete": {"trigger", "query"}}` |
+| `suggestions` | the answer to it, `[{"label", "value", "detail"}]`, listed under the text |
 | `value` | set the text (and leave the history: ↑ starts at the newest entry again) |
 | `title`, `title_right` | text in the box's top edge, at its left and right; the right one is left out where both do not fit |
 
 ![A boxed input with a status line under it, and with both in its border](images/components/composer.png)
 
-Keys: enter submits; shift+enter, alt+enter, ctrl+j or `\` before enter insert a newline.
+Keys: enter submits; shift+enter, alt+enter, ctrl+j or `\` before enter insert a newline. In a
+list under the text ↑↓ move, tab or enter takes the entry, and esc closes it and sends `change`
+`{"dismissed": "suggestions"}`, or `"commands"` for the list of the commands.
 
 ### `Button`
 

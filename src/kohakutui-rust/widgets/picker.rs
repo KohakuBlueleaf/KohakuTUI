@@ -11,6 +11,9 @@
 //! that does not fit in full, wrapped below its row; the list keeps the room for the longest,
 //! so moving through it does not change the height.
 //!
+//! A blank `placeholder` is for a list too short to filter: the filter's row is there only once
+//! something is typed.
+//!
 //! With `multi`, rows carry ☐/☑: space ticks the highlighted one, enter answers every ticked
 //! value in item order (the highlighted one when none is ticked); an item may start `checked`.
 //!
@@ -197,6 +200,15 @@ fn category_of(item: &Item) -> &str {
 }
 
 impl Picker {
+    /// Whether the row of the filter is drawn.
+    fn filter_shown(&self) -> bool {
+        let blank = self
+            .placeholder
+            .as_ref()
+            .is_some_and(|p| p.trim().is_empty());
+        !blank || !self.filter.is_empty()
+    }
+
     /// Indices of matching items, best first.
     fn filtered(&self) -> Vec<usize> {
         let q = self.filter.text();
@@ -675,16 +687,17 @@ impl Component for Picker {
             out.push(Line::from(Span::styled(self.title.clone(), theme::bold())));
         }
 
-        let mut filter = vec![Span::styled("› ", theme::accent())];
-        let room = width.saturating_sub(2);
-        if self.filter.is_empty() {
-            let ph = self.placeholder.clone();
-            let ph = ph.unwrap_or_else(|| word("type to filter"));
-            filter.push(Span::styled(truncate(&ph, room), theme::muted()));
-        } else {
-            filter.push(Span::raw(truncate(self.filter.text(), room)));
+        if self.filter_shown() {
+            let room = width.saturating_sub(2);
+            let text = if self.filter.is_empty() {
+                let ph = self.placeholder.clone();
+                let ph = ph.unwrap_or_else(|| word("type to filter"));
+                Span::styled(truncate(&ph, room), theme::muted())
+            } else {
+                Span::raw(truncate(self.filter.text(), room))
+            };
+            out.push(Line::from(vec![Span::styled("› ", theme::accent()), text]));
         }
-        out.push(Line::from(filter));
 
         let view = self.view();
         let (start, end) = self.window(view.len());
@@ -893,7 +906,7 @@ impl Component for Picker {
                 let (start, _) = self.window(count);
                 let list_w = self.list_width(m.width as usize);
                 let rows = self.rows(&view, list_w);
-                let top = usize::from(!self.title.is_empty()) + 1;
+                let top = usize::from(!self.title.is_empty()) + usize::from(self.filter_shown());
                 let Some(row) = (m.row as usize).checked_sub(top) else {
                     return false;
                 };
@@ -937,6 +950,9 @@ impl Component for Picker {
     }
 
     fn cursor(&self, _width: u16) -> Option<(u16, u16)> {
+        if !self.filter_shown() {
+            return None;
+        }
         let row = u16::from(!self.title.is_empty());
         let col = display_width(&self.filter.text()[..self.filter.cursor()]) as u16;
         Some((row, 2 + col))

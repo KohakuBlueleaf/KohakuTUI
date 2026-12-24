@@ -14,7 +14,7 @@ mod wrap;
 
 pub use markdown::render as render_markdown;
 pub use stream::MdStream;
-pub use wrap::{clip, display_width, plain, wrap_spans, wrap_text};
+pub use wrap::{clip, display_width, plain, wrap_code, wrap_spans, wrap_text};
 
 use ratatui::text::Line;
 

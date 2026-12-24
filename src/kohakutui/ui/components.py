@@ -69,7 +69,8 @@ class Text(Component):
     hyperlink to that URL (http, https, mailto or file).
 
     ``spans`` are drawn instead of ``value``: strings, or ``{"text", "tone", "bold", "italic",
-    "dim", "link", "background"}``. ``hang`` indents every row after the first.
+    "dim", "link", "background"}``. ``hang`` indents every row after the first; ``code=True``
+    wraps every line as one of code or of a diff, its later rows further in than the line.
     """
 
     kind: ClassVar[str] = "text"
@@ -81,6 +82,7 @@ class Text(Component):
     link: str | None = None
     spans: list[Any] | None = None
     hang: int | None = None
+    code: bool | None = None
 
 
 @dataclass
@@ -326,7 +328,8 @@ class Composer(Component):
 
     * ``triggers`` (``["@"]``): a word starting with one emits ``{"complete": {"trigger",
       "query"}}``; answer by updating ``suggestions`` (``[{"label", "value", "detail"}]``).
-      Tab / enter puts the value in place; a value ending in ``/`` keeps completing.
+      Tab / enter puts the value in place; a value ending in ``/`` keeps completing. Esc
+      closes the popup and emits ``{"dismissed": "suggestions"}`` (``"commands"`` for theirs).
     * ``fold_paste``: a paste over this many lines shows as ``[Pasted text #n +L lines]``;
       ``submit`` carries the whole text.
     * ``modes`` (``[{"prefix": "!", "label": "shell"}]``): text starting with a prefix colours

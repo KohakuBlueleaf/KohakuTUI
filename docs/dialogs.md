@@ -74,7 +74,7 @@ A fuzzy-filtered list.
 | Prop | Meaning |
 | ---- | ------- |
 | `items` | strings, or `{"label", "value", "detail", "group", "current", "available", "checked", "choices", "chosen"}` |
-| `title`, `placeholder` | heading and filter hint |
+| `title`, `placeholder` | heading and filter hint; a blank hint, for a list of a few items, leaves the filter's row out until something is typed |
 | `max_visible` | rows shown at once |
 | `sidebar` | `group`s become a section column on the left (a tab row when narrow) |
 | `section` | open on this section |

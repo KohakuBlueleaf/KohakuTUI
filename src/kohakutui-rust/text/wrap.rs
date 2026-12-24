@@ -159,10 +159,35 @@ impl Builder {
 /// Wraps one logical line of spans to `width` columns, each row but the last marked as going on
 /// (`source::wrapped`). An empty input gives one empty line.
 pub fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
-    let width = width.max(1);
+    wrap_to(&source::expand_tabs(spans), width, width)
+}
+
+/// Columns a line of code is indented by before a row it goes on in, past its own indentation.
+const GOES_ON: usize = 2;
+
+/// Wraps a line of code: the rows after the first stand a little further in than the line itself.
+/// The sign of a diff's line counts as indentation; deep indentation leaves half of the width.
+pub fn wrap_code(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
+    let spans = source::expand_tabs(spans);
+    let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+    let code = text.strip_prefix(['+', '-']).unwrap_or(&text).trim_start();
+    let own = display_width(&text[..text.len() - code.len()]);
+    let indent = (own + GOES_ON).min(width / 2);
+
+    let mut rows = wrap_to(&spans, width, width - indent);
+    for row in rows.iter_mut().skip(1) {
+        row.spans.insert(0, source::blank(indent));
+    }
+    rows
+}
+
+/// Wraps one line to `first` columns in its first row and `rest` in the others.
+fn wrap_to(spans: &[Span<'_>], first: usize, rest: usize) -> Vec<Line<'static>> {
+    let (first, rest) = (first.max(1), rest.max(1));
     let mut b = Builder::default();
     let mut started = false;
-    for atom in atoms(&source::expand_tabs(spans)) {
+    for atom in atoms(spans) {
+        let width = if b.lines.is_empty() { first } else { rest };
         if atom.space {
             if b.width + atom.width <= width {
                 b.push_atom(&atom);
@@ -174,7 +199,7 @@ pub fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
         }
         if b.width + atom.width <= width {
             b.push_atom(&atom);
-        } else if atom.width <= width {
+        } else if atom.width <= rest {
             b.break_line(&[]);
             b.push_atom(&atom);
         } else {
@@ -184,6 +209,7 @@ pub fn wrap_spans(spans: &[Span<'_>], width: usize) -> Vec<Line<'static>> {
                 .flat_map(|(text, style)| text.graphemes(true).map(|g| (g, *style)))
                 .peekable();
             while let Some((g, style)) = graphemes.next() {
+                let width = if b.lines.is_empty() { first } else { rest };
                 let w = display_width(g);
                 // with the punctuation that closes it, if any
                 let held = graphemes.peek().filter(|(g, _)| CLOSING.contains(g));
