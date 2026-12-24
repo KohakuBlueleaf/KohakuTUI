@@ -33,6 +33,8 @@ pub struct Toast {
     pub until: Instant,
     /// About a copy: the next one takes its place.
     pub copied: bool,
+    /// What it is about, for the next notice about the same.
+    pub key: Option<String>,
 }
 
 /// The top line of a scrolled-up full-screen view: `offset` lines into top-level `node`, while
@@ -303,6 +305,15 @@ impl ViewState {
         let next = m.held().next();
         if next != self.offered.map(|(id, _)| id) {
             self.offered = next.map(|id| (id, now));
+        }
+    }
+
+    /// Shows a toast below the others, or in the place of the one with its key.
+    pub fn notify(&mut self, toast: Toast) {
+        let same = |t: &&mut Toast| t.key.is_some() && t.key == toast.key;
+        match self.toasts.iter_mut().find(same) {
+            Some(shown) => *shown = toast,
+            None => self.toasts.push(toast),
         }
     }
 

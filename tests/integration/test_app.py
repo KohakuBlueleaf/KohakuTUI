@@ -98,6 +98,17 @@ class TestApp:
         assert "sealed" in errors[0].message
         assert "no node" in errors[1].message
 
+    def test_a_notice_replaces_the_one_about_the_same(self, app: App):
+        def notices() -> list[str]:
+            return [line for line in app.screen() if line[:2] in ("! ", "✓ ", "ℹ ")]
+
+        app.notify("lost", "warn", 60, key="link")
+        app.notify("saved", ttl=60)
+        until(app, lambda: notices() == ["! lost", "ℹ saved"])
+        app.notify("back", "success", 60, key="link")
+        app.notify("saved", ttl=60)
+        until(app, lambda: notices() == ["✓ back", "ℹ saved", "ℹ saved"])
+
     def test_data_components_render_values(self, app: App):
         progress = app.live.add(Progress(total=10, label="epoch"))
         spark = app.live.add(Sparkline(label="loss", digits=2))

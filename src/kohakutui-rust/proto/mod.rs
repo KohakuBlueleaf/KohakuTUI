@@ -82,6 +82,8 @@ pub enum Op {
         text: String,
         level: Level,
         ttl_ms: u32,
+        /// A shown notice with the same key gives this one its place.
+        key: Option<String>,
     },
     Bell,
     /// Sets the terminal window's title (OSC 0); an empty text gives it back to the shell.

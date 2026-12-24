@@ -113,6 +113,10 @@ On every frame Rust lays the regions out for the current mode:
 - **Full screen:** the transcript as a scrollable pane (following the end until you scroll up;
   ctrl+end jumps back), an optional panels pane, the live and bottom regions.
 
+`app.notify(text, level, ttl)` shows a toast: one line above the bottom region for `ttl`
+seconds. With a `key`, it takes the place of a toast with the same key that is still shown:
+`app.notify("reconnected", "success", key="link")` replaces the "connection lost" before it.
+
 Sealed cells are cached per width, so a long transcript costs nothing to redraw.
 
 ## Widgets
