@@ -683,7 +683,7 @@ impl Engine {
         }
         let (clipboard, tx) = (self.clipboard.clone(), self.copied_tx.clone());
         std::thread::spawn(move || {
-            let to = clipboard.put(&text);
+            let to = clipboard.put(&text, selected);
             let _ = tx.send(Copied { text, to, selected });
         });
     }

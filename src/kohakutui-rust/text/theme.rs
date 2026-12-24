@@ -80,12 +80,17 @@ pub fn set_current(theme: Theme) {
 
 /// Whether the terminal advertises 24-bit colour (or is a host known to support it).
 pub fn detect_truecolor() -> bool {
+    let set = |name| std::env::var_os(name).is_some();
+    // GNU screen hands its terminal's variables on, and reads the numbers as other codes
+    if set("STY") && !set("TMUX") {
+        return false;
+    }
     let colorterm = std::env::var("COLORTERM")
         .unwrap_or_default()
         .to_lowercase();
     colorterm.contains("truecolor")
         || colorterm.contains("24bit")
-        || std::env::var_os("WT_SESSION").is_some()
+        || set("WT_SESSION")
         || std::env::var("TERM_PROGRAM")
             .is_ok_and(|p| matches!(p.as_str(), "vscode" | "iTerm.app" | "WezTerm" | "ghostty"))
 }

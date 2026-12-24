@@ -31,6 +31,8 @@ pub struct Clipboard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Tool {
     argv: &'static [&'static str],
+    /// The same for the selection a middle click pastes, where there is one.
+    primary: Option<&'static [&'static str]>,
     /// It belongs to Windows, where lines end in CRLF.
     windows: bool,
 }
@@ -47,7 +49,7 @@ const POWERSHELL: &[&str] = &[
 ];
 
 const fn tool(argv: &'static [&'static str]) -> Tool {
-    Tool { argv, windows: false }
+    Tool { argv, primary: None, windows: false }
 }
 
 /// The clipboard commands of this system, given which variables are set.
@@ -60,14 +62,20 @@ fn tools(set: &impl Fn(&str) -> bool) -> Vec<Tool> {
     }
     let mut out = Vec::new();
     if set("WSL_DISTRO_NAME") || set("WSL_INTEROP") {
-        out.push(Tool { argv: POWERSHELL, windows: true });
+        out.push(Tool { argv: POWERSHELL, primary: None, windows: true });
     }
     if set("WAYLAND_DISPLAY") {
-        out.push(tool(&["wl-copy"]));
+        out.push(Tool { primary: Some(&["wl-copy", "--primary"]), ..tool(&["wl-copy"]) });
     }
     if set("DISPLAY") {
-        out.push(tool(&["xclip", "-selection", "clipboard"]));
-        out.push(tool(&["xsel", "--clipboard", "--input"]));
+        out.push(Tool {
+            primary: Some(&["xclip", "-selection", "primary"]),
+            ..tool(&["xclip", "-selection", "clipboard"])
+        });
+        out.push(Tool {
+            primary: Some(&["xsel", "--primary", "--input"]),
+            ..tool(&["xsel", "--clipboard", "--input"])
+        });
     }
     if set("TERMUX_VERSION") {
         out.push(tool(&["termux-clipboard-set"]));
@@ -100,13 +108,14 @@ impl Clipboard {
     }
 
     /// Copies `text` without the terminal; None when it has to be asked (`ask`). Blocks for as
-    /// long as another program holds the clipboard or a tool takes, up to a few seconds.
-    pub fn put(&self, text: &str) -> Option<CopyTo> {
+    /// long as another program holds the clipboard or a tool takes, up to a few seconds. Text
+    /// the user `selected` can be pasted by a middle click too.
+    pub fn put(&self, text: &str, selected: bool) -> Option<CopyTo> {
         // tmux also when the system clipboard took it: the session may be watched from elsewhere
         let tmux = self.tmux
             && (feed(&["tmux", "load-buffer", "-w", "-"], text.as_bytes())
                 || feed(&["tmux", "load-buffer", "-"], text.as_bytes()));
-        if self.native && (put_system(text) || self.tools.iter().any(|t| t.run(text))) {
+        if self.native && (put_system(text) || self.tools.iter().any(|t| t.run(text, selected))) {
             return Some(CopyTo::Clipboard);
         }
         tmux.then_some(CopyTo::Tmux)
@@ -126,12 +135,15 @@ impl Clipboard {
 }
 
 impl Tool {
-    fn run(&self, text: &str) -> bool {
+    fn run(&self, text: &str, selected: bool) -> bool {
         if self.windows {
-            feed(self.argv, crlf(text).as_bytes())
-        } else {
-            feed(self.argv, text.as_bytes())
+            return feed(self.argv, crlf(text).as_bytes());
         }
+        let done = feed(self.argv, text.as_bytes());
+        if let Some(primary) = self.primary.filter(|_| done && selected) {
+            feed(primary, text.as_bytes());
+        }
+        done
     }
 }
 
@@ -288,7 +300,7 @@ mod clipboard_tests {
     fn a_remote_session_only_asks_the_terminal() {
         let c = Clipboard::from_env("", &env(&["SSH_CONNECTION", "DISPLAY", "WAYLAND_DISPLAY"]));
         assert_eq!(c, Clipboard::default());
-        assert_eq!(c.put("x"), None, "nothing here can know it was copied");
+        assert_eq!(c.put("x", true), None, "nothing here can know it was copied");
         assert_eq!(c.ask("foo"), b"\x1b]52;c;Zm9v\x07");
         assert!(Clipboard::from_env("native", &env(&["SSH_TTY"])).native);
         assert_eq!(Clipboard::from_env("osc52", &env(&["TMUX"])), Clipboard::default());

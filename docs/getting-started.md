@@ -88,6 +88,8 @@ that starts on a button or header presses nothing.
 | tmux | a tmux buffer (`prefix ]` pastes it), sent on to the terminal; on your own machine the system clipboard too | `copied … to tmux` when that is all |
 | SSH, or no clipboard tool | the terminal (OSC 52), which never answers | `sent N characters to the terminal's clipboard` |
 
+On X11 and Wayland, text selected with the mouse can be pasted with a middle click too.
+
 If a terminal ignores OSC 52 (macOS Terminal.app does; iTerm2 asks for a setting), `shift+drag`
 makes most terminals select text themselves; iTerm2 uses `option+drag`, Terminal.app `fn+drag`.
 `KOHAKUTUI_CLIPBOARD=osc52` always asks the terminal; `native` uses the system clipboard over SSH
