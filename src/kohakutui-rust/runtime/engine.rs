@@ -790,9 +790,15 @@ fn send_sigint() {}
 /// Stops the whole job, as ctrl+z does in a shell; returns when it goes on.
 #[cfg(unix)]
 fn stop_job() {
-    // SAFETY: kill(0, SIGTSTP) only sends a signal to our own process group
+    // the others of the job first, then this process by a signal to this thread, which does not
+    // run on before the stop; a signal to the process may reach another thread
+    // SAFETY: signals to our own process group, and the handler that was there is put back
     unsafe {
+        let before = libc::signal(libc::SIGTSTP, libc::SIG_IGN);
         libc::kill(0, libc::SIGTSTP);
+        libc::signal(libc::SIGTSTP, libc::SIG_DFL);
+        libc::raise(libc::SIGTSTP);
+        libc::signal(libc::SIGTSTP, before);
     }
 }
 

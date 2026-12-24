@@ -1579,6 +1579,15 @@ fn composer_modes_chips_detach_and_the_editor_hook() {
     );
     let out = keys(c.as_mut(), &[key(KeyCode::Left)]);
     assert!(out.is_empty(), "a move is not a change: {out:?}");
+
+    // enter with nothing written is heard of only when asked for
+    c.update(&map(vec![("value", "".into()), ("attachments", Value::Array(vec![]))]))
+        .unwrap();
+    let enter = [key(KeyCode::Enter)];
+    assert!(keys(c.as_mut(), &enter).is_empty());
+    c.update(&map(vec![("report_enter", true.into())])).unwrap();
+    let empty = map(vec![("enter", "empty".into())]);
+    assert_eq!(keys(c.as_mut(), &enter), vec![Emit::Change(empty)]);
 }
 
 #[test]
@@ -1810,7 +1819,8 @@ fn a_value_the_app_sets_leaves_the_composers_history() {
     let mut c = build("composer", &map(vec![("history", history)])).unwrap();
     keys(c.as_mut(), &[key(KeyCode::Up), key(KeyCode::Up)]);
     assert_eq!(texts(c.as_ref(), 20), ["› one"]);
-    c.update(&map(vec![("value", "".into())])).unwrap();
+    c.update(&map(vec![("value", "".into()), ("attachments", Value::Array(vec![]))]))
+        .unwrap();
     // ↓ has nowhere to go, and ↑ starts at the newest again
     assert!(!c.on_input(&pressed(KeyCode::Down), &mut Vec::new()));
     keys(c.as_mut(), &[key(KeyCode::Up)]);

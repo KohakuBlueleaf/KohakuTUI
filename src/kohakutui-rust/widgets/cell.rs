@@ -93,6 +93,9 @@ impl Cell {
     /// The icon span for the header, or for the first line when there is no title.
     pub fn icon_span(&self, ctx: &Ctx) -> Option<Span<'static>> {
         if let Some(icon) = &self.icon {
+            if icon.is_empty() {
+                return None;
+            }
             return Some(Span::styled(icon.clone(), theme::accent()));
         }
         match self.status.as_str() {
@@ -126,7 +129,13 @@ impl Cell {
 
     /// Title row: icon, bold title, status note, and the fold marker when `fold` is given
     /// (true: folded). None without a title.
-    pub fn header(&self, width: u16, ctx: &Ctx, fold: Option<bool>) -> Vec<Line<'static>> {
+    pub fn header(
+        &self,
+        width: u16,
+        ctx: &Ctx,
+        fold: Option<bool>,
+        hint: bool,
+    ) -> Vec<Line<'static>> {
         let Some(title) = &self.title else {
             return Vec::new();
         };
@@ -156,7 +165,15 @@ impl Cell {
         if let Some(folded) = fold {
             spans.push(Span::styled(fold_marker(folded), source::decor(theme::muted())));
         }
+        if fold == Some(true) && self.unsaid() && hint {
+            push_key_hint(&mut spans, width);
+        }
         wrap_spans(&spans, width as usize)
+    }
+
+    /// Whether the folded cell is its header alone: its `summary` is empty.
+    fn unsaid(&self) -> bool {
+        self.summary.as_deref() == Some("")
     }
 
     /// The hint for navigation on this cell: "c copy · e edit".
@@ -198,8 +215,11 @@ impl Cell {
     }
 
     /// The folded cell's line under its header; with `hint` it says how to open the cell, where
-    /// there is room.
+    /// there is room. None for an empty `summary`.
     pub fn summary_lines(&self, width: u16, sealed: bool, hint: bool) -> Vec<Line<'static>> {
+        if self.unsaid() {
+            return Vec::new();
+        }
         let text = match (&self.summary, &self.trailer) {
             (Some(s), _) => s.clone(),
             (None, Some(t)) if sealed => t.clone(),
@@ -210,13 +230,8 @@ impl Cell {
             Span::styled("  ⎿  ", source::decor(theme::muted())),
             Span::raw(text),
         ];
-        let key = Span::styled(
-            format!("  {}", word("(ctrl+o to expand)")),
-            source::decor(theme::muted()),
-        );
-        let used: usize = spans.iter().map(Span::width).sum();
-        if hint && used + key.width() <= width as usize {
-            spans.push(key);
+        if hint {
+            push_key_hint(&mut spans, width);
         }
         wrap_spans(&spans, width as usize)
     }
@@ -226,6 +241,16 @@ impl Cell {
             Role::Error => theme::danger(),
             _ => Style::default(),
         }
+    }
+}
+
+/// Says after `spans` how to open a folded cell, where there is room.
+fn push_key_hint(spans: &mut Vec<Span<'static>>, width: u16) {
+    let key =
+        Span::styled(format!("  {}", word("(ctrl+o to expand)")), source::decor(theme::muted()));
+    let used: usize = spans.iter().map(Span::width).sum();
+    if used + key.width() <= width as usize {
+        spans.push(key);
     }
 }
 
@@ -268,7 +293,7 @@ impl Component for Cell {
     }
 
     fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
-        self.header(width, ctx, None)
+        self.header(width, ctx, None, false)
     }
 
     fn container(&self) -> bool {

@@ -226,25 +226,32 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
     upper.extend(live);
     let mut toasts = held_lines(m, vs, width, ctx, max_h / 3);
     toasts.extend(toast_lines(vs, width));
+    let mut told = 0;
     if !toasts.is_empty() {
         upper.push(Line::default());
+        told = (toasts.len() + 1).min(max_h / 3);
     }
     upper.extend(toasts);
 
     // the overlay sits between the transcript and the bottom region and outranks the transcript;
     // a docked one takes the bottom region's place instead
     let docked = docked_overlay(m);
-    let (mut overlay, mut overlay_cursor) = match m.top_overlay() {
-        Some(top) if docked.is_none() => framed(m, top, width, ctx, target == Some(top)),
-        _ => (Vec::new(), None),
-    };
     let (mut bottom, mut bottom_cursor) = match docked {
-        // its frame and the gap above it take three rows
+        // its frame and the gap above it take three rows, and what is told stays in sight
         Some(top) => {
-            let ctx = &ctx.within(max_h.saturating_sub(3));
+            let ctx = &ctx.within(max_h.saturating_sub(3 + told));
             framed(m, top, width, ctx, target == Some(top))
         }
         None => region(m, BOTTOM, width, ctx, target),
+    };
+    let (mut overlay, mut overlay_cursor) = match m.top_overlay() {
+        // its frame takes two rows, and the bottom region has a gap above it
+        Some(top) if docked.is_none() => {
+            let taken = bottom.len() + usize::from(!bottom.is_empty()) + 2 + told;
+            let ctx = &ctx.within(max_h.saturating_sub(taken));
+            framed(m, top, width, ctx, target == Some(top))
+        }
+        _ => (Vec::new(), None),
     };
     if overlay_cursor.is_some() {
         bottom_cursor = None;

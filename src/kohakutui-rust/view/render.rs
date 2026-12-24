@@ -407,8 +407,9 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
         return batch_parts(m, id, cell, width, ctx);
     }
     if cell.folded(ctx, m.is_open(id)) {
-        let mut prefix = cell.header(width, ctx, Some(true));
-        prefix.extend(cell.summary_lines(width, node.sealed, ctx.hint == Some(id)));
+        let hint = ctx.hint == Some(id);
+        let mut prefix = cell.header(width, ctx, Some(true), hint);
+        prefix.extend(cell.summary_lines(width, node.sealed, hint));
         return CellParts { prefix, ..CellParts::default() };
     }
 
@@ -423,7 +424,7 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
         .filter(|c| cell.stream_flush && m.comp_as::<Markdown>(*c).is_some())
         .filter(|c| m.node(*c).is_some_and(|n| !n.hidden));
 
-    let mut prefix = cell.header(width, ctx, cell.foldable().then_some(false));
+    let mut prefix = cell.header(width, ctx, cell.foldable().then_some(false), false);
     let mut heads = Vec::new();
     let mut scrolls = Vec::new();
     for child in m.shown(id).filter(|c| Some(*c) != body_id) {

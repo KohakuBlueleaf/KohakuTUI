@@ -65,7 +65,7 @@ One transcript entry: an icon by role, an optional title row, children indented 
 | `icon` | overrides the role's icon |
 | `tone` | colour of the icon and title |
 | `trailer` | a muted line printed when the cell seals, such as a duration |
-| `collapsed`, `summary` | fold to the header and `summary` until opened (ctrl+o, click, keyboard) |
+| `collapsed`, `summary` | fold to the header and `summary` until opened (ctrl+o, click, keyboard); an empty `summary` leaves the header alone |
 | `stream_flush` | let a streaming `Markdown` last child reach scrollback line by line before sealing |
 | `batch` | group child cells: invisible below `batch` children, from there one "N `title`" header ("N items" untitled) with the names of its members, or with its `summary` in place of the names |
 
@@ -257,6 +257,7 @@ The input box: multi-line editing, history (↑↓), a `/` command popup, paste 
 | `rich_submit` | submit `{"text", "now"}`: `now` is true for ctrl+enter or ctrl+s |
 | `triggers` | `["@"]`: a word starting with one sends `change` `{"complete": {"trigger", "query"}}` |
 | `suggestions` | the answer to it, `[{"label", "value", "detail"}]`, listed under the text |
+| `report_enter` | enter with nothing written, which submits nothing, sends `change` `{"enter": "empty"}` |
 | `value` | set the text (and leave the history: ↑ starts at the newest entry again) |
 | `title`, `title_right` | text in the box's top edge, at its left and right; the right one is left out where both do not fit |
 

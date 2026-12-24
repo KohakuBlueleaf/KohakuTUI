@@ -272,7 +272,8 @@ class Cell(Component):
     ``stream_flush=True`` lets a streaming ``Markdown`` last child reach scrollback line by line
     before the cell seals. ``trailer`` is printed under the cell when it seals. A titled cell
     with ``collapsed=True`` folds to its header and a ``summary`` line; ctrl+o, a click or
-    keyboard navigation (ctrl+↑) in full screen opens it.
+    keyboard navigation (ctrl+↑) in full screen opens it. ``summary=""`` leaves the line out, and
+    ``icon=""`` the icon.
 
     ``batch=n`` makes the cell a group of child cells: invisible below n children, from n on one
     folded header with the count, member names and status counts, opening to the members. The
@@ -338,6 +339,7 @@ class Composer(Component):
       ``{"detach": index}`` for the last one.
     * ``report_draft``: ``{"draft": text}`` whenever the text changes (not for a ``value``
       set by the app), to keep a draft per conversation.
+    * ``report_enter``: ``{"enter": "empty"}`` for enter with nothing written.
     * ctrl+g emits ``{"edit": text}``: open it in an editor (``App.edit_text``) and set
       ``value`` to the result.
     """
@@ -353,6 +355,7 @@ class Composer(Component):
     suggestions: list[Any] | None = None
     fold_paste: int | None = None
     report_draft: bool | None = None
+    report_enter: bool | None = None
     modes: list[dict] | None = None
     attachments: list[str] | None = None
     title: str | None = None

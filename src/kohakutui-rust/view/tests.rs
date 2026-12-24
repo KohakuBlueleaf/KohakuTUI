@@ -217,6 +217,16 @@ fn a_folded_cell_shows_one_summary_line_until_opened() {
 
     let flushed = texts(&take_flushable(&mut m, 60, &c, None));
     assert_eq!(flushed, hinting, "scrollback gets the folded form");
+
+    let bare = map(vec![
+        ("title", "9 more lines".into()),
+        ("collapsed", true.into()),
+        ("summary", "".into()),
+        ("icon", "".into()),
+    ]);
+    create(&mut m, 30, "cell", TRANSCRIPT, bare);
+    let alone = texts(&cell_parts(&m, 30, 60, &c.hinting(Some(30))).all());
+    assert_eq!(alone, vec!["9 more lines  ▸  (ctrl+o to expand)"]);
 }
 
 #[test]
@@ -455,10 +465,11 @@ fn a_docked_dialog_takes_the_input_box_place_and_keeps_every_key() {
 /// A list with groups, docked, on a screen too low for the entries it may show at once.
 #[test]
 fn a_docked_list_shows_what_fits_and_keeps_the_chosen_entry_and_its_frame() {
-    for (sidebar, mode) in [
-        (false, Mode::Fullscreen),
-        (true, Mode::Fullscreen),
-        (false, Mode::Inline),
+    for (sidebar, mode, dock) in [
+        (false, Mode::Fullscreen, "input"),
+        (true, Mode::Fullscreen, "input"),
+        (false, Mode::Inline, "input"),
+        (true, Mode::Inline, "none"),
     ] {
         let mut m = Model::new();
         create(&mut m, 30, "composer", BOTTOM, map(vec![]));
@@ -473,7 +484,7 @@ fn a_docked_list_shows_what_fits_and_keeps_the_chosen_entry_and_its_frame() {
             ("items", Value::Array((0..12).map(entry).collect())),
             ("max_visible", 10.into()),
             ("sidebar", sidebar.into()),
-            ("dock", "input".into()),
+            ("dock", dock.into()),
             ("title", "Pick".into()),
         ]);
         create(&mut m, 50, "picker", OVERLAYS, picker);
@@ -487,9 +498,23 @@ fn a_docked_list_shows_what_fits_and_keeps_the_chosen_entry_and_its_frame() {
             assert!(rows.iter().any(|r| r.contains("Pick")), "{rows:#?}");
             assert!(rows.iter().any(|r| r.contains(&format!("› entry {at}"))), "{at}: {rows:#?}");
             let last = rows.iter().rfind(|r| !r.is_empty()).unwrap();
-            assert!(last.starts_with('╰'), "{at}: {rows:#?}");
+            assert!(dock == "none" || last.starts_with('╰'), "{at}: {rows:#?}");
             press(&mut m, &mut vs, KeyCode::Down);
         }
+        // what is told meanwhile is in sight above it
+        vs.notify(super::Toast {
+            key: None,
+            text: "it is open elsewhere".into(),
+            level: crate::proto::Level::Info,
+            copied: false,
+            until: Instant::now() + Duration::from_secs(5),
+        });
+        let rows = match mode {
+            Mode::Inline => texts(&inline(&m, &vs, 60, 14, &ctx()).lines),
+            _ => drawn(&m, &mut vs, 60, 18),
+        };
+        assert!(rows.iter().any(|r| r.contains("open elsewhere")), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("Pick")), "{rows:#?}");
     }
 }
 

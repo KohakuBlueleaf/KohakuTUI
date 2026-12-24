@@ -21,6 +21,7 @@
 //! * ctrl+g: `change` `{"edit": text}`, for an external editor (the app sets `value` back).
 //! * `title`, `title_right`: text in the top border of the box, at its left (a mode's label
 //!   takes that place) and its right (dropped first where the box is narrow).
+//! * `report_enter`: `change` `{"enter": "empty"}` for enter with nothing written.
 //! * `report_draft`: `change` `{"draft": text}` whenever the text changes, so the app can keep
 //!   a draft per conversation (a `value` it sets is not reported back).
 
@@ -86,6 +87,8 @@ pub struct Composer {
     attachments: Vec<String>,
     /// Report the text as `change` `{"draft": text}` whenever it changes.
     report_draft: bool,
+    /// Report enter with nothing written as `change` `{"enter": "empty"}`.
+    report_enter: bool,
     reported: String,
 }
 
@@ -299,6 +302,9 @@ impl Composer {
     fn submit_with(&mut self, out: &mut Vec<Emit>, now: bool) {
         let text = self.expanded();
         if text.trim().is_empty() && self.attachments.is_empty() {
+            if self.report_enter && text.is_empty() {
+                out.push(Emit::Change(map(vec![("enter", "empty".into())])));
+            }
             return;
         }
         if !text.trim().is_empty() && self.history.last() != Some(&text) {
@@ -667,6 +673,7 @@ impl Component for Composer {
         upd_usize(p, "fold_paste", &mut self.fold_paste, 0);
         upd_strings(p, "attachments", &mut self.attachments);
         upd_bool(p, "report_draft", &mut self.report_draft, false);
+        upd_bool(p, "report_enter", &mut self.report_enter, false);
         if let Some(v) = get(p, "suggestions") {
             self.suggestions = suggestions_of(v);
             self.popup_sel = 0;
