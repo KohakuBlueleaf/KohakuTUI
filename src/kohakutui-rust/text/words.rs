@@ -1,5 +1,6 @@
 //! The words the engine writes itself, in the language the application gave it: hints of
-//! dialogs, notes about hidden rows. The English sentence is the key and the fallback.
+//! dialogs, notes about hidden rows and copied text. The English sentence is the key and the
+//! fallback.
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -61,6 +62,9 @@ pub const WORDS: &[&str] = &[
     "no data yet",
     "(no changes)",
     "(empty)",
+    "copied {n} characters",
+    "copied {n} characters to tmux and sent them to the terminal",
+    "sent {n} characters to the terminal's clipboard",
 ];
 
 /// Installs the translations for every later frame; an empty map is English again.

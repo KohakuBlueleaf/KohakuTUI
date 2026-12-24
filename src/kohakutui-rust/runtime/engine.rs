@@ -15,6 +15,7 @@ use crate::proto::value::get;
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
 use crate::term::{install_panic_hook, Clipboard, Term};
 use crate::text::clip;
+use crate::text::words::fill;
 use crate::view::{self, Backlog, Chord, Outcome, Toast, ViewState};
 use crate::widgets::{Ctx, Input};
 
@@ -697,9 +698,13 @@ impl Engine {
         }
         let n = text.chars().count();
         let note = match to {
-            CopyTo::Clipboard => format!("copied {n} characters"),
-            CopyTo::Tmux => format!("copied {n} characters to tmux and sent them to the terminal"),
-            CopyTo::Terminal => format!("sent {n} characters to the terminal's clipboard"),
+            CopyTo::Clipboard => fill("copied {n} characters", &[("n", &n)]),
+            CopyTo::Tmux => {
+                fill("copied {n} characters to tmux and sent them to the terminal", &[("n", &n)])
+            }
+            CopyTo::Terminal => {
+                fill("sent {n} characters to the terminal's clipboard", &[("n", &n)])
+            }
         };
         self.vs.toasts.retain(|t| !t.copied);
         self.vs.toasts.push(Toast {

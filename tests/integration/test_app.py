@@ -62,6 +62,7 @@ class TestApp:
                 "{shown} of {total}": "{total}, davon {shown}",
                 "↑↓ move": "↑↓ wählen",
                 "no matches": "kein Treffer",
+                "copied {n} characters": "{n} Zeichen kopiert",
             }
         )
         # what has no translation stays, a number goes where the sentence has it
@@ -69,6 +70,8 @@ class TestApp:
         assert shows("enter select")
         app.inject({"text": "zzz"})
         until(app, lambda: shows("kein Treffer"))
+        app.copy("four")
+        until(app, lambda: shows("4 Zeichen kopiert"))
         app.set_words({})
         until(app, lambda: shows("no matches", "↑↓ move"))
         picker.remove()

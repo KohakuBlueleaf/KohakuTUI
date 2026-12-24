@@ -1,8 +1,8 @@
 # Languages
 
 What an app writes is its own; the engine adds a few words: the hints under a dialog, the note
-about hidden rows, "no matches". `WORDS` lists them, and `set_words` gives them in another
-language:
+about hidden rows, "no matches", where copied text went. `WORDS` lists them, and `set_words` gives
+them in another language:
 
 ```python
 app = ktui.App(words={"no matches": "kein Treffer", "↑ {n} more": "↑ {n} weitere"})
