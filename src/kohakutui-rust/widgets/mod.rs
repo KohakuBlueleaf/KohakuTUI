@@ -75,11 +75,21 @@ pub struct Ctx {
     pub expand_all: bool,
     /// The label column the container gives the form controls in it; 0: each its own.
     pub label_width: usize,
+    /// The folded cell that says how to open it; the others only show the arrow.
+    pub hint: Option<crate::proto::NodeId>,
 }
 
 impl Ctx {
     pub fn new(now: Instant, epoch: Instant) -> Self {
-        Ctx { focus: None, now, epoch, focused: false, expand_all: false, label_width: 0 }
+        Ctx {
+            focus: None,
+            now,
+            epoch,
+            focused: false,
+            expand_all: false,
+            label_width: 0,
+            hint: None,
+        }
     }
 
     pub fn focused(self, focused: bool) -> Self {
@@ -96,6 +106,10 @@ impl Ctx {
 
     pub fn expanded(self, expand_all: bool) -> Self {
         Ctx { expand_all, ..self }
+    }
+
+    pub fn hinting(self, hint: Option<crate::proto::NodeId>) -> Self {
+        Ctx { hint, ..self }
     }
 
     /// Milliseconds since the engine started.

@@ -96,13 +96,15 @@ live charts) in `app.live`, moving or summarising it into the transcript when it
 
 A titled `Cell(collapsed=True, summary=...)` shows its header and one summary line until it is
 opened: ctrl+o opens all, and in full screen a click or keyboard navigation (ctrl+↑, then ↑↓
-and enter) opens one. Foldable headers carry `▸` (folded) or `▾` (open).
+and enter) opens one. Foldable headers carry `▸` (folded) or `▾` (open). One folded cell says
+"ctrl+o to expand": the newest in full screen, and inline, where a printed line stays, the first
+one after each `user` cell.
 
 `Cell(batch=3, title="jobs")` groups the cells inside it. Below three children it is invisible
 and they render like ordinary transcript entries; from three on they fold under one header,
 `✓ 5 jobs  fetch ×2, build, test ×2  1 ✗ ▸`, with the members' names and their running, failed
-and interrupted counts. The title is the noun (untitled: "5 items"). Each member still opens on
-its own.
+and interrupted counts. The title is the noun (untitled: "5 items"), and a `summary` stands in
+place of the names. Each member still opens on its own.
 
 ## Frames
 

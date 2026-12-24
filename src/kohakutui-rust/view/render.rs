@@ -408,7 +408,7 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
     }
     if cell.folded(ctx, m.is_open(id)) {
         let mut prefix = cell.header(width, ctx, Some(true));
-        prefix.extend(cell.summary_lines(width, node.sealed));
+        prefix.extend(cell.summary_lines(width, node.sealed, ctx.hint == Some(id)));
         return CellParts { prefix, ..CellParts::default() };
     }
 
@@ -516,6 +516,51 @@ pub(crate) fn foldable(m: &Model, id: NodeId) -> bool {
     }
 }
 
+/// Whether a node is drawn folded.
+fn is_folded(m: &Model, id: NodeId, ctx: &Ctx) -> bool {
+    match m.comp_as::<Cell>(id) {
+        Some(c) if c.batch > 0 => foldable(m, id) && !(ctx.expand_all ^ m.is_open(id)),
+        Some(c) => c.folded(ctx, m.is_open(id)),
+        None => false,
+    }
+}
+
+/// The first or the last (`newest`) folded cell drawn in a node, itself included.
+pub(crate) fn fold_in(m: &Model, id: NodeId, ctx: &Ctx, newest: bool) -> Option<NodeId> {
+    if m.node(id).is_none_or(|n| n.hidden) {
+        return None;
+    }
+    if is_folded(m, id, ctx) {
+        return Some(id);
+    }
+    let mut kids = m.shown(id);
+    if newest {
+        return kids.rev().find_map(|k| fold_in(m, k, ctx, newest));
+    }
+    kids.find_map(|k| fold_in(m, k, ctx, newest))
+}
+
+/// Which folded cell says how to open it where printed lines stay (inline): the first one after
+/// each message of the person. Takes the transcript's nodes in order.
+#[derive(Default)]
+pub(crate) struct FirstFold {
+    said: bool,
+}
+
+impl FirstFold {
+    pub fn ctx(&mut self, m: &Model, id: NodeId, ctx: &Ctx) -> Ctx {
+        if m.comp_as::<Cell>(id).is_some_and(|c| c.role == Role::User) {
+            self.said = false;
+        }
+        if self.said {
+            return ctx.hinting(None);
+        }
+        let hint = fold_in(m, id, ctx, false);
+        self.said = hint.is_some();
+        ctx.hinting(hint)
+    }
+}
+
 /// A child's lines with the foldable headers and scroll boxes inside it (line offsets).
 type ChildLines = (Vec<Line<'static>>, Vec<(usize, NodeId)>, Vec<(usize, usize, NodeId)>);
 
@@ -549,7 +594,8 @@ fn batch_parts(m: &Model, id: NodeId, cell: &Cell, width: u16, ctx: &Ctx) -> Cel
     let open = kids.len() >= cell.batch && (ctx.expand_all ^ m.is_open(id));
     if kids.len() >= cell.batch {
         let noun = cell.title.as_deref().unwrap_or("items");
-        parts.prefix = batch_header(m, &kids, noun, width, ctx, !open);
+        let head = BatchHead { noun, about: cell.summary.as_deref(), folded: !open };
+        parts.prefix = batch_header(m, &kids, head, width, ctx, ctx.hint == Some(id));
         if !open {
             return parts;
         }
@@ -579,13 +625,21 @@ fn batch_parts(m: &Model, id: NodeId, cell: &Cell, width: u16, ctx: &Ctx) -> Cel
     parts
 }
 
+/// What a batch's header says besides its members' statuses.
+struct BatchHead<'a> {
+    noun: &'a str,
+    /// Stands for the member names.
+    about: Option<&'a str>,
+    folded: bool,
+}
+
 fn batch_header(
     m: &Model,
     kids: &[NodeId],
-    noun: &str,
+    head: BatchHead,
     width: u16,
     ctx: &Ctx,
-    folded: bool,
+    hint: bool,
 ) -> Vec<Line<'static>> {
     let (mut running, mut errors, mut interrupted) = (0, 0, 0);
     let mut names: Vec<(String, usize)> = Vec::new();
@@ -622,6 +676,7 @@ fn batch_header(
     if names.len() > 4 {
         summary.push(fill("+{n} more", &[("n", &(names.len() - 4))]));
     }
+    let about = head.about.map_or_else(|| summary.join(", "), str::to_owned);
 
     let icon = if running > 0 {
         Span::styled(theme::spinner(ctx.ms()), theme::tone("running"))
@@ -636,10 +691,10 @@ fn batch_header(
         icon.patch_style(source::decor(Default::default())),
         source::blank(1),
         Span::styled(
-            format!("{} {noun}", kids.len()),
+            format!("{} {}", kids.len(), head.noun),
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
         ),
-        Span::styled(format!("  {}", summary.join(", ")), theme::muted()),
+        Span::styled(format!("  {about}"), theme::muted()),
     ];
     for (n, mark, style) in [
         (running, "⚙", theme::warn()),
@@ -650,9 +705,9 @@ fn batch_header(
             spans.push(Span::styled(format!("  {n} {mark}"), style));
         }
     }
-    let marker = crate::widgets::fold_marker(folded);
+    let marker = crate::widgets::fold_marker(head.folded);
     spans.push(Span::styled(marker, source::decor(theme::muted())));
-    if folded {
+    if hint {
         spans.push(Span::styled(
             format!("  {}", word("ctrl+o expands")),
             source::decor(theme::faint()),

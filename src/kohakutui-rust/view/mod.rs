@@ -227,12 +227,10 @@ pub(crate) struct Find {
     pub total: usize,
 }
 
-/// One sealed cell rendered for full screen: width, version and expand-all it was drawn at,
-/// its lines, and the headers and scroll boxes inside them.
+/// One sealed cell rendered for full screen: width, version, expand-all and hint it was drawn
+/// with, its lines, and the headers and scroll boxes inside them.
 pub(crate) type CachedCell = (
-    u16,
-    u64,
-    bool,
+    (u16, u64, bool, Option<NodeId>),
     Vec<Line<'static>>,
     Vec<(usize, NodeId)>,
     Vec<(usize, usize, NodeId)>,

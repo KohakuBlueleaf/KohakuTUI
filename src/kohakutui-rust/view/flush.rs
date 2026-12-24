@@ -5,7 +5,7 @@
 
 use ratatui::text::Line;
 
-use super::render::{cell_parts, node_lines, separator};
+use super::render::{cell_parts, node_lines, separator, FirstFold};
 use crate::model::{FlushState, Model};
 use crate::proto::NodeId;
 use crate::text::theme;
@@ -73,7 +73,9 @@ pub fn take_flushable(
     // only the shown document reaches scrollback; another one flushes when it is shown
     let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
 
+    let mut folds = FirstFold::default();
     for id in cells {
+        let ctx = &folds.ctx(m, id, ctx);
         let state = m.flush_state(id);
         if state == Some(FlushState::Full) {
             continue;
@@ -152,7 +154,9 @@ pub fn flush_all(
     let mut note = leave_out(m, width, ctx, backlog, true);
     let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
 
+    let mut folds = FirstFold::default();
     for id in cells {
+        let ctx = &folds.ctx(m, id, ctx);
         match m.flush_state(id) {
             Some(FlushState::Full) => continue,
             Some(FlushState::Partial { src_off }) => {

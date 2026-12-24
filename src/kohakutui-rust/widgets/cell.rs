@@ -57,7 +57,8 @@ pub struct Cell {
     pub stream_flush: bool,
     pub icon: Option<String>,
     pub collapsed: bool,
-    /// The folded cell's one line; the trailer (once sealed) when unset.
+    /// The folded cell's one line; the trailer (once sealed) when unset. A batch: what its header
+    /// says after the count; the member names when unset.
     pub summary: Option<String>,
     /// Title colour as a theme tone (`tool`, `agent`, `sapphire`, `#rrggbb`).
     pub tone: Option<String>,
@@ -196,8 +197,9 @@ impl Cell {
         self.foldable() && !(ctx.expand_all ^ toggled)
     }
 
-    /// The folded cell's line under its header; how to open it is said where there is room.
-    pub fn summary_lines(&self, width: u16, sealed: bool) -> Vec<Line<'static>> {
+    /// The folded cell's line under its header; with `hint` it says how to open the cell, where
+    /// there is room.
+    pub fn summary_lines(&self, width: u16, sealed: bool, hint: bool) -> Vec<Line<'static>> {
         let text = match (&self.summary, &self.trailer) {
             (Some(s), _) => s.clone(),
             (None, Some(t)) if sealed => t.clone(),
@@ -208,13 +210,13 @@ impl Cell {
             Span::styled("  ⎿  ", source::decor(theme::muted())),
             Span::raw(text),
         ];
-        let hint = Span::styled(
+        let key = Span::styled(
             format!("  {}", word("(ctrl+o to expand)")),
             source::decor(theme::muted()),
         );
         let used: usize = spans.iter().map(Span::width).sum();
-        if used + hint.width() <= width as usize {
-            spans.push(hint);
+        if hint && used + key.width() <= width as usize {
+            spans.push(key);
         }
         wrap_spans(&spans, width as usize)
     }

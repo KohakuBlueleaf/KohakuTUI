@@ -53,7 +53,7 @@ def test_agent_demo_plays_a_whole_turn():
     history = app.history()
     for needle in ["✓ read_file", "src/client.py  +9 -3", "⏵ npm run dev"]:
         assert any(needle in line for line in history), (needle, history)
-    assert "  ⎿  12 passed  (ctrl+o to expand)" in history, "tool runs are folded"
+    assert "  ⎿  12 passed" in history, "tool runs are folded"
     assert not any(
         "12 passed in 1.84s" in line for line in history
     ), "their output is hidden"

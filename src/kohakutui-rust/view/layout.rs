@@ -13,7 +13,8 @@ use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use super::panes;
 use super::render::{
-    cell_parts, collect_controls, first_control, navigable, node_lines, separator, Drawn,
+    cell_parts, collect_controls, first_control, fold_in, navigable, node_lines, separator, Drawn,
+    FirstFold,
 };
 use super::select::{self, Surface};
 use super::ViewState;
@@ -185,7 +186,9 @@ fn framed(
 /// Unflushed transcript lines: whole cells, or the unflushed tail of the head cell.
 fn transcript_tail(m: &Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
     let mut out = Vec::new();
+    let mut folds = FirstFold::default();
     for &id in m.children(m.doc()) {
+        let ctx = &folds.ctx(m, id, ctx);
         match m.flush_state(id) {
             Some(FlushState::Full) => {}
             Some(FlushState::Partial { src_off }) => {
@@ -311,8 +314,8 @@ fn keep_gap_above(bottom: &mut Vec<Line<'static>>, cursor: &mut Option<(u16, u16
 }
 
 /// Every transcript line for full screen, with the foldable headers (line, node) and scroll
-/// boxes (first line, height, node) at every depth. Sealed cells are cached by width, version
-/// and expand-all; opening a nested header bumps its ancestors' versions.
+/// boxes (first line, height, node) at every depth. Sealed cells are cached by width, version,
+/// expand-all and the hint in them; opening a nested header bumps its ancestors' versions.
 struct Transcript {
     lines: Vec<Line<'static>>,
     /// Foldable headers: (line, node).
@@ -332,6 +335,12 @@ struct Transcript {
 
 fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Transcript {
     let ctx = ctx.expanded(vs.expand_all);
+    // the newest folded cell says how to open it: the node of the transcript it is in, and itself
+    let hint = m
+        .children(m.doc())
+        .iter()
+        .rev()
+        .find_map(|&id| Some((id, fold_in(m, id, &ctx, true)?)));
     let mut out = Vec::new();
     let mut heads = Vec::new();
     let mut scrolls = Vec::new();
@@ -350,12 +359,14 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
             prompts.push(base);
         }
 
+        let ctx = ctx.hinting(hint.filter(|h| h.0 == id).map(|h| h.1));
+        let drawn_for = (width, node.version, vs.expand_all, ctx.hint);
         let cached = vs
             .cache
             .get(&id)
-            .filter(|c| node.sealed && c.0 == width && c.1 == node.version && c.2 == vs.expand_all);
+            .filter(|c| node.sealed && c.0 == drawn_for);
         let (lines, h, sc) = match cached {
-            Some(c) => (c.3.clone(), c.4.clone(), c.5.clone()),
+            Some(c) => (c.1.clone(), c.2.clone(), c.3.clone()),
             None => {
                 let rendered = if m.comp_as::<Cell>(id).is_some() {
                     // an open cell's controls (a form in a reply) take clicks where drawn
@@ -379,8 +390,7 @@ fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Trans
                 };
                 if node.sealed {
                     let (l, h, sc) = &rendered;
-                    let entry =
-                        (width, node.version, vs.expand_all, l.clone(), h.clone(), sc.clone());
+                    let entry = (drawn_for, l.clone(), h.clone(), sc.clone());
                     vs.cache.insert(id, entry);
                 }
                 rendered

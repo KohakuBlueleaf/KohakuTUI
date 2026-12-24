@@ -209,12 +209,14 @@ fn a_folded_cell_shows_one_summary_line_until_opened() {
     let c = ctx();
 
     let folded = texts(&cell_parts(&m, 20, 60, &c).all());
-    assert_eq!(folded, vec!["◆ grep  ▸", "  ⎿  3 matches  (ctrl+o to expand)"]);
+    assert_eq!(folded, vec!["◆ grep  ▸", "  ⎿  3 matches"]);
+    let hinting = texts(&cell_parts(&m, 20, 60, &c.hinting(Some(20))).all());
+    assert_eq!(hinting, vec!["◆ grep  ▸", "  ⎿  3 matches  (ctrl+o to expand)"]);
     let open = texts(&cell_parts(&m, 20, 60, &c.expanded(true)).all());
     assert!(open.iter().any(|l| l.contains("rg pattern")), "{open:?}");
 
     let flushed = texts(&take_flushable(&mut m, 60, &c, None));
-    assert_eq!(flushed, folded, "scrollback gets the folded form");
+    assert_eq!(flushed, hinting, "scrollback gets the folded form");
 }
 
 #[test]
@@ -482,7 +484,7 @@ fn batch(m: &mut Model, id: NodeId, n: usize) {
 
 #[test]
 fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
-    let c = ctx();
+    let c = ctx().hinting(Some(21));
     let mut m = Model::new();
     batch(&mut m, 20, 2);
     let small = texts(&cell_parts(&m, 20, 60, &c).all());
@@ -493,7 +495,7 @@ fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
             "  ⎿  result 0  (ctrl+o to expand)",
             "",
             "✗ read  ▸",
-            "  ⎿  result 1  (ctrl+o to expand)"
+            "  ⎿  result 1"
         ]
     );
     // The hint never breaks over the edge: without room for it the arrow says it alone.
@@ -516,6 +518,10 @@ fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
     plain.apply(Op::Update { id: 20, props: untitled }).unwrap();
     let rows = texts(&cell_parts(&plain, 20, 80, &c).all());
     assert!(rows[0].starts_with("✗ 6 items  grep ×2"), "{rows:?}");
+    let about = map(vec![("summary", "app.py +12 −3".into())]);
+    plain.apply(Op::Update { id: 20, props: about }).unwrap();
+    let rows = texts(&cell_parts(&plain, 20, 80, &c).all());
+    assert_eq!(rows, ["✗ 6 items  app.py +12 −3  1 ✗  ▸"], "a summary stands for the names");
 
     // opened: every call under it, each folded on its own and listed as a header
     m.toggle_open(20);
@@ -528,6 +534,51 @@ fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
     m.toggle_open(21);
     let rows = texts(&cell_parts(&m, 20, 80, &c).all());
     assert!(rows.iter().any(|r| r.contains("output 0")), "a nested call opens on its own");
+}
+
+#[test]
+fn one_folded_cell_says_how_to_open_it() {
+    let c = ctx();
+    let mut m = Model::new();
+    let said = |m: &mut Model, id| {
+        create(m, id, "cell", TRANSCRIPT, map(vec![("role", "user".into())]));
+        m.apply(Op::Seal { id }).unwrap();
+    };
+    said(&mut m, 18);
+    folded_tool(&mut m, 20);
+    batch(&mut m, 30, 6);
+    m.apply(Op::Seal { id: 30 }).unwrap();
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let hints = |m: &Model, vs: &mut ViewState| {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 90, 30));
+        fullscreen(m, vs, &mut buf, &c);
+        (0..30)
+            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .filter(|row| row.contains("ctrl+o"))
+            .map(|row| row.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // full screen: the newest, and the one before it no longer once another follows
+    let rows = hints(&m, &mut vs);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("6 tool calls"), "{rows:?}");
+    said(&mut m, 50);
+    folded_tool(&mut m, 60);
+    assert_eq!(hints(&m, &mut vs), ["⎿  3 matches  (ctrl+o to expand)"]);
+    m.toggle_open(60);
+    let rows = hints(&m, &mut vs);
+    assert!(
+        rows.len() == 1 && rows[0].contains("6 tool calls"),
+        "the newest folded: {rows:?}"
+    );
+    m.toggle_open(60);
+
+    // inline a printed line stays: the first one of each turn
+    let printed = texts(&take_flushable(&mut m, 90, &c, None));
+    let rows: Vec<_> = printed.iter().filter(|l| l.contains("ctrl+o")).collect();
+    assert_eq!(rows, ["  ⎿  3 matches  (ctrl+o to expand)"; 2], "{printed:?}");
+    assert!(printed.iter().any(|l| l.contains("6 tool calls")));
 }
 
 #[test]

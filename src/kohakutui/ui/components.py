@@ -275,7 +275,7 @@ class Cell(Component):
     ``batch=n`` makes the cell a group of child cells: invisible below n children, from n on one
     folded header with the count, member names and status counts, opening to the members. The
     title is the noun: ``Cell(batch=3, title="tool calls")`` reads "5 tool calls", an untitled
-    group "5 items".
+    group "5 items". Its ``summary`` stands in place of the member names.
 
     ``actions=[{"key": "c", "label": "copy", "value": "copy"}]`` lets full-screen navigation
     (ctrl+↑, or a click on the cell) stop on it; its keys send an ``action`` event with that

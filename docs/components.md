@@ -67,7 +67,7 @@ One transcript entry: an icon by role, an optional title row, children indented 
 | `trailer` | a muted line printed when the cell seals, such as a duration |
 | `collapsed`, `summary` | fold to the header and `summary` until opened (ctrl+o, click, keyboard) |
 | `stream_flush` | let a streaming `Markdown` last child reach scrollback line by line before sealing |
-| `batch` | group child cells: invisible below `batch` children, from there one "N `title`" header ("N items" untitled) |
+| `batch` | group child cells: invisible below `batch` children, from there one "N `title`" header ("N items" untitled) with the names of its members, or with its `summary` in place of the names |
 
 ### `Scroll`
 
