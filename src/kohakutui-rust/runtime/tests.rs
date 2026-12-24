@@ -375,6 +375,47 @@ fn where_keys_go_is_reported_once_per_move_and_only_when_asked_for() {
     }
 }
 
+#[test]
+fn an_input_the_app_gives_the_keys_ends_transcript_navigation() {
+    let cfg = Config {
+        backend: Backend::Test(TestScreen::new(40, 12)),
+        mode: Mode::Fullscreen,
+        ..Config::default()
+    };
+    let s = Session::start(cfg).unwrap();
+    let edit = map(vec![
+        ("key", "e".into()),
+        ("label", "edit".into()),
+        ("value", "edit".into()),
+    ]);
+    let props = vec![
+        ("role", "user".into()),
+        ("actions", Value::Array(vec![edit])),
+    ];
+    s.apply(vec![
+        create(20, "cell", 1, map(props)),
+        create(21, "text", 20, map(vec![("value", "words".into())])),
+        create(40, "composer", 3, map(vec![])),
+    ])
+    .unwrap();
+    assert!(s.sync(WAIT));
+    events(&s);
+    s.inject(vec![key(KeyCode::Up, KeyModifiers::CONTROL, 60)])
+        .unwrap();
+    s.inject(typed("e", 60)).unwrap();
+    assert!(s.sync(WAIT));
+    s.apply(vec![Op::Focus { id: 40 }.to_value()]).unwrap();
+    s.inject(typed("eel\n", 60)).unwrap();
+    assert!(s.sync(WAIT));
+    assert_eq!(
+        events(&s),
+        vec![
+            Event::Action { name: "edit".into(), focus: Some(20) },
+            Event::Submit { id: 40, value: "eel".into() },
+        ]
+    );
+}
+
 /// What arrives: keys `gap_ms` apart, or a paste (unset).
 type Piece = (&'static str, Option<u64>);
 
