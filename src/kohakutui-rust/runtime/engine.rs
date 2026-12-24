@@ -424,6 +424,7 @@ impl Engine {
                 crate::text::link::set_osc8(osc8 && !self.term.is_plain());
                 self.vs.cache.clear();
             }
+            Op::Settle { id, ms } => self.vs.settle(id, Duration::from_millis(ms)),
             Op::Copy { text } => {
                 self.copy(text, false);
             }
@@ -605,6 +606,7 @@ impl Engine {
     fn try_draw(&mut self) -> std::io::Result<()> {
         self.vs.track_overlay(self.model.top_overlay());
         self.vs.track_held(&self.model, Instant::now());
+        self.vs.track_settling(Instant::now());
         let focus = view::input_target(&self.model, &self.vs);
         let ctx = Ctx::new(Instant::now(), self.epoch).with_focus(focus);
         let (cols, rows) = self.term.size();

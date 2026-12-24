@@ -42,6 +42,11 @@ pub fn handle_input(
 ) -> Outcome {
     let top = m.top_overlay();
     vs.track_overlay(top);
+    let interrupt = matches!(&input, Input::Key { code: KeyCode::Char('c'), mods, .. }
+        if mods.contains(KeyModifiers::CONTROL));
+    if vs.settles() && !interrupt {
+        return Outcome::Nothing;
+    }
     let target = input_target(m, vs);
 
     if let Input::Key { code, mods, .. } = &input {
@@ -250,6 +255,9 @@ pub fn handle_mouse(
     events: &mut Vec<Event>,
 ) -> bool {
     vs.track_overlay(m.top_overlay());
+    if vs.settles() && matches!(kind, MouseEventKind::Down(_) | MouseEventKind::Up(_)) {
+        return false;
+    }
     if let Some(done) = select::mouse(m, vs, kind, (col, row), events) {
         return done;
     }

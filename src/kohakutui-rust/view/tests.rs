@@ -537,6 +537,38 @@ fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
 }
 
 #[test]
+fn a_settling_dialog_loses_what_is_pressed_before_it_was_seen() {
+    let mut m = Model::new();
+    let ask = |m: &mut Model, id: NodeId| {
+        let props = map(vec![("question", "Run it?".into()), ("default", true.into())]);
+        create(m, id, "confirm", OVERLAYS, props);
+    };
+    let time = Duration::from_millis(300);
+    ask(&mut m, 40);
+    let mut vs = ViewState::new(Mode::Inline);
+    vs.settle(40, time);
+    let enter = || Input::Key { code: KeyCode::Enter, mods: KeyModifiers::NONE, pasted: false };
+    let mut events = Vec::new();
+    // not drawn yet, then drawn a moment ago
+    handle_input(&mut m, &mut vs, enter(), &mut events);
+    vs.track_settling(Instant::now());
+    handle_input(&mut m, &mut vs, enter(), &mut events);
+    assert!(events.is_empty(), "{events:?}");
+    let ctrl_c =
+        Input::Key { code: KeyCode::Char('c'), mods: KeyModifiers::CONTROL, pasted: false };
+    assert_eq!(handle_input(&mut m, &mut vs, ctrl_c, &mut events), Outcome::Interrupt);
+
+    // one opened over it is not concerned, and it takes keys once its time is over
+    ask(&mut m, 50);
+    handle_input(&mut m, &mut vs, enter(), &mut events);
+    assert!(matches!(events.pop(), Some(Event::Submit { id: 50, .. })));
+    m.apply(Op::Remove { id: 50 }).unwrap();
+    vs.settling = Some((40, time, Instant::now().checked_sub(time)));
+    handle_input(&mut m, &mut vs, enter(), &mut events);
+    assert!(matches!(events.pop(), Some(Event::Submit { id: 40, .. })));
+}
+
+#[test]
 fn one_folded_cell_says_how_to_open_it() {
     let c = ctx();
     let mut m = Model::new();

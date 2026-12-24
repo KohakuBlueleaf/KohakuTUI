@@ -63,6 +63,10 @@ answer = await app.run_dialog_async(
 
 A binding on the same key wins over `answer_key`.
 
+A dialog that opens by itself after another one was answered (the next approval of a row) may
+take the keys at once with `settle=0.3`: what is pressed before it has been on screen for that
+long is lost, so the key meant for the one before never answers it. ctrl+c still interrupts.
+
 ## Picker
 
 A fuzzy-filtered list.

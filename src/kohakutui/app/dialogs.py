@@ -34,12 +34,16 @@ def answer_of(ev: Event | None) -> Any:
 class DialogsMixin:
     """Overlay dialogs, sync (from any thread but the pump) and async."""
 
-    def _open(self, spec: Component, waiter: Waiter, grab: bool) -> int:
+    def _open(self, spec: Component, waiter: Waiter, grab: bool, settle: float) -> int:
         node_id = self.new_id()
         self.dispatcher.register(node_id, waiter)
         ops = spec.to_ops(self.new_id, OVERLAYS, None, node_id)
         # in one delivery with the overlay, so no key reaches it in between
-        self.send(ops if grab else [*ops, {"op": "hold", "id": node_id}])
+        if not grab:
+            ops = [*ops, {"op": "hold", "id": node_id}]
+        if settle > 0:
+            ops = [*ops, {"op": "settle", "id": node_id, "ms": round(settle * 1000)}]
+        self.send(ops)
         return node_id
 
     def _close(self, node_id: int) -> None:
@@ -53,6 +57,7 @@ class DialogsMixin:
         on_open: Callable[[Node], Any] | None = None,
         event: bool = False,
         grab: bool = True,
+        settle: float = 0.0,
     ) -> Any:
         """Shows ``spec`` as an overlay and blocks until it is answered.
 
@@ -63,6 +68,9 @@ class DialogsMixin:
 
         With ``grab=False`` (a dialog the user did not ask for) it is announced and takes no
         keys: the app's ``answer_key`` opens it, esc puts it back among the waiting ones.
+
+        With ``settle`` (a dialog that follows another one by itself) what is pressed before
+        it has been on screen for so many seconds is lost.
         """
         if threading.current_thread() is self.pump_thread:
             raise RuntimeError(
@@ -71,7 +79,7 @@ class DialogsMixin:
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind])
-        node_id = self._open(spec, waiter, grab)
+        node_id = self._open(spec, waiter, grab, settle)
         if on_open is not None:
             on_open(Node(self, node_id, spec.kind))
         try:
@@ -86,15 +94,16 @@ class DialogsMixin:
         timeout: float | None = None,
         on_open: Callable[[Node], Any] | None = None,
         grab: bool = True,
+        settle: float = 0.0,
     ) -> Any:
         """Shows ``spec`` as an overlay and awaits the answer; ``on_open`` as in ``run_dialog``
         (keep the node to update a live dialog; it is removed when the dialog returns) and
-        ``grab`` too.
+        ``grab`` and ``settle`` too.
         """
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind], asyncio.get_running_loop())
-        node_id = self._open(spec, waiter, grab)
+        node_id = self._open(spec, waiter, grab, settle)
         if on_open is not None:
             on_open(Node(self, node_id, spec.kind))
         try:

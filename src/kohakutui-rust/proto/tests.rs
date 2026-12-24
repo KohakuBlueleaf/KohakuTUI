@@ -32,6 +32,7 @@ fn all_ops() -> Vec<Op> {
         },
         Op::Bell,
         Op::Copy { text: "copied ✓".into() },
+        Op::Settle { id: 42, ms: 300 },
         Op::SetLinks { osc8: false },
         Op::ShowDoc { id: 40, note: None, top: false },
         Op::ShowDoc { id: 41, note: Some("── planner ──".into()), top: true },

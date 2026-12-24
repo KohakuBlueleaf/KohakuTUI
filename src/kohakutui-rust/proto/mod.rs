@@ -122,6 +122,12 @@ pub enum Op {
     Hold {
         id: NodeId,
     },
+    /// Overlay `id` takes no key and no click until it has been on screen for `ms`
+    /// milliseconds; what is pressed before that is lost.
+    Settle {
+        id: NodeId,
+        ms: u64,
+    },
     /// Links as OSC 8 hyperlinks (true, the default on a terminal) or written as "text (url)".
     /// Send it before drawing: text already laid out keeps its form.
     SetLinks {

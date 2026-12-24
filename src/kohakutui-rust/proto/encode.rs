@@ -89,6 +89,11 @@ impl Op {
             Op::Resume => map(vec![("op", "resume".into())]),
             Op::Scroll { top } => map(vec![("op", "scroll".into()), ("top", (*top).into())]),
             Op::Hold { id } => map(vec![("op", "hold".into()), ("id", (*id).into())]),
+            Op::Settle { id, ms } => map(vec![
+                ("op", "settle".into()),
+                ("id", (*id).into()),
+                ("ms", (*ms).into()),
+            ]),
             Op::Copy { text } => map(vec![("op", "copy".into()), ("text", text.as_str().into())]),
             Op::ShowDoc { id, note, top } => {
                 let mut m = vec![("op", "show_doc".into()), ("id", (*id).into())];

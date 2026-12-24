@@ -13,7 +13,7 @@ mod select;
 mod tests;
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::text::Line;
 
@@ -141,6 +141,8 @@ pub struct ViewState {
     pub answer_key: Option<(Chord, String)>,
     /// The held dialog the announcement offers, and since when.
     pub(crate) offered: Option<(NodeId, Instant)>,
+    /// The overlay that takes no key yet, for how long, and since when it is on screen.
+    pub(crate) settling: Option<(NodeId, Duration, Option<Instant>)>,
     /// Where the top overlay's content was last drawn: (overlay, row, col, width, height).
     pub(crate) overlay_hit: Option<(NodeId, i32, u16, u16, u16)>,
     /// Full screen: the node that had the keys on the last frame.
@@ -248,6 +250,7 @@ impl ViewState {
             overlay_blur: None,
             answer_key: Chord::parse("f2").map(|c| (c, "f2".to_owned())),
             offered: None,
+            settling: None,
             overlay_hit: None,
             shown_focus: None,
             follow_keys: false,
@@ -304,6 +307,27 @@ impl ViewState {
         if next != self.offered.map(|(id, _)| id) {
             self.offered = next.map(|id| (id, now));
         }
+    }
+
+    /// Overlay `id` takes no input for `time` once it is on screen.
+    pub fn settle(&mut self, id: NodeId, time: Duration) {
+        self.settling = Some((id, time, None));
+    }
+
+    /// Notes when the settling overlay is first drawn, by the frame being drawn at `now`.
+    pub(crate) fn track_settling(&mut self, now: Instant) {
+        if let Some((id, _, since)) = &mut self.settling {
+            if self.seen_top == Some(*id) {
+                since.get_or_insert(now);
+            }
+        }
+    }
+
+    /// Whether the overlay on top takes no input yet.
+    pub(crate) fn settles(&self) -> bool {
+        self.settling.is_some_and(|(id, time, since)| {
+            self.seen_top == Some(id) && since.is_none_or(|at| at.elapsed() < time)
+        })
     }
 
     /// Shows a toast below the others, or in the place of the one with its key.

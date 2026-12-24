@@ -124,6 +124,7 @@ impl Model {
             Op::Suspend | Op::Resume => Err(ModelError::NotTreeOp("suspend")),
             Op::Scroll { .. } => Err(ModelError::NotTreeOp("scroll")),
             Op::Bell => Err(ModelError::NotTreeOp("bell")),
+            Op::Settle { .. } => Err(ModelError::NotTreeOp("settle")),
             Op::Copy { .. } => Err(ModelError::NotTreeOp("copy")),
             Op::SetLinks { .. } => Err(ModelError::NotTreeOp("set_links")),
             Op::SetTheme { .. } => Err(ModelError::NotTreeOp("set_theme")),
