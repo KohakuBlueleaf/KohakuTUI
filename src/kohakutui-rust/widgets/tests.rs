@@ -1482,6 +1482,27 @@ fn composer_modes_chips_detach_and_the_editor_hook() {
 }
 
 #[test]
+fn a_line_end_inside_a_paste_does_not_answer() {
+    let many = map(vec![("multiline", true.into())]);
+    let text = map(vec![("control", "text".into())]);
+    for (kind, props, left) in [
+        ("prompt", many, "a\nb"),
+        ("prompt", map(vec![]), "a b"),
+        ("field", text, "a b"),
+    ] {
+        let mut c = build(kind, &props).unwrap();
+        let mut out = keys(c.as_mut(), &chars("a"));
+        let mods = KeyModifiers::NONE;
+        c.on_input(&Input::Key { code: KeyCode::Enter, mods, pasted: true }, &mut out);
+        assert!(!out.iter().any(|e| matches!(e, Emit::Submit(_))), "{kind}: {out:?}");
+        let mut typed = chars("b");
+        typed.push(key(KeyCode::Enter));
+        let out = keys(c.as_mut(), &typed);
+        assert_eq!(out.last(), Some(&Emit::Submit(left.into())), "{kind}");
+    }
+}
+
+#[test]
 fn a_prompt_reports_what_is_typed_only_when_asked() {
     let mut silent = build("prompt", &map(vec![("question", "why?".into())])).unwrap();
     assert!(keys(silent.as_mut(), &chars("no")).is_empty());

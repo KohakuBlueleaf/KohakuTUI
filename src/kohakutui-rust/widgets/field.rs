@@ -543,9 +543,10 @@ impl Field {
         let before = self.editor.text().to_owned();
         match input {
             Input::Paste(s) => self.editor.insert(&s.replace(['\r', '\n'], " ")),
-            Input::Key { code, mods, .. } => {
+            Input::Key { code, mods, pasted } => {
                 let ctrl = mods.contains(KeyModifiers::CONTROL);
                 match code {
+                    KeyCode::Enter if *pasted => self.editor.insert(" "),
                     KeyCode::Char('u') if ctrl => self.editor.kill_to_line_start(),
                     KeyCode::Char('w') if ctrl => self.editor.delete_word_back(),
                     KeyCode::Char(c) if !ctrl => self.editor.insert(&c.to_string()),
