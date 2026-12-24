@@ -409,7 +409,9 @@ class Confirm(Component):
 @dataclass
 class Prompt(Component):
     """A question with a text answer; submits the text. ``esc`` is what the hint says esc does,
-    instead of "cancel"."""
+    instead of "cancel". ``report_draft=True`` sends ``change`` with ``{"draft": text}``
+    whenever the text changes, so that what was typed outlives a dialog that is closed.
+    """
 
     kind: ClassVar[str] = "prompt"
     question: str = ""
@@ -419,6 +421,7 @@ class Prompt(Component):
     dock: str | None = None
     secret: bool | None = None
     esc: str | None = None
+    report_draft: bool | None = None
 
 
 @dataclass

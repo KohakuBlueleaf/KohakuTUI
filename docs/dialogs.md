@@ -105,6 +105,8 @@ selected element is a solid bar; the hint line names only that area's keys.
 
 A question with a text answer. `question`, `placeholder`, `value` (prefill), `multiline`
 (alt+enter for a newline), `secret` (shown as •, answered as typed), `esc` (as for a picker), `dock`.
+With `report_draft` it sends `change` with `{"draft": text}` whenever the text changes, so that
+the app still has what was typed when the dialog is closed; `value` puts it back.
 
 ## Confirm
 

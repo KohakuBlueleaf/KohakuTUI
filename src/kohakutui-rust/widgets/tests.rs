@@ -1467,6 +1467,24 @@ fn composer_modes_chips_detach_and_the_editor_hook() {
 }
 
 #[test]
+fn a_prompt_reports_what_is_typed_only_when_asked() {
+    let mut silent = build("prompt", &map(vec![("question", "why?".into())])).unwrap();
+    assert!(keys(silent.as_mut(), &chars("no"), TYPED).is_empty());
+
+    let props = map(vec![("report_draft", true.into()), ("value", "be".into())]);
+    let mut c = build("prompt", &props).unwrap();
+    let out = keys(c.as_mut(), &[key(KeyCode::Left), key(KeyCode::End)], TYPED);
+    assert!(out.is_empty(), "a move is not a change: {out:?}");
+    let out = keys(c.as_mut(), &chars("e"), TYPED);
+    assert!(
+        matches!(&out[..], [Emit::Change(v)] if format!("{v:?}").contains("bee")),
+        "{out:?}"
+    );
+    let out = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    assert!(matches!(&out[..], [Emit::Submit(_)]), "{out:?}");
+}
+
+#[test]
 fn diff_compares_old_and_new_into_numbered_hunks() {
     let old = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj";
     let new = "a\nb\nc\nd\nE\nf\ng\nh\ni\nj\nk";
