@@ -1853,6 +1853,50 @@ fn pressed(code: KeyCode) -> Input {
 }
 
 #[test]
+fn new_items_leave_a_picker_where_it_is_while_something_is_typed() {
+    let item = |group: &str, label: &str, words: &str| -> Value {
+        map(vec![
+            ("group", group.into()),
+            ("label", label.into()),
+            ("value", label.into()),
+            ("words", words.into()),
+        ])
+    };
+    let items = |late: &str| {
+        let rows = vec![
+            item("running", "boat", ""),
+            item("saved", "lamp one", ""),
+            item("saved", "chair", late),
+            item("saved", "lamp two", ""),
+        ];
+        map(vec![("items", Value::Array(rows)), ("sidebar", true.into())])
+    };
+    let enter = [key(KeyCode::Enter)];
+    let chosen = |c: &mut dyn Component| match keys(c, &enter).pop() {
+        Some(Emit::Select { value, .. }) => value,
+        other => panic!("{other:?}"),
+    };
+
+    let mut c = build("picker", &items("")).unwrap();
+    keys(c.as_mut(), &chars("lamp"));
+    keys(c.as_mut(), &[key(KeyCode::Down)]);
+    c.update(&items("a lamp was said in it")).unwrap();
+    assert_eq!(chosen(c.as_mut()), "lamp two".into());
+
+    // Nothing was found before: the first that is.
+    let mut c = build("picker", &items("")).unwrap();
+    keys(c.as_mut(), &chars("walrus"));
+    c.update(&items("a walrus")).unwrap();
+    assert_eq!(chosen(c.as_mut()), "chair".into());
+
+    // With nothing typed it opens anew.
+    let mut c = build("picker", &items("")).unwrap();
+    keys(c.as_mut(), &[key(KeyCode::Left), key(KeyCode::Down), key(KeyCode::Right)]);
+    c.update(&items("")).unwrap();
+    assert_eq!(chosen(c.as_mut()), "boat".into());
+}
+
+#[test]
 fn a_picker_reports_its_filter_only_when_asked() {
     let items = || Value::Array(vec!["alpha".into(), "beta".into()]);
     let typed = |mut props: Vec<(&str, Value)>| {

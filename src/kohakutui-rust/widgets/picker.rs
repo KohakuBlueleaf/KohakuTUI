@@ -297,6 +297,28 @@ impl Picker {
         }
     }
 
+    /// The category and the value of the highlighted item while something is typed.
+    fn place_in_filter(&self) -> Option<(String, Option<Value>)> {
+        if self.filter.is_empty() {
+            return None;
+        }
+        let category = self.categories().get(self.cat).cloned().unwrap_or_default();
+        let at = self.view().get(self.selected).copied();
+        Some((category, at.map(|i| self.items[i].value.clone())))
+    }
+
+    /// Back to that place among new items, or to the first one that is found.
+    fn stay_at(&mut self, category: &str, value: Option<&Value>) {
+        let cats = self.categories();
+        self.cat = cats.iter().position(|c| c == category).unwrap_or(0);
+        self.follow_matches();
+        let view = self.view();
+        self.selected = view
+            .iter()
+            .position(|&i| Some(&self.items[i].value) == value)
+            .unwrap_or(0);
+    }
+
     fn switch_category(&mut self, delta: isize) {
         let n = self.categories().len() as isize;
         if n == 0 {
@@ -810,6 +832,7 @@ impl Component for Picker {
         upd_bool(p, "multi", &mut self.multi, false);
         super::upd_dock(p, &mut self.dock);
         if let Some(items) = get(p, "items") {
+            let here = self.place_in_filter();
             self.items = items
                 .as_array()
                 .map(|v| v.iter().map(item_of).collect())
@@ -823,6 +846,9 @@ impl Component for Picker {
             self.selected = current
                 .and_then(|i| self.view().iter().position(|&x| x == i))
                 .unwrap_or(0);
+            if let Some((category, value)) = here {
+                self.stay_at(&category, value.as_ref());
+            }
         }
         // `section` opens on a named section instead of the current item's
         if let Some(name) = str_of(p, "section") {
