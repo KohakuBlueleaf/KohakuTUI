@@ -476,6 +476,9 @@ fn a_batch_is_invisible_under_its_threshold_and_folds_like_the_web_from_it() {
             "  ⎿  result 1  (ctrl+o to expand)"
         ]
     );
+    // The hint never breaks over the edge: without room for it the arrow says it alone.
+    let narrow = texts(&cell_parts(&m, 20, 32, &c).all());
+    assert_eq!((narrow[1].as_str(), narrow.len()), ("  ⎿  result 0", 5));
 
     let mut m = Model::new();
     batch(&mut m, 20, 6);

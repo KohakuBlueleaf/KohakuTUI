@@ -196,7 +196,7 @@ impl Cell {
         self.foldable() && !(ctx.expand_all ^ toggled)
     }
 
-    /// The folded cell's line under its header.
+    /// The folded cell's line under its header; how to open it is said where there is room.
     pub fn summary_lines(&self, width: u16, sealed: bool) -> Vec<Line<'static>> {
         let text = match (&self.summary, &self.trailer) {
             (Some(s), _) => s.clone(),
@@ -204,14 +204,18 @@ impl Cell {
             _ if sealed => word("done"),
             _ => word("running…"),
         };
-        let spans = [
+        let mut spans = vec![
             Span::styled("  ⎿  ", source::decor(theme::muted())),
             Span::raw(text),
-            Span::styled(
-                format!("  {}", word("(ctrl+o to expand)")),
-                source::decor(theme::muted()),
-            ),
         ];
+        let hint = Span::styled(
+            format!("  {}", word("(ctrl+o to expand)")),
+            source::decor(theme::muted()),
+        );
+        let used: usize = spans.iter().map(Span::width).sum();
+        if used + hint.width() <= width as usize {
+            spans.push(hint);
+        }
         wrap_spans(&spans, width as usize)
     }
 
