@@ -119,7 +119,8 @@ impl Component for Confirm {
     }
 }
 
-/// A question with a text answer; submits the text.
+/// A question with a text answer; submits the text. With `report_draft` every change of the
+/// text emits `change` `{"draft": text}`, as the composer does.
 #[derive(Debug, Default)]
 pub struct Prompt {
     question: String,
@@ -131,6 +132,9 @@ pub struct Prompt {
     secret: bool,
     /// What the hint says esc does, instead of "cancel".
     esc: Option<String>,
+    report_draft: bool,
+    /// The text that was reported last, or set by the app.
+    reported: String,
 }
 
 impl Prompt {
@@ -185,8 +189,10 @@ impl Component for Prompt {
         upd_bool(p, "multiline", &mut self.multiline, false);
         upd_bool(p, "secret", &mut self.secret, false);
         upd_opt_str(p, "esc", &mut self.esc);
+        upd_bool(p, "report_draft", &mut self.report_draft, false);
         if let Some(v) = get(p, "value") {
             self.editor.set(&display(v));
+            self.reported = self.editor.text().to_owned();
         }
         Ok(())
     }
@@ -214,7 +220,13 @@ impl Component for Prompt {
     }
 
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
-        edit(&mut self.editor, input, self.multiline, out)
+        let consumed = edit(&mut self.editor, input, self.multiline, out);
+        if self.report_draft && self.editor.text() != self.reported {
+            self.reported = self.editor.text().to_owned();
+            let draft = vec![("draft".into(), self.reported.clone().into())];
+            out.push(Emit::Change(Value::Map(draft)));
+        }
+        consumed
     }
 
     fn cursor(&self, width: u16) -> Option<(u16, u16)> {

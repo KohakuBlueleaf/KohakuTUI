@@ -23,6 +23,7 @@ from kohakutui import (
     Markdown,
     Picker,
     Progress,
+    Prompt,
     Sparkline,
     Stack,
     Table,
@@ -351,6 +352,27 @@ class TestApp:
         assert asyncio.run(flow()) == ("two", "hey")
         with pytest.raises(RuntimeError):
             next(app.events())
+
+    def test_what_was_typed_is_known_when_a_prompt_is_taken_away(self, app: App):
+        drafts = []
+
+        def opened(node):
+            app.on("change", node)(lambda ev: drafts.append(ev.value["draft"]))
+
+        async def flow():
+            spec = Prompt(question="Which bucket?", value="eu", report_draft=True)
+            asking = asyncio.create_task(app.run_dialog_async(spec, on_open=opened))
+            await asyncio.to_thread(
+                until, app, lambda: "Which bucket?" in "\n".join(app.screen())
+            )
+            app.inject({"text": "-west"})
+            await asyncio.to_thread(until, app, lambda: "eu-west" in drafts)
+            asking.cancel()
+            await asyncio.gather(asking, return_exceptions=True)
+
+        asyncio.run(flow())
+        until(app, lambda: "Which bucket?" not in "\n".join(app.screen()))
+        assert drafts[-1] == "eu-west"
 
     def test_widgets_receive_their_own_events_only(self, app: App):
         widget = Counter()
