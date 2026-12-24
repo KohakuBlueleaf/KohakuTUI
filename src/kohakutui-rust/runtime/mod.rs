@@ -6,6 +6,7 @@
 
 mod engine;
 mod input;
+mod pasting;
 #[cfg(feature = "python")]
 pub(crate) mod python;
 mod session;
@@ -75,9 +76,9 @@ impl Default for Config {
 /// Input for the engine thread, from the input thread or injected by tests.
 #[derive(Debug, Clone)]
 pub enum InputEv {
-    /// A real key or paste, stamped when it was read.
+    /// A real key or paste.
     Input(Input),
-    /// A synthetic key `gap` after the previous synthetic one (typing vs. paste-burst pace).
+    /// A synthetic key `gap` after the previous synthetic one (typing or paste pace).
     Typed {
         code: KeyCode,
         mods: KeyModifiers,

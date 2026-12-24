@@ -20,23 +20,12 @@ fn texts(c: &dyn Component, width: u16) -> Vec<String> {
     c.lines(width, &ctx()).iter().map(plain).collect()
 }
 
-thread_local! {
-    /// One clock per test thread, so key timestamps only move forward across calls.
-    static CLOCK: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
-}
-
-/// Feeds keys `gap` apart on the thread's clock, like a person typing; returns every emit.
-fn keys(c: &mut dyn Component, keys: &[(KeyCode, KeyModifiers)], gap: Duration) -> Vec<Emit> {
+/// Feeds keys, like a person typing; returns every emit.
+fn keys(c: &mut dyn Component, keys: &[(KeyCode, KeyModifiers)]) -> Vec<Emit> {
     let mut out = Vec::new();
-    let mut at = CLOCK.with(|c| c.get()).unwrap_or_else(Instant::now);
-
     for (code, mods) in keys {
-        at += gap;
-        c.on_input(&Input::Key { code: *code, mods: *mods, at }, &mut out);
+        c.on_input(&Input::Key { code: *code, mods: *mods, pasted: false }, &mut out);
     }
-
-    // a fresh call starts after a pause, so the first key never continues a burst
-    CLOCK.with(|c| c.set(Some(at + Duration::from_secs(1))));
     out
 }
 
@@ -45,9 +34,6 @@ fn chars(s: &str) -> Vec<(KeyCode, KeyModifiers)> {
         .map(|c| (KeyCode::Char(c), KeyModifiers::NONE))
         .collect()
 }
-
-const TYPED: Duration = Duration::from_millis(60);
-const PASTED: Duration = Duration::from_micros(300);
 
 #[test]
 fn every_registered_kind_builds_and_renders_in_a_narrow_width() {
@@ -90,20 +76,9 @@ fn composer_submits_typed_text_and_clears() {
     let mut c = build("composer", &Value::Map(vec![])).unwrap();
     let mut seq = chars("hello");
     seq.push((KeyCode::Enter, KeyModifiers::NONE));
-    let out = keys(c.as_mut(), &seq, TYPED);
+    let out = keys(c.as_mut(), &seq);
     assert_eq!(out, vec![Emit::Submit("hello".into())]);
     assert_eq!(texts(c.as_ref(), 40), vec!["› "]);
-}
-
-#[test]
-fn composer_treats_enter_inside_a_key_burst_as_a_newline() {
-    let mut c = build("composer", &Value::Map(vec![])).unwrap();
-    let mut seq = chars("line one");
-    seq.push((KeyCode::Enter, KeyModifiers::NONE));
-    seq.extend(chars("line two"));
-    let out = keys(c.as_mut(), &seq, PASTED);
-    assert!(out.is_empty(), "a pasted newline must not submit: {out:?}");
-    assert_eq!(texts(c.as_ref(), 40), vec!["› line one", "  line two"]);
 }
 
 #[test]
@@ -113,18 +88,10 @@ fn composer_shift_enter_inserts_a_newline_and_history_walks_back() {
     seq.push((KeyCode::Enter, KeyModifiers::SHIFT));
     seq.extend(chars("b"));
     seq.push((KeyCode::Enter, KeyModifiers::NONE));
-    let out = keys(c.as_mut(), &seq, TYPED);
+    let out = keys(c.as_mut(), &seq);
     assert_eq!(out, vec![Emit::Submit("a\nb".into())]);
-    keys(c.as_mut(), &[(KeyCode::Up, KeyModifiers::NONE)], TYPED);
+    keys(c.as_mut(), &[(KeyCode::Up, KeyModifiers::NONE)]);
     assert_eq!(texts(c.as_ref(), 40), vec!["› a", "  b"]);
-}
-
-#[test]
-fn composer_burst_needs_keys_close_together_not_just_a_fast_enter() {
-    let mut c = build("composer", &Value::Map(vec![])).unwrap();
-    keys(c.as_mut(), &chars("hi"), PASTED);
-    let out = keys(c.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)], PASTED);
-    assert_eq!(out, vec![Emit::Submit("hi".into())]);
 }
 
 #[test]
@@ -202,7 +169,7 @@ fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
     );
     assert_eq!(first[4..6], ["", ""]);
 
-    keys(p.as_mut(), &down, TYPED);
+    keys(p.as_mut(), &down);
     let second = trimmed(p.as_ref(), 40);
     assert_eq!(second.len(), first.len(), "moving does not change the height");
     let expected = [
@@ -234,7 +201,7 @@ fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
     ];
     let mut p = build("picker", &map(props)).unwrap();
     let one = trimmed(p.as_ref(), 60);
-    keys(p.as_mut(), &[(KeyCode::Left, KeyModifiers::NONE), down[0]], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Left, KeyModifiers::NONE), down[0]]);
     let two = trimmed(p.as_ref(), 60);
     assert_eq!(one.len(), two.len());
     let shown = two.join(" ");
@@ -257,8 +224,7 @@ fn up_and_down_move_between_the_buttons_of_a_card() {
     let props = map(vec![("actions", actions), ("back", true.into())]);
     let mut card = build("card", &props).unwrap();
     let mut out = Vec::new();
-    let at = Instant::now();
-    let press = |code| Input::Key { code, mods: KeyModifiers::NONE, at };
+    let press = |code| Input::Key { code, mods: KeyModifiers::NONE, pasted: false };
     assert!(!card.on_input(&press(KeyCode::Up), &mut out), "nothing above the first");
     assert!(card.on_input(&press(KeyCode::Down), &mut out));
     assert!(card.on_input(&press(KeyCode::Down), &mut out));
@@ -305,15 +271,15 @@ fn back_makes_left_close_a_picker_or_card_with_reason_back() {
     let back = vec![Emit::Close("back".into())];
     let items = Value::Array(vec!["a".into()]);
     let mut p = build("picker", &map(vec![("items", items), ("back", true.into())])).unwrap();
-    assert_eq!(keys(p.as_mut(), &left, TYPED), back);
-    keys(p.as_mut(), &chars("ab"), TYPED);
+    assert_eq!(keys(p.as_mut(), &left), back);
+    keys(p.as_mut(), &chars("ab"));
     // ← is never a caret key in a picker: with nothing to its left it goes back
-    assert_eq!(keys(p.as_mut(), &left, TYPED), back);
+    assert_eq!(keys(p.as_mut(), &left), back);
 
     let actions = Value::Array(vec!["x".into(), "y".into()]);
     let card_props = map(vec![("actions", actions), ("back", true.into())]);
     let mut card = build("card", &card_props).unwrap();
-    assert_eq!(keys(card.as_mut(), &left, TYPED), back);
+    assert_eq!(keys(card.as_mut(), &left), back);
 }
 
 #[test]
@@ -330,9 +296,9 @@ fn a_segmented_button_chooses_a_segment_with_left_and_right() {
     // focused: the chosen segment is the highlighted one; → moves it, ← at the start stays
     let focused = |b: &dyn Component| plain(&b.lines(60, &ctx().focused(true))[0]);
     assert!(focused(b.as_ref()).starts_with(" ● 2 creatures "));
-    assert!(keys(b.as_mut(), &[(KeyCode::Right, none)], TYPED).is_empty());
+    assert!(keys(b.as_mut(), &[(KeyCode::Right, none)]).is_empty());
     assert!(focused(b.as_ref()).ends_with(" ! 1 waiting "), "{}", focused(b.as_ref()));
-    let out = keys(b.as_mut(), &[(KeyCode::Enter, none)], TYPED);
+    let out = keys(b.as_mut(), &[(KeyCode::Enter, none)]);
     assert_eq!(out, vec![Emit::Select { index: 1, value: "approvals".into() }]);
 
     // an update keeps the choice; a click picks the segment under it
@@ -357,8 +323,8 @@ fn a_button_highlights_when_focused_and_selects_on_enter() {
 
     let enter = [(KeyCode::Enter, KeyModifiers::NONE)];
     let selected = vec![Emit::Select { index: 0, value: "tasks".into() }];
-    assert_eq!(keys(b.as_mut(), &enter, TYPED), selected);
-    let typed = keys(b.as_mut(), &chars("x"), TYPED);
+    assert_eq!(keys(b.as_mut(), &enter), selected);
+    let typed = keys(b.as_mut(), &chars("x"));
     assert!(typed.is_empty(), "a button takes no text");
 }
 
@@ -366,7 +332,7 @@ fn a_button_highlights_when_focused_and_selects_on_enter() {
 fn composer_lets_down_go_when_it_has_nothing_below() {
     let mut c = build("composer", &Value::Map(vec![])).unwrap();
     let mut out = Vec::new();
-    let down = Input::Key { code: KeyCode::Down, mods: KeyModifiers::NONE, at: Instant::now() };
+    let down = Input::Key { code: KeyCode::Down, mods: KeyModifiers::NONE, pasted: false };
     assert!(!c.on_input(&down, &mut out), "an empty input with no history lets ↓ through");
 }
 
@@ -374,8 +340,8 @@ fn composer_lets_down_go_when_it_has_nothing_below() {
 fn dialogs_leave_unused_letters_and_digits_for_the_input() {
     let mut confirm = build("confirm", &map(vec![("question", "Sure?".into())])).unwrap();
     let mut out = Vec::new();
-    let at = Instant::now();
-    let key = |c: char| Input::Key { code: KeyCode::Char(c), mods: KeyModifiers::NONE, at };
+    let key =
+        |c: char| Input::Key { code: KeyCode::Char(c), mods: KeyModifiers::NONE, pasted: false };
     assert!(!confirm.on_input(&key('h'), &mut out), "only y and n are confirm's letters");
     assert!(confirm.on_input(&key('y'), &mut out));
 
@@ -392,7 +358,7 @@ fn a_boxed_composer_draws_its_border_and_keeps_the_caret_inside() {
     assert_eq!(texts(c.as_ref(), 12), vec!["╭──────────╮", "│ > ask    │", "╰──────────╯"]);
     assert_eq!(c.cursor(12), Some((1, 4)));
 
-    keys(c.as_mut(), &chars("abcdefghij"), TYPED);
+    keys(c.as_mut(), &chars("abcdefghij"));
     let out = texts(c.as_ref(), 12);
     assert_eq!(out.len(), 4, "a long line wraps inside the box: {out:#?}");
     assert!(out.iter().all(|l| display_width(l) == 12), "{out:#?}");
@@ -406,7 +372,7 @@ fn backslash_enter_inserts_a_newline_instead_of_submitting() {
     seq.push((KeyCode::Enter, KeyModifiers::NONE));
     seq.extend(chars("two"));
     seq.push((KeyCode::Enter, KeyModifiers::NONE));
-    let out = keys(c.as_mut(), &seq, TYPED);
+    let out = keys(c.as_mut(), &seq);
     assert_eq!(out, vec![Emit::Submit("one\ntwo".into())]);
 }
 
@@ -420,7 +386,7 @@ fn rich_submit_tells_ctrl_enter_from_enter() {
     // ctrl+s is the same "send now" where a terminal cannot tell ctrl+enter apart
     seq.extend(chars("go"));
     seq.push((KeyCode::Char('s'), KeyModifiers::CONTROL));
-    let out = keys(c.as_mut(), &seq, TYPED);
+    let out = keys(c.as_mut(), &seq);
     let sub = |t: &str, now: bool| {
         Emit::Submit(Value::Map(vec![("text".into(), t.into()), ("now".into(), now.into())]))
     };
@@ -433,7 +399,7 @@ fn composer_submits_a_command_typed_in_full() {
     let mut c = build("composer", &map(vec![("commands", cmds)])).unwrap();
     let mut seq = chars("/model");
     seq.push((KeyCode::Enter, KeyModifiers::NONE));
-    let out = keys(c.as_mut(), &seq, TYPED);
+    let out = keys(c.as_mut(), &seq);
     assert_eq!(out, vec![Emit::Submit("/model".into())]);
 }
 
@@ -444,12 +410,12 @@ fn composer_completes_a_slash_command_before_submitting() {
         map(vec![("name", "clear".into())]),
     ]);
     let mut c = build("composer", &map(vec![("commands", cmds)])).unwrap();
-    keys(c.as_mut(), &chars("/mo"), TYPED);
+    keys(c.as_mut(), &chars("/mo"));
     assert!(texts(c.as_ref(), 40).iter().any(|l| l.contains("/model")));
-    let out = keys(c.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)], TYPED);
+    let out = keys(c.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)]);
     assert!(out.is_empty());
     assert_eq!(texts(c.as_ref(), 40)[0], "› /model ");
-    let out = keys(c.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)], TYPED);
+    let out = keys(c.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)]);
     assert_eq!(out, vec![Emit::Submit("/model ".into())]);
 }
 
@@ -457,11 +423,11 @@ fn composer_completes_a_slash_command_before_submitting() {
 fn picker_filters_fuzzily_and_selects_the_original_index() {
     let items = Value::Array(vec!["gpt-5".into(), "claude-opus".into(), "gemini-pro".into()]);
     let mut p = build("picker", &map(vec![("items", items)])).unwrap();
-    keys(p.as_mut(), &chars("cop"), TYPED);
+    keys(p.as_mut(), &chars("cop"));
     let shown = texts(p.as_ref(), 40);
     assert!(shown.iter().any(|l| l.contains("claude-opus")), "{shown:?}");
     assert!(!shown.iter().any(|l| l.contains("gpt-5")), "{shown:?}");
-    let out = keys(p.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)], TYPED);
+    let out = keys(p.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)]);
     assert_eq!(out, vec![Emit::Select { index: 1, value: "claude-opus".into() }]);
 }
 
@@ -501,7 +467,7 @@ fn picker_rows_with_choices_group_open_on_current_and_cycle_options() {
     assert!(hint.contains("↑↓ move") && hint.contains("→ options"), "{hint}");
 
     // → focuses the options; ↑↓ change the focused one, → moves to the next group
-    keys(p.as_mut(), &[(KeyCode::Right, none)], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Right, none)]);
     let hint = texts(p.as_ref(), 80).last().unwrap().clone();
     assert!(hint.contains("↑↓ change reasoning") && hint.contains("← list"), "{hint}");
     let seq = [
@@ -509,8 +475,8 @@ fn picker_rows_with_choices_group_open_on_current_and_cycle_options() {
         (KeyCode::Right, none),
         (KeyCode::Up, none),
     ];
-    assert!(keys(p.as_mut(), &seq, TYPED).is_empty());
-    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)], TYPED);
+    assert!(keys(p.as_mut(), &seq).is_empty());
+    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)]);
     let chosen = map(vec![("reasoning", "max".into()), ("speed", "fast".into())]);
     let value = Value::Map(vec![
         ("value".into(), "codex/gpt-6-astra".into()),
@@ -519,8 +485,8 @@ fn picker_rows_with_choices_group_open_on_current_and_cycle_options() {
     assert_eq!(out, vec![Emit::Select { index: 1, value }]);
 
     // the filter matches the group too; plain rows still select their plain value
-    keys(p.as_mut(), &chars("open"), TYPED);
-    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)], TYPED);
+    keys(p.as_mut(), &chars("open"));
+    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)]);
     assert_eq!(out, vec![Emit::Select { index: 0, value: "openai/gpt-5.5".into() }]);
 }
 
@@ -547,15 +513,15 @@ fn a_multi_picker_ticks_with_space_and_answers_every_ticked_value_in_order() {
         (KeyCode::Down, none),
         (KeyCode::Char(' '), none),
     ];
-    assert!(keys(p.as_mut(), &seq, TYPED).is_empty(), "space ticks, it does not filter");
-    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)], TYPED);
+    assert!(keys(p.as_mut(), &seq).is_empty(), "space ticks, it does not filter");
+    let out = keys(p.as_mut(), &[(KeyCode::Enter, none)]);
     let picked = Value::Array(vec!["green".into(), "blue".into()]);
     assert_eq!(out, vec![Emit::Select { index: 2, value: picked }]);
 
     // nothing ticked: enter answers the highlighted row alone
     let items = Value::Array(vec![item("a", false), item("b", false)]);
     let mut p = build("picker", &map(vec![("items", items), ("multi", true.into())])).unwrap();
-    let out = keys(p.as_mut(), &[(KeyCode::Down, none), (KeyCode::Enter, none)], TYPED);
+    let out = keys(p.as_mut(), &[(KeyCode::Down, none), (KeyCode::Enter, none)]);
     let only = Value::Array(vec!["b".into()]);
     assert_eq!(out, vec![Emit::Select { index: 1, value: only }]);
 }
@@ -608,7 +574,7 @@ fn the_focused_area_is_tinted_and_its_selected_row_is_a_selection_bar() {
     assert!(list.iter().skip(1).all(|b| *b == Some(tint)), "other rows: {list:?}");
 
     // sections focused: now the column is tinted and the current section is the bar
-    keys(p.as_mut(), &[(KeyCode::Left, none)], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Left, none)]);
     let (side, list) = bgs(p.as_ref(), 1);
     assert!(side.iter().all(|b| *b == Some(tint)), "{side:?}");
     assert!(list.iter().all(|b| b.is_none()), "the list is no longer tinted: {list:?}");
@@ -617,7 +583,7 @@ fn the_focused_area_is_tinted_and_its_selected_row_is_a_selection_bar() {
 
     // rows past a short section keep the separator in its column, focused area or not
     for zone_key in [KeyCode::Right, KeyCode::Left] {
-        keys(p.as_mut(), &[(zone_key, none)], TYPED);
+        keys(p.as_mut(), &[(zone_key, none)]);
         let rows = texts(p.as_ref(), 50);
         let cols: Vec<usize> = rows[1..4]
             .iter()
@@ -681,14 +647,14 @@ fn a_sidebar_picker_lists_one_category_at_a_time_and_follows_the_filter() {
     assert!(shown[5].contains("← sections") && shown[5].contains("→ options"), "{shown:#?}");
 
     // ← focuses the sections: ↓ is the next section there, not the next item
-    keys(p.as_mut(), &[(KeyCode::Left, none)], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Left, none)]);
     let hint = texts(p.as_ref(), 70)[5].clone();
     assert!(hint.contains("↑↓ section") && hint.contains("→ list"), "{hint}");
-    keys(p.as_mut(), &[(KeyCode::Down, none)], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Down, none)]);
     assert!(texts(p.as_ref(), 70)
         .iter()
         .any(|l| l.contains("claude-opus")));
-    keys(p.as_mut(), &[(KeyCode::Up, none)], TYPED);
+    keys(p.as_mut(), &[(KeyCode::Up, none)]);
     // → back to the list, → into the options, → to the speed group, ↓ to fast
     let seq = [
         (KeyCode::Right, none),
@@ -697,7 +663,7 @@ fn a_sidebar_picker_lists_one_category_at_a_time_and_follows_the_filter() {
         (KeyCode::Down, none),
         (KeyCode::Enter, none),
     ];
-    let out = keys(p.as_mut(), &seq, TYPED);
+    let out = keys(p.as_mut(), &seq);
     let chosen = map(vec![("reasoning", "low".into()), ("speed", "fast".into())]);
     let value = Value::Map(vec![
         ("value".into(), "codex/gpt-6-astra".into()),
@@ -707,7 +673,7 @@ fn a_sidebar_picker_lists_one_category_at_a_time_and_follows_the_filter() {
 
     // typing always filters (and gives the keys to the list); with no match here the list
     // moves to a category that has one
-    keys(p.as_mut(), &chars("opus"), TYPED);
+    keys(p.as_mut(), &chars("opus"));
     assert!(texts(p.as_ref(), 70).last().unwrap().contains("↑↓ move"));
     let shown = texts(p.as_ref(), 70);
     assert!(shown.iter().any(|l| l.starts_with("› anthropic")), "{shown:#?}");
@@ -721,7 +687,7 @@ fn a_sidebar_picker_lists_one_category_at_a_time_and_follows_the_filter() {
 
     // nothing matches yet: the list goes to the first match that is appended, and stays
     // there when another category gets one
-    keys(p.as_mut(), &chars("-9"), TYPED);
+    keys(p.as_mut(), &chars("-9"));
     for group in ["openai", "codex"] {
         p.append(&Value::Array(vec![item("opus-9", group, false)]))
             .unwrap();
@@ -780,11 +746,11 @@ fn a_scroll_box_windows_its_content_follows_the_tail_and_maps_action_keys() {
     );
 
     // ↑ scrolls back, home goes to the top, new content does not move a scrolled view
-    keys(sc.as_mut(), &[(KeyCode::Up, none)], TYPED);
+    keys(sc.as_mut(), &[(KeyCode::Up, none)]);
     assert_eq!(shown(sc.as_ref(), 10)[..3], ["line 6", "line 7", "line 8"]);
-    keys(sc.as_mut(), &[(KeyCode::Home, none)], TYPED);
+    keys(sc.as_mut(), &[(KeyCode::Home, none)]);
     assert_eq!(shown(sc.as_ref(), 10)[0], "line 0");
-    keys(sc.as_mut(), &[(KeyCode::End, none)], TYPED);
+    keys(sc.as_mut(), &[(KeyCode::End, none)]);
     assert_eq!(
         shown(sc.as_ref(), 12)[..3],
         ["line 9", "line 10", "line 11"],
@@ -792,10 +758,10 @@ fn a_scroll_box_windows_its_content_follows_the_tail_and_maps_action_keys() {
     );
 
     // a mapped key selects its action; an unmapped one is not consumed
-    let out = keys(sc.as_mut(), &chars("k"), TYPED);
+    let out = keys(sc.as_mut(), &chars("k"));
     assert_eq!(out, vec![Emit::Select { index: 0, value: "stop".into() }]);
     assert!(!sc.on_input(
-        &Input::Key { code: KeyCode::Char('z'), mods: none, at: Instant::now() },
+        &Input::Key { code: KeyCode::Char('z'), mods: none, pasted: false },
         &mut Vec::new()
     ));
 
@@ -809,19 +775,19 @@ fn a_scroll_box_windows_its_content_follows_the_tail_and_maps_action_keys() {
 fn a_secret_prompt_draws_dots_and_answers_the_real_text() {
     let props = map(vec![("question", "API key".into()), ("secret", true.into())]);
     let mut p = build("prompt", &props).unwrap();
-    keys(p.as_mut(), &chars("sk-abc"), TYPED);
+    keys(p.as_mut(), &chars("sk-abc"));
     let shown = texts(p.as_ref(), 40);
     assert_eq!(shown[1], "› ••••••");
     assert!(!shown.iter().any(|l| l.contains("sk-abc")));
     assert_eq!(p.cursor(40), Some((1, 8)));
-    let out = keys(p.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)], TYPED);
+    let out = keys(p.as_mut(), &[(KeyCode::Enter, KeyModifiers::NONE)]);
     assert_eq!(out, vec![Emit::Submit("sk-abc".into())]);
 }
 
 #[test]
 fn confirm_and_card_emit_their_choice() {
     let mut c = build("confirm", &map(vec![("question", "Go?".into())])).unwrap();
-    assert_eq!(keys(c.as_mut(), &chars("y"), TYPED), vec![Emit::Submit(Value::Boolean(true))]);
+    assert_eq!(keys(c.as_mut(), &chars("y")), vec![Emit::Submit(Value::Boolean(true))]);
     let actions = Value::Array(vec![
         map(vec![("id", "ok".into()), ("label", "OK".into())]),
         map(vec![("id", "no".into()), ("label", "Cancel".into())]),
@@ -833,7 +799,6 @@ fn confirm_and_card_emit_their_choice() {
             (KeyCode::Right, KeyModifiers::NONE),
             (KeyCode::Enter, KeyModifiers::NONE),
         ],
-        TYPED,
     );
     assert_eq!(out, vec![Emit::Select { index: 1, value: "no".into() }]);
 }
@@ -1013,7 +978,6 @@ fn a_table_sets_numbers_right_and_its_header_chooses_a_column() {
             (KeyCode::Right, none),
             (KeyCode::Enter, none),
         ],
-        TYPED,
     );
     let count = Emit::Select { index: 1, value: "n".into() };
     assert_eq!(got, vec![count], "the last column holds");
@@ -1198,11 +1162,11 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
         ("step", 0.1.into()),
     ]);
     let mut slider = field(props);
-    let got = keys(slider.as_mut(), &[(KeyCode::Right, none), (KeyCode::Right, none)], TYPED);
+    let got = keys(slider.as_mut(), &[(KeyCode::Right, none), (KeyCode::Right, none)]);
     assert_eq!(changes(&got), vec![Value::from(0.3), Value::from(0.4)], "no float drift");
-    let got = keys(slider.as_mut(), &[(KeyCode::Right, KeyModifiers::SHIFT)], TYPED);
+    let got = keys(slider.as_mut(), &[(KeyCode::Right, KeyModifiers::SHIFT)]);
     assert_eq!(changes(&got), vec![Value::from(1)], "clamped to max");
-    assert!(changes(&keys(slider.as_mut(), &[(KeyCode::Right, none)], TYPED)).is_empty());
+    assert!(changes(&keys(slider.as_mut(), &[(KeyCode::Right, none)])).is_empty());
     let row = texts(slider.as_ref(), 60).remove(0);
     assert!(row.starts_with("Rate  1    ━━━━") && row.ends_with("●  0–1"), "{row}");
 
@@ -1217,19 +1181,19 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
         ("options", options),
     ]);
     let mut radio = field(props);
-    let got = keys(radio.as_mut(), &[(KeyCode::Right, none), (KeyCode::Right, none)], TYPED);
+    let got = keys(radio.as_mut(), &[(KeyCode::Right, none), (KeyCode::Right, none)]);
     assert_eq!(changes(&got), vec![Value::from("biz")], "stops at the last option");
     assert_eq!(texts(radio.as_ref(), 60)[0], "○ team  ● Business");
 
     // a checkbox flips with space
     let mut check = field(map(vec![("control", "checkbox".into()), ("label", "Annual".into())]));
-    let got = keys(check.as_mut(), &[(KeyCode::Char(' '), none)], TYPED);
+    let got = keys(check.as_mut(), &[(KeyCode::Char(' '), none)]);
     assert_eq!(changes(&got), vec![Value::from(true)]);
     assert_eq!(texts(check.as_ref(), 60)[0], "Annual  [✓] on");
 
     // text: every edit is a change; an echo of an older value never undoes newer typing
     let mut text = field(map(vec![("control", "text".into()), ("label", "Name".into())]));
-    let got = keys(text.as_mut(), &chars("Ann"), TYPED);
+    let got = keys(text.as_mut(), &chars("Ann"));
     assert_eq!(changes(&got), vec!["A".into(), "An".into(), "Ann".into()]);
     text.update(&map(vec![("value", "A".into())])).unwrap();
     text.update(&map(vec![("value", "An".into())])).unwrap();
@@ -1244,7 +1208,7 @@ fn fields_step_choose_flip_and_type_and_ignore_their_own_echoes() {
 
     // a number takes typed digits, replacing the shown value
     let mut number = field(map(vec![("control", "number".into()), ("value", 100.into())]));
-    let got = keys(number.as_mut(), &chars("25"), TYPED);
+    let got = keys(number.as_mut(), &chars("25"));
     assert_eq!(changes(&got), vec![Value::from(2), Value::from(25)]);
     let bad = map(vec![("control", "dial".into())]);
     assert!(build("field", &bad).is_err());
@@ -1342,8 +1306,8 @@ fn tabs_switch_by_arrow_and_by_a_click_on_their_label() {
     let mut tabs = build("tabs", &map(vec![("labels", labels)])).unwrap();
     let none = KeyModifiers::NONE;
     // ← at the first tab stays put; → moves on and reports the new index
-    assert!(keys(tabs.as_mut(), &[(KeyCode::Left, none)], TYPED).is_empty());
-    let out = keys(tabs.as_mut(), &[(KeyCode::Right, none)], TYPED);
+    assert!(keys(tabs.as_mut(), &[(KeyCode::Left, none)]).is_empty());
+    let out = keys(tabs.as_mut(), &[(KeyCode::Right, none)]);
     assert_eq!(out, vec![Emit::Change(Value::from(1u64))]);
 
     // " One │ Two │ Three ": each click inside a label picks that tab
@@ -1380,7 +1344,7 @@ fn ctrl(c: char) -> (KeyCode, KeyModifiers) {
 fn composer_asks_for_completions_and_puts_the_chosen_one_in_place() {
     let props = map(vec![("triggers", Value::Array(vec!["@".into()]))]);
     let mut c = build("composer", &props).unwrap();
-    let out = keys(c.as_mut(), &chars("see @sr"), TYPED);
+    let out = keys(c.as_mut(), &chars("see @sr"));
     let asks: Vec<_> = out
         .iter()
         .filter_map(|e| match e {
@@ -1394,12 +1358,12 @@ fn composer_asks_for_completions_and_puts_the_chosen_one_in_place() {
     c.update(&props).unwrap();
     assert!(texts(c.as_ref(), 40).iter().any(|l| l.trim() == "src/"));
     // a folder keeps completing: the word is now @src/ and asked about again
-    let out = keys(c.as_mut(), &[key(KeyCode::Tab)], TYPED);
+    let out = keys(c.as_mut(), &[key(KeyCode::Tab)]);
     assert!(texts(c.as_ref(), 40)[0].ends_with("see @src/"));
     assert!(matches!(out.last(), Some(Emit::Change(_))));
     let props = map(vec![("suggestions", Value::Array(vec![sug("src/main.rs")]))]);
     c.update(&props).unwrap();
-    keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Enter)]);
     assert_eq!(texts(c.as_ref(), 40)[0], "› see @src/main.rs ");
 }
 
@@ -1407,16 +1371,16 @@ fn composer_asks_for_completions_and_puts_the_chosen_one_in_place() {
 fn composer_ctrl_r_searches_history_and_esc_restores_the_draft() {
     let history = Value::Array(vec!["git status".into(), "cargo test".into(), "git log".into()]);
     let mut c = build("composer", &map(vec![("history", history)])).unwrap();
-    keys(c.as_mut(), &chars("draft"), TYPED);
+    keys(c.as_mut(), &chars("draft"));
     let mut seq = vec![ctrl('r')];
     seq.extend(chars("git"));
-    keys(c.as_mut(), &seq, TYPED);
+    keys(c.as_mut(), &seq);
     assert!(texts(c.as_ref(), 60)[0].contains("› git log"));
-    keys(c.as_mut(), &[ctrl('r')], TYPED);
+    keys(c.as_mut(), &[ctrl('r')]);
     assert!(texts(c.as_ref(), 60)[0].contains("› git status"));
-    keys(c.as_mut(), &[key(KeyCode::Esc)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Esc)]);
     assert_eq!(texts(c.as_ref(), 60)[0], "› draft");
-    keys(c.as_mut(), &[ctrl('r'), key(KeyCode::Char('c')), key(KeyCode::Enter)], TYPED);
+    keys(c.as_mut(), &[ctrl('r'), key(KeyCode::Char('c')), key(KeyCode::Enter)]);
     assert_eq!(texts(c.as_ref(), 60)[0], "› cargo test");
 }
 
@@ -1427,11 +1391,11 @@ fn composer_folds_a_long_paste_and_submits_it_whole() {
     let mut out = Vec::new();
     c.on_input(&Input::Paste(body.into()), &mut out);
     assert_eq!(texts(c.as_ref(), 60)[0], "› [Pasted text #1 +5 lines]");
-    out.extend(keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED));
+    out.extend(keys(c.as_mut(), &[key(KeyCode::Enter)]));
     assert_eq!(out, vec![Emit::Submit(body.into())]);
     // backspace after the token drops the paste whole
     c.on_input(&Input::Paste(body.into()), &mut out);
-    keys(c.as_mut(), &[key(KeyCode::Backspace)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Backspace)]);
     assert_eq!(texts(c.as_ref(), 60)[0], "› ");
 }
 
@@ -1444,43 +1408,43 @@ fn composer_modes_chips_detach_and_the_editor_hook() {
         ("attachments", Value::Array(vec!["a.png".into()])),
     ]);
     let mut c = build("composer", &props).unwrap();
-    keys(c.as_mut(), &chars("!ls"), TYPED);
+    keys(c.as_mut(), &chars("!ls"));
     let lines = texts(c.as_ref(), 40);
     assert!(lines[0].contains(" shell "), "{lines:?}");
     assert!(lines[1].contains("[⎘ a.png]"), "{lines:?}");
-    let out = keys(c.as_mut(), &[ctrl('g')], TYPED);
+    let out = keys(c.as_mut(), &[ctrl('g')]);
     assert!(matches!(&out[..], [Emit::Change(v)] if format!("{v:?}").contains("!ls")));
     let back = vec![key(KeyCode::Backspace); 4];
-    let out = keys(c.as_mut(), &back, TYPED);
+    let out = keys(c.as_mut(), &back);
     assert!(matches!(&out[..], [Emit::Change(v)] if format!("{v:?}").contains("detach")));
 
     // with report_draft every change of the text is reported; a value set by the app is not
     c.update(&map(vec![("report_draft", true.into()), ("value", "draft".into())]))
         .unwrap();
-    let out = keys(c.as_mut(), &chars("!"), TYPED);
+    let out = keys(c.as_mut(), &chars("!"));
     assert!(
         matches!(&out[..], [Emit::Change(v)] if format!("{v:?}").contains("draft!")),
         "{out:?}"
     );
-    let out = keys(c.as_mut(), &[key(KeyCode::Left)], TYPED);
+    let out = keys(c.as_mut(), &[key(KeyCode::Left)]);
     assert!(out.is_empty(), "a move is not a change: {out:?}");
 }
 
 #[test]
 fn a_prompt_reports_what_is_typed_only_when_asked() {
     let mut silent = build("prompt", &map(vec![("question", "why?".into())])).unwrap();
-    assert!(keys(silent.as_mut(), &chars("no"), TYPED).is_empty());
+    assert!(keys(silent.as_mut(), &chars("no")).is_empty());
 
     let props = map(vec![("report_draft", true.into()), ("value", "be".into())]);
     let mut c = build("prompt", &props).unwrap();
-    let out = keys(c.as_mut(), &[key(KeyCode::Left), key(KeyCode::End)], TYPED);
+    let out = keys(c.as_mut(), &[key(KeyCode::Left), key(KeyCode::End)]);
     assert!(out.is_empty(), "a move is not a change: {out:?}");
-    let out = keys(c.as_mut(), &chars("e"), TYPED);
+    let out = keys(c.as_mut(), &chars("e"));
     assert!(
         matches!(&out[..], [Emit::Change(v)] if format!("{v:?}").contains("bee")),
         "{out:?}"
     );
-    let out = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    let out = keys(c.as_mut(), &[key(KeyCode::Enter)]);
     assert!(matches!(&out[..], [Emit::Submit(_)]), "{out:?}");
 }
 
@@ -1544,7 +1508,7 @@ fn a_tree_reports_its_cursor_and_its_keys_only_when_asked() {
     };
     let down = key(KeyCode::Down);
     let mut quiet = tree(items(), vec![]);
-    assert!(keys(quiet.as_mut(), &[down, key(KeyCode::Char('s'))], TYPED).is_empty());
+    assert!(keys(quiet.as_mut(), &[down, key(KeyCode::Char('s'))]).is_empty());
 
     let asked = vec![
         ("report_cursor", true.into()),
@@ -1552,14 +1516,14 @@ fn a_tree_reports_its_cursor_and_its_keys_only_when_asked() {
     ];
     let mut t = tree(items(), asked);
     let cursor = |v: &str| map(vec![("cursor", v.into())]);
-    assert_eq!(changes(&keys(t.as_mut(), &[down], TYPED)), [cursor("b")]);
+    assert_eq!(changes(&keys(t.as_mut(), &[down])), [cursor("b")]);
     let pressed = map(vec![("key", "stop".into()), ("value", "b".into())]);
-    assert_eq!(changes(&keys(t.as_mut(), &chars("s"), TYPED)), [pressed]);
+    assert_eq!(changes(&keys(t.as_mut(), &chars("s"))), [pressed]);
     // a key with ctrl is not that key; opening an item does not move the cursor
-    assert!(keys(t.as_mut(), &[ctrl('s')], TYPED).is_empty());
-    let opened = changes(&keys(t.as_mut(), &[key(KeyCode::Right)], TYPED));
+    assert!(keys(t.as_mut(), &[ctrl('s')]).is_empty());
+    let opened = changes(&keys(t.as_mut(), &[key(KeyCode::Right)]));
     assert_eq!(opened, [map(vec![("expand", "b".into())])]);
-    assert_eq!(changes(&keys(t.as_mut(), &[key(KeyCode::Right)], TYPED)), [cursor("b1")]);
+    assert_eq!(changes(&keys(t.as_mut(), &[key(KeyCode::Right)])), [cursor("b1")]);
 
     // a click moves first and selects then; on the same item it only selects
     for moved in [true, false] {
@@ -1568,7 +1532,7 @@ fn a_tree_reports_its_cursor_and_its_keys_only_when_asked() {
         assert_eq!(changes(&out), if moved { vec![cursor("c")] } else { vec![] });
         assert!(matches!(out.last(), Some(Emit::Select { index: 3, .. })), "{out:?}");
     }
-    assert!(keys(t.as_mut(), &[down], TYPED).is_empty(), "the end moves nowhere");
+    assert!(keys(t.as_mut(), &[down]).is_empty(), "the end moves nowhere");
 }
 
 #[test]
@@ -1576,13 +1540,12 @@ fn a_trees_cursor_stays_on_its_item_when_the_items_change() {
     let item = |v: &'static str| vec![("label", v.into()), ("value", v.into())];
     let list = |vs: &[&'static str]| Value::Array(vs.iter().map(|v| map(item(v))).collect());
     let mut t = tree(vec![item("a"), item("b"), item("c")], vec![]);
-    keys(t.as_mut(), &[key(KeyCode::Down)], TYPED);
-    let chosen = |t: &mut Box<dyn Component>| match keys(t.as_mut(), &[key(KeyCode::Enter)], TYPED)
-        .as_slice()
-    {
-        [Emit::Select { index, value }] => (*index, value.as_str().unwrap().to_owned()),
-        other => panic!("{other:?}"),
-    };
+    keys(t.as_mut(), &[key(KeyCode::Down)]);
+    let chosen =
+        |t: &mut Box<dyn Component>| match keys(t.as_mut(), &[key(KeyCode::Enter)]).as_slice() {
+            [Emit::Select { index, value }] => (*index, value.as_str().unwrap().to_owned()),
+            other => panic!("{other:?}"),
+        };
     for (now, at) in [
         (list(&["new", "a", "b", "c"]), (2, "b")),
         // several items may share a value: the nearest, not the first
@@ -1682,7 +1645,7 @@ fn a_boxed_composer_writes_its_titles_into_the_top_edge() {
     }
 
     // a mode takes the title's place while its prefix is typed
-    keys(c.as_mut(), &chars("!ls"), TYPED);
+    keys(c.as_mut(), &chars("!ls"));
     assert!(top(c.as_ref(), 40).starts_with("╭─ shell ─"));
     assert!(top(c.as_ref(), 40).ends_with(" gpt-5.6 · 18% ─╮"));
 
@@ -1694,17 +1657,17 @@ fn a_boxed_composer_writes_its_titles_into_the_top_edge() {
 fn a_value_the_app_sets_leaves_the_composers_history() {
     let history = Value::Array(vec!["one".into(), "two".into()]);
     let mut c = build("composer", &map(vec![("history", history)])).unwrap();
-    keys(c.as_mut(), &[key(KeyCode::Up), key(KeyCode::Up)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Up), key(KeyCode::Up)]);
     assert_eq!(texts(c.as_ref(), 20), ["› one"]);
     c.update(&map(vec![("value", "".into())])).unwrap();
     // ↓ has nowhere to go, and ↑ starts at the newest again
     assert!(!c.on_input(&pressed(KeyCode::Down), &mut Vec::new()));
-    keys(c.as_mut(), &[key(KeyCode::Up)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Up)]);
     assert_eq!(texts(c.as_ref(), 20), ["› two"]);
 }
 
 fn pressed(code: KeyCode) -> Input {
-    Input::Key { code, mods: KeyModifiers::NONE, at: Instant::now() }
+    Input::Key { code, mods: KeyModifiers::NONE, pasted: false }
 }
 
 #[test]
@@ -1715,7 +1678,7 @@ fn a_picker_reports_its_filter_only_when_asked() {
         let mut p = build("picker", &map(props)).unwrap();
         let mut seq = chars("be");
         seq.extend([key(KeyCode::Down), key(KeyCode::Backspace), ctrl('u')]);
-        changes(&keys(p.as_mut(), &seq, TYPED))
+        changes(&keys(p.as_mut(), &seq))
     };
     assert!(typed(vec![]).is_empty());
     let filter = |t: &str| map(vec![("filter", t.into())]);
@@ -1966,7 +1929,7 @@ fn the_cursor_of_a_matrix_goes_over_cells_and_names_and_reports_itself() {
     ];
     let seq: Vec<_> = seq.into_iter().map(key).collect();
     let cursor = |row, column| map(vec![("cursor", spot(row, column))]);
-    let got = changes(&keys(c.as_mut(), &seq, TYPED));
+    let got = changes(&keys(c.as_mut(), &seq));
     // the second ↑ had nowhere to go
     assert_eq!(
         got,
@@ -1977,19 +1940,19 @@ fn the_cursor_of_a_matrix_goes_over_cells_and_names_and_reports_itself() {
             cursor(Some("log"), Some("lead")),
         ]
     );
-    let got = keys(c.as_mut(), &[key(KeyCode::End), key(KeyCode::Char('d'))], TYPED);
+    let got = keys(c.as_mut(), &[key(KeyCode::End), key(KeyCode::Char('d'))]);
     let removed = map(vec![
         ("key", "remove".into()),
         ("row", "log".into()),
         ("column", "critic".into()),
     ]);
     assert_eq!(changes(&got)[1], removed);
-    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)]);
     let chosen = |row, column, index| Emit::Select { index, value: spot(row, column) };
     assert_eq!(got, [chosen(Some("log"), Some("critic"), 1)]);
     // the corner is no place: from a row's name ↑ at the top and ← do nothing
     let home = [key(KeyCode::Home), key(KeyCode::Up)];
-    keys(c.as_mut(), &home, TYPED);
+    keys(c.as_mut(), &home);
     assert!(!c.on_input(&pressed(KeyCode::Up), &mut Vec::new()));
     assert!(!c.on_input(&pressed(KeyCode::Left), &mut Vec::new()));
 
@@ -2001,14 +1964,14 @@ fn the_cursor_of_a_matrix_goes_over_cells_and_names_and_reports_itself() {
         .unwrap();
     c.update(&map(vec![("columns", heads(&["coder", "critic"]))]))
         .unwrap();
-    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)]);
     assert_eq!(got, [chosen(Some("log"), Some("coder"), 2)]);
     c.update(&map(vec![("rows", heads(&["new"]))])).unwrap();
-    let got = keys(c.as_mut(), &[key(KeyCode::Enter)], TYPED);
+    let got = keys(c.as_mut(), &[key(KeyCode::Enter)]);
     assert_eq!(got, [chosen(Some("new"), Some("coder"), 0)]);
     c.update(&map(vec![("rows", heads(&[])), ("columns", heads(&[]))]))
         .unwrap();
-    keys(c.as_mut(), &seq, TYPED);
+    keys(c.as_mut(), &seq);
 }
 
 #[test]
@@ -2045,7 +2008,7 @@ fn a_matrix_scrolls_sideways_with_the_cursor() {
     let rows = texts(c.as_ref(), 60);
     assert!(rows[0].contains("worker-00") && rows[0].contains("+9 →"), "{rows:#?}");
     for name in &names {
-        keys(c.as_mut(), &[key(KeyCode::Right)], TYPED);
+        keys(c.as_mut(), &[key(KeyCode::Right)]);
         let rows = texts(c.as_ref(), 60);
         assert!(rows[0].contains(name.as_str()), "{name}: {rows:#?}");
         // the row runs through every column on its way to the last
@@ -2053,6 +2016,6 @@ fn a_matrix_scrolls_sideways_with_the_cursor() {
     }
     let rows = texts(c.as_ref(), 60);
     assert!(rows[0].starts_with("← 9") && !rows[0].contains('→'), "{rows:#?}");
-    keys(c.as_mut(), &[key(KeyCode::Home), key(KeyCode::Right)], TYPED);
+    keys(c.as_mut(), &[key(KeyCode::Home), key(KeyCode::Right)]);
     assert!(texts(c.as_ref(), 60)[0].contains("worker-00"));
 }

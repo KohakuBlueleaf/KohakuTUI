@@ -6,9 +6,10 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
 use super::{Config, InputEv, Session};
-use crate::proto::value::map;
+use crate::proto::value::{get, map};
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
 use crate::term::{Backend, TestScreen};
+use crate::widgets::Input;
 
 const WAIT: Duration = Duration::from_secs(2);
 
@@ -371,5 +372,87 @@ fn where_keys_go_is_reported_once_per_move_and_only_when_asked_for() {
         ];
         let told = |ev: &Event| asked || !matches!(ev, Event::Keys { .. });
         assert_eq!(seen, all.into_iter().filter(told).collect::<Vec<_>>());
+    }
+}
+
+/// What arrives: keys `gap_ms` apart, or a paste (unset).
+type Piece = (&'static str, Option<u64>);
+
+/// What a composer sends and keeps of `pieces`.
+fn sent(pieces: &[Piece]) -> (Vec<String>, String) {
+    let s = session(40, 12);
+    s.apply(vec![create(
+        40,
+        "composer",
+        3,
+        map(vec![("report_draft", true.into())]),
+    )])
+    .unwrap();
+    let evs = pieces.iter().flat_map(|(text, gap_ms)| match gap_ms {
+        Some(gap_ms) => typed(text, *gap_ms),
+        None => vec![InputEv::Input(Input::Paste((*text).into()))],
+    });
+    s.inject(evs.collect()).unwrap();
+    assert!(s.sync(WAIT));
+    let (mut told, mut draft) = (Vec::new(), String::new());
+    for ev in events(&s) {
+        match ev {
+            Event::Submit { value, .. } => {
+                told.push(value.as_str().unwrap().to_owned());
+                draft.clear();
+            }
+            Event::Change { value, .. } => {
+                draft = get(&value, "draft")
+                    .and_then(Value::as_str)
+                    .unwrap()
+                    .to_owned()
+            }
+            _ => {}
+        }
+    }
+    (told, draft)
+}
+
+/// Waiting keys are read at once (0 ms); a held key repeats every 33 ms, a hand is slower.
+#[test]
+fn enter_sends_unless_more_of_a_paste_comes_behind_it() {
+    const WAITING: Option<u64> = Some(0);
+    const HELD: Option<u64> = Some(33);
+    const BY_HAND: Option<u64> = Some(60);
+    let cases: &[(&str, &[Piece], &[&str], &str)] = &[
+        ("typed ahead", &[("hello\n", WAITING)], &["hello"], ""),
+        ("a paste as keys", &[("a\nb", WAITING)], &[], "a\nb"),
+        ("its last line ends too", &[("a\nb\n", WAITING)], &[], "a\nb\n"),
+        ("an empty line in it", &[("a\n\nb", WAITING)], &[], "a\n\nb"),
+        ("it breaks after a line", &[("a\n", WAITING), ("b\nc", Some(9))], &[], "a\nb\nc"),
+        ("enter after a paste", &[("a\nb", WAITING), ("\n", BY_HAND)], &["a\nb"], ""),
+        ("typing on after it", &[("a\nb", WAITING), ("cd\n", BY_HAND)], &["a\nbcd"], ""),
+        ("a held key, then enter", &[("aaaa\n", HELD), ("b", BY_HAND)], &["aaaa"], "b"),
+        ("a held key waiting", &[("aaaa\n", WAITING), ("b", BY_HAND)], &["aaaa"], "b"),
+        ("enter held", &[("a", BY_HAND), ("\n\n\n", HELD), ("b", BY_HAND)], &["a"], "b"),
+        ("enter held, waiting", &[("a\n\n\n", WAITING), ("b", BY_HAND)], &["a"], "b"),
+        (
+            "late, then all at once",
+            &[("hel", BY_HAND), ("lo\n", Some(400))],
+            &["hello"],
+            "",
+        ),
+        (
+            "enter came late with more",
+            &[("a", BY_HAND), ("\n", Some(400)), ("b", WAITING)],
+            &["a"],
+            "b",
+        ),
+        ("a marked paste", &[("a\nb", None)], &[], "a\nb"),
+        (
+            "typed after one",
+            &[("a\nb", None), ("\nc\nd\n", WAITING)],
+            &["a\nb", "c", "d"],
+            "",
+        ),
+    ];
+    for (name, pieces, told, draft) in cases {
+        let told = told.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        assert_eq!(sent(pieces), (told, (*draft).to_owned()), "{name}");
     }
 }

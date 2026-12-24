@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{never, select, unbounded, Receiver, Sender};
 use ratatui::buffer::Buffer;
 
+use super::pasting::{Injected, Reader};
 use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
 use crate::model::{Model, OVERLAYS};
 use crate::proto::value::get;
@@ -103,8 +104,8 @@ struct Engine {
     /// Full screen was entered with ctrl+o from inline: the next ctrl+o goes back.
     expand_return: bool,
     hard_exit_at: Option<Instant>,
-    /// Clock for injected keys, so their spacing is exact whatever the test's real timing.
-    virt: Instant,
+    /// Injected input, which is read as the terminal's is.
+    injected: Reader<Injected>,
     /// Inline: lines for scrollback that belong to no node (a document switch's divider).
     notes: Vec<String>,
     /// The next inline flush is a catch-up (the transcript is shown inline again), so
@@ -158,7 +159,7 @@ impl Engine {
             last_interrupt: None,
             expand_return: false,
             hard_exit_at: None,
-            virt: now,
+            injected: Reader::new(Injected::new()),
         }
     }
 
@@ -325,7 +326,8 @@ impl Engine {
                 self.dirty = true;
             }
             Inbound::Inject(evs) => {
-                for ev in evs {
+                self.injected.source.push(evs);
+                while let Ok(Some(ev)) = self.injected.read(Duration::from_secs(3600)) {
                     self.input(ev);
                 }
             }
@@ -500,10 +502,7 @@ impl Engine {
                 self.emit(Event::Focus { gained });
                 return;
             }
-            InputEv::Typed { code, mods, gap } => {
-                self.virt += gap;
-                Input::Key { code, mods, at: self.virt }
-            }
+            InputEv::Typed { code, mods, .. } => Input::Key { code, mods, pasted: false },
             InputEv::Input(i) => i,
             InputEv::Mouse { kind, col, row } => {
                 let mut events = Vec::new();

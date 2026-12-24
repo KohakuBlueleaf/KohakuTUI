@@ -218,7 +218,7 @@ impl PySession {
     }
 
     /// Feeds synthetic input to a test session: `{"text": s}` types at human pace,
-    /// `{"burst": s}` at paste pace, `{"key": "ctrl+t"}`, `{"paste": s}`, `{"resize": [c, r]}`,
+    /// `{"burst": s}` all at once, `{"key": "ctrl+t"}`, `{"paste": s}`, `{"resize": [c, r]}`,
     /// `{"click": [col, row]}`, `{"scroll": n}` (wheel steps, positive is up).
     fn inject(&self, events: &Bound<'_, PyList>) -> PyResult<()> {
         self.test_screen()?;
@@ -253,7 +253,7 @@ fn parse_inject(ev: &Bound<'_, PyDict>) -> PyResult<Vec<InputEv>> {
         return Ok(typed(&t.extract::<String>()?, Duration::from_millis(60)));
     }
     if let Some(t) = ev.get_item("burst")? {
-        return Ok(typed(&t.extract::<String>()?, Duration::from_micros(300)));
+        return Ok(typed(&t.extract::<String>()?, Duration::ZERO));
     }
     if let Some(t) = ev.get_item("paste")? {
         return Ok(vec![InputEv::Input(Input::Paste(t.extract()?))]);

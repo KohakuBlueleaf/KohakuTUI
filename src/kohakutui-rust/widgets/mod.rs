@@ -104,13 +104,14 @@ impl Ctx {
     }
 }
 
-/// Input delivered to the focused component; `at` is when the key was read.
+/// Input delivered to the focused component; an Enter that ends a line of a paste, which came
+/// as keys, is `pasted`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Input {
     Key {
         code: KeyCode,
         mods: KeyModifiers,
-        at: Instant,
+        pasted: bool,
     },
     Paste(String),
 }
