@@ -11,6 +11,8 @@ pub const WORDS: &[&str] = &[
     "Yes",
     "No",
     "y/n · ←→ · enter",
+    "←→ · enter",
+    "enter",
     "enter submit · esc cancel",
     "enter submit · alt+enter newline · esc cancel",
     "enter submit · esc {esc}",

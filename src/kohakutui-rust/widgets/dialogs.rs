@@ -282,7 +282,7 @@ fn edit(ed: &mut TextEditor, input: &Input, multiline: bool, out: &mut Vec<Emit>
 
 /// A titled Markdown body with action buttons; selecting an action (enter, its digit or a
 /// click) emits its id. ←/→, ↑↓ and tab move between them; with `back`, ← closes it with
-/// reason `back`.
+/// reason `back`. The keys that choose stand after the buttons.
 #[derive(Debug, Default)]
 pub struct Card {
     title: Option<String>,
@@ -392,7 +392,18 @@ impl Component for Card {
                 spans.push(Span::raw("  "));
                 used += w;
             }
-            out.push(Line::from(spans));
+
+            // the keys stand after the buttons, below them where the row has no room
+            let hint = match self.actions.len() {
+                1 => word("enter"),
+                _ => word("←→ · enter"),
+            };
+            let hint = Span::styled(format!(" {hint}"), theme::muted());
+            if used + hint.width() > width as usize {
+                out.push(Line::from(std::mem::take(&mut spans)));
+            }
+            spans.push(hint);
+            out.push(clip(Line::from(spans), width as usize));
         }
         out
     }

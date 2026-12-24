@@ -269,6 +269,19 @@ fn up_and_down_move_between_the_buttons_of_a_card() {
 }
 
 #[test]
+fn a_card_says_which_keys_choose() {
+    let card = |labels: &[&str], width| {
+        let actions = Value::Array(labels.iter().map(|&l| l.into()).collect());
+        let card = build("card", &map(vec![("body", "Sure?".into()), ("actions", actions)]));
+        texts(card.unwrap().as_ref(), width)
+    };
+    assert_eq!(card(&["Yes", "No"], 40), ["Sure?", " Yes    No    ←→ · enter"]);
+    assert_eq!(card(&["Yes", "No"], 16), ["Sure?", " Yes    No   ", " ←→ · enter"]);
+    assert_eq!(card(&["Close"], 40), ["Sure?", " Close    enter"]);
+    assert_eq!(card(&[], 40), ["Sure?"]);
+}
+
+#[test]
 fn card_and_confirm_buttons_answer_a_click() {
     let actions = Value::Array(vec!["Back".into(), "Kill".into()]);
     let props = map(vec![("title", "Task".into()), ("actions", actions)]);
