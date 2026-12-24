@@ -233,7 +233,7 @@ class ControlMixin:
 
     def inject(self, *events: dict[str, Any]) -> None:
         """Synthetic input for a ``backend="test"`` app: ``{"text": s}`` types at human pace,
-        ``{"burst": s}`` at paste pace, ``{"key": "ctrl+t"}``, ``{"paste": s}``,
+        ``{"burst": s}`` all at once, ``{"key": "ctrl+t"}``, ``{"paste": s}``,
         ``{"resize": (cols, rows)}``, ``{"click": (col, row)}`` (press and release, full
         screen), ``{"drag": (from_col, row, to_col)}`` (a fourth number is the row it
         ends on), ``{"middle": (col, row)}``,

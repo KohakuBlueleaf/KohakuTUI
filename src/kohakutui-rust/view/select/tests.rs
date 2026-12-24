@@ -121,7 +121,7 @@ impl Ui {
     }
 
     fn key(&mut self, code: KeyCode, mods: KeyModifiers) -> Outcome {
-        let input = Input::Key { code, mods, at: Instant::now() };
+        let input = Input::Key { code, mods, pasted: false };
         let outcome = handle_input(&mut self.m, &mut self.vs, input, &mut self.events);
         self.draw();
         outcome
@@ -241,7 +241,7 @@ fn a_selection_takes_one_ctrl_c_or_esc_and_ends() {
 
     // two presses before a frame: the first copies, the second is not lost
     ui.drag("row 02", "row 02");
-    let press = Input::Key { code: ctrl_c.0, mods: ctrl_c.1, at: Instant::now() };
+    let press = Input::Key { code: ctrl_c.0, mods: ctrl_c.1, pasted: false };
     let mut send = || handle_input(&mut ui.m, &mut ui.vs, press.clone(), &mut ui.events);
     assert!(matches!((send(), send()), (Outcome::Redraw, Outcome::Interrupt)));
     ui.draw();

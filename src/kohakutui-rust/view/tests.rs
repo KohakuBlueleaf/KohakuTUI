@@ -1,7 +1,6 @@
 //! Stage: view. A model against the scrollback lines it flushes, the inline viewport it composes
 //! and the events its keys raise.
 
-use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
@@ -46,18 +45,9 @@ fn chat() -> Model {
     m
 }
 
-thread_local! {
-    static CLOCK: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
-/// A key at typing pace: each one 60 ms after the last, so none reads as a paste burst.
+/// A key as a person presses it.
 fn key(code: KeyCode, mods: KeyModifiers) -> Input {
-    let at = CLOCK.with(|c| {
-        let at = c.get().unwrap_or_else(Instant::now) + Duration::from_millis(60);
-        c.set(Some(at));
-        at
-    });
-    Input::Key { code, mods, at }
+    Input::Key { code, mods, pasted: false }
 }
 
 /// A whole left click: press and release at one place.

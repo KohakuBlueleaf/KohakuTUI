@@ -35,7 +35,7 @@ look (an error is red, a selection is highlighted) or to paint screenshots.
 | Event | Sends |
 | ----- | ----- |
 | `{"text": "abc"}` | typed characters at human pace |
-| `{"burst": "abc"}` | characters at paste pace (an enter inside is a newline) |
+| `{"burst": "abc"}` | characters read all at once, as a paste without marks or what was typed ahead: an enter with text behind it is a newline, one at the end sends |
 | `{"paste": "abc"}` | a bracketed paste |
 | `{"key": "ctrl+t"}` | a key or chord: `enter`, `esc`, `tab`, `up`, `pgdn`, `ctrl+enter`, `alt+j`, … |
 | `{"click": (col, row)}` | a left click (full screen) |

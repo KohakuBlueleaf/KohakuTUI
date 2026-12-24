@@ -1,6 +1,5 @@
-//! `composer`: the chat input. Multi-line editing, history, a slash-command popup and paste-burst
-//! detection for terminals that deliver a paste as plain keys (design §7.2). With `boxed` it
-//! draws inside a rounded border, Claude Code style.
+//! `composer`: the chat input. Multi-line editing, history and a slash-command popup
+//! (design §7.2). With `boxed` it draws inside a rounded border, Claude Code style.
 //!
 //! The rest is opt-in, each by a prop:
 //!
@@ -23,7 +22,6 @@
 //!   a draft per conversation (a `value` it sets is not reported back).
 
 use std::any::Any;
-use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::style::Style;
@@ -38,9 +36,6 @@ use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
 use crate::text::words::{fill, word};
 use crate::text::{display_width, source, theme};
-
-/// Keys closer together than this are a paste, so an Enter among them is a newline.
-pub const PASTE_BURST: Duration = Duration::from_millis(8);
 
 const POPUP_ROWS: usize = 6;
 /// A paste longer than this many characters folds too, whatever its line count.
@@ -71,7 +66,6 @@ pub struct Composer {
     commands: Vec<(String, String)>,
     popup_sel: usize,
     popup_hidden: bool,
-    last_char: Option<Instant>,
     pub(crate) boxed: bool,
     title: Option<String>,
     title_right: Option<String>,
@@ -383,24 +377,24 @@ impl Composer {
         true
     }
 
-    fn key(&mut self, code: KeyCode, mods: KeyModifiers, at: Instant, out: &mut Vec<Emit>) -> bool {
+    fn key(
+        &mut self,
+        code: KeyCode,
+        mods: KeyModifiers,
+        pasted: bool,
+        out: &mut Vec<Emit>,
+    ) -> bool {
         let ctrl = mods.contains(KeyModifiers::CONTROL);
         let alt = mods.contains(KeyModifiers::ALT);
         let popup = self.popup_len() > 0;
-        let burst = self
-            .last_char
-            .is_some_and(|t| at.saturating_duration_since(t) < PASTE_BURST);
         match code {
             KeyCode::Enter if mods.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => {
                 self.editor.insert("\n")
             }
-            KeyCode::Enter if mods.contains(KeyModifiers::CONTROL) && !burst => {
+            KeyCode::Enter if mods.contains(KeyModifiers::CONTROL) && !pasted => {
                 self.submit_with(out, true)
             }
-            KeyCode::Enter if burst => {
-                self.editor.insert("\n");
-                self.last_char = Some(at);
-            }
+            KeyCode::Enter if pasted => self.editor.insert("\n"),
             // `\` + enter is a newline (Claude Code), for terminals that drop shift+enter
             KeyCode::Enter if self.editor.before().ends_with('\\') => {
                 self.editor.backspace();
@@ -458,7 +452,6 @@ impl Composer {
             KeyCode::Char('w') if ctrl && !alt => self.editor.delete_word_back(),
             KeyCode::Char(c) if !ctrl || alt => {
                 self.editor.insert(c.encode_utf8(&mut [0; 4]));
-                self.last_char = Some(at);
                 self.popup_hidden = false;
                 self.popup_sel = 0;
             }
@@ -767,23 +760,22 @@ impl Component for Composer {
 
 impl Composer {
     fn on_input_inner(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
-        let (code, mods, at) = match input {
+        let (code, mods, pasted) = match input {
             Input::Paste(s) => {
                 if self.search.is_some() {
                     return true;
                 }
                 self.paste(s);
-                self.last_char = None;
                 self.ask(out);
                 return true;
             }
-            Input::Key { code, mods, at } => (*code, *mods, *at),
+            Input::Key { code, mods, pasted } => (*code, *mods, *pasted),
         };
         let ctrl = mods.contains(KeyModifiers::CONTROL);
         if self.search_key(code, ctrl) {
             return true;
         }
-        let consumed = self.key(code, mods, at, out);
+        let consumed = self.key(code, mods, pasted, out);
         if consumed {
             self.ask(out);
         }

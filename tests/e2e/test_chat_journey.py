@@ -38,15 +38,18 @@ def test_chat_session_journey():
     submitted: list[str] = []
     app.on("submit", composer)(lambda ev: submitted.append(ev.value))
 
-    # typing at human pace submits; an Enter inside a paste-paced burst is a newline
+    # what is typed submits, also when it was typed ahead; an Enter with text behind it in one
+    # read is a line of a paste
     app.inject({"text": "hello"}, {"key": "enter"})
     until(app, lambda: submitted == ["hello"])
+    app.inject({"burst": "ahead\n"})
+    until(app, lambda: submitted == ["hello", "ahead"])
     app.inject({"burst": "line1\nline2"})
     app.sync()
-    assert submitted == ["hello"]
+    assert submitted == ["hello", "ahead"]
     assert app.history()[-3:-1] == ["› line1", "  line2"]
     app.inject({"key": "enter"})
-    until(app, lambda: submitted == ["hello", "line1\nline2"])
+    until(app, lambda: submitted == ["hello", "ahead", "line1\nline2"])
 
     # the user turn and a streamed assistant reply: stable lines reach scrollback, the open
     # line stays in the viewport
