@@ -77,6 +77,8 @@ pub struct Ctx {
     pub label_width: usize,
     /// The folded cell that says how to open it; the others only show the arrow.
     pub hint: Option<crate::proto::NodeId>,
+    /// The most rows there are for it; a list shows fewer entries instead of being cut off.
+    pub rows: usize,
 }
 
 impl Ctx {
@@ -89,6 +91,7 @@ impl Ctx {
             expand_all: false,
             label_width: 0,
             hint: None,
+            rows: usize::MAX,
         }
     }
 
@@ -110,6 +113,10 @@ impl Ctx {
 
     pub fn hinting(self, hint: Option<crate::proto::NodeId>) -> Self {
         Ctx { hint, ..self }
+    }
+
+    pub fn within(self, rows: usize) -> Self {
+        Ctx { rows, ..self }
     }
 
     /// Milliseconds since the engine started.

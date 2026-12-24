@@ -119,6 +119,8 @@ pub struct Picker {
     /// Highlighted position in `view()`.
     selected: usize,
     max_visible: usize,
+    /// The entries there was room for when it was drawn last.
+    fits: std::cell::Cell<usize>,
     back: bool,
     /// What the hint says esc does, instead of "cancel".
     esc: Option<String>,
@@ -151,6 +153,7 @@ impl Default for Picker {
             filter: TextEditor::default(),
             selected: 0,
             max_visible: 10,
+            fits: std::cell::Cell::new(usize::MAX),
             back: false,
             esc: None,
             report_filter: false,
@@ -387,7 +390,7 @@ impl Picker {
 
     /// Rows of the body beside the sidebar: the same for every category.
     fn sidebar_height(&self, list_width: usize) -> usize {
-        self.max_visible.max(1) + self.detail_height(0..self.items.len(), list_width)
+        self.visible() + self.detail_height(0..self.items.len(), list_width)
     }
 
     /// Width of the list itself, beside the sidebar when there is one.
@@ -457,8 +460,146 @@ impl Picker {
         Line::from(spans)
     }
 
+    /// Its rows, with as many entries as `visible` says.
+    fn drawn(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        if !self.title.is_empty() {
+            out.push(Line::from(Span::styled(self.title.clone(), theme::bold())));
+        }
+
+        if self.filter_shown() {
+            let room = width.saturating_sub(2);
+            let text = if self.filter.is_empty() {
+                let ph = self.placeholder.clone();
+                let ph = ph.unwrap_or_else(|| word("type to filter"));
+                Span::styled(truncate(&ph, room), theme::muted())
+            } else {
+                Span::raw(truncate(self.filter.text(), room))
+            };
+            out.push(Line::from(vec![Span::styled("› ", theme::accent()), text]));
+        }
+
+        let view = self.view();
+        let (start, end) = self.window(view.len());
+
+        // the focused area is tinted; inside it the selected row is a selection bar
+        let list_focused = matches!(self.zone, Zone::List | Zone::Options);
+        let item_row = |i: usize, selected: bool, w: usize| -> Line<'static> {
+            let line = self.render_item(i, selected, w);
+            match (selected, self.zone, list_focused) {
+                (true, Zone::List, _) => filled(line, w, theme::selection_bg()),
+                (_, _, true) => filled(line, w, theme::inked(theme::focus_area())),
+                _ => line,
+            }
+        };
+        let detail_row = |line: String, w: usize| -> Line<'static> {
+            let text = format!("{}{line}", " ".repeat(DETAIL_INDENT));
+            let line = Line::from(Span::styled(text, theme::muted()));
+            match list_focused {
+                true => filled(line, w, theme::inked(theme::focus_area())),
+                false => line,
+            }
+        };
+        let list_w = self.list_width(width);
+        let unfolded = match view.get(self.selected) {
+            Some(&i) => self.unfolded(i, list_w),
+            None => Vec::new(),
+        };
+
+        if self.sidebar_on() {
+            let side = self.sidebar_width(width);
+            if side == 0 {
+                out.push(self.tab_row(width));
+            }
+            let right_w = list_w;
+            let mut right: Vec<Line<'static>> = self
+                .rows(&view, right_w)
+                .into_iter()
+                .map(|row| match row {
+                    Row::Detail(_, n) => detail_row(unfolded[n].clone(), right_w),
+                    Row::Header(i) | Row::Item(i) => {
+                        item_row(i, view.get(self.selected) == Some(&i), right_w)
+                    }
+                })
+                .collect();
+            if view.is_empty() {
+                right.push(Line::from(Span::styled(
+                    format!("  {}", word("no matches")),
+                    theme::muted(),
+                )));
+            }
+            let cats = self.category_cells(side);
+            // the column scrolls to keep the current category in sight
+            let height = self.sidebar_height(right_w);
+            let cat_start = self
+                .cat
+                .saturating_sub(height - 1)
+                .min(cats.len().saturating_sub(height));
+            let side_tint = if self.zone == Zone::Sections {
+                theme::focus_area()
+            } else {
+                Default::default()
+            };
+            let right_tint = if list_focused {
+                theme::focus_area()
+            } else {
+                Default::default()
+            };
+            for r in 0..height {
+                let mut spans = Vec::new();
+                if side > 0 {
+                    let cell = cats.get(cat_start + r).cloned().unwrap_or_default();
+                    spans.extend(filled(cell, side, side_tint).spans);
+                    spans.push(Span::styled("│ ", theme::faint()));
+                }
+                // rows past the list keep the area's tint so the whole column reads as one
+                let line = right.get(r).cloned().unwrap_or_default();
+                spans.extend(filled(line, right_w, right_tint).spans);
+                out.push(Line::from(spans));
+            }
+            out.push(self.hint(end - start, view.len(), width));
+            return out;
+        }
+
+        if view.is_empty() {
+            out.push(Line::from(Span::styled(format!("  {}", word("no matches")), theme::muted())));
+        }
+        if start > 0 {
+            out.push(Line::from(Span::styled(
+                format!("  {}", fill("↑ {n} more", &[("n", &start)])),
+                theme::faint(),
+            )));
+        }
+        for row in self.rows(&view, width) {
+            match row {
+                Row::Header(i) => {
+                    let name = self.items[i].group.clone().unwrap_or_default();
+                    out.push(Line::from(Span::styled(
+                        truncate(&name, width),
+                        theme::tone("agent").add_modifier(Modifier::BOLD),
+                    )));
+                }
+                Row::Item(i) => {
+                    let selected = view.get(self.selected) == Some(&i);
+                    out.push(item_row(i, selected, width));
+                }
+                Row::Detail(_, n) => out.push(detail_row(unfolded[n].clone(), width)),
+            }
+        }
+        let height = self.detail_height(view[start..end].iter().copied(), width);
+        let spare = height - unfolded.len();
+        out.extend((0..spare).map(|_| detail_row(String::new(), width)));
+        out.push(self.hint(end - start, view.len(), width));
+        out
+    }
+
+    /// Entries shown at once: `max_visible`, or as many as there is room for.
+    fn visible(&self) -> usize {
+        self.max_visible.min(self.fits.get()).max(1)
+    }
+
     fn window(&self, count: usize) -> (usize, usize) {
-        let vis = self.max_visible.max(1).min(count.max(1));
+        let vis = self.visible().min(count.max(1));
         let start = self
             .selected
             .saturating_sub(vis - 1)
@@ -680,137 +821,16 @@ impl Component for Picker {
         self.dock
     }
 
-    fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
-        let width = width as usize;
-        let mut out = Vec::new();
-        if !self.title.is_empty() {
-            out.push(Line::from(Span::styled(self.title.clone(), theme::bold())));
-        }
-
-        if self.filter_shown() {
-            let room = width.saturating_sub(2);
-            let text = if self.filter.is_empty() {
-                let ph = self.placeholder.clone();
-                let ph = ph.unwrap_or_else(|| word("type to filter"));
-                Span::styled(truncate(&ph, room), theme::muted())
-            } else {
-                Span::raw(truncate(self.filter.text(), room))
-            };
-            out.push(Line::from(vec![Span::styled("› ", theme::accent()), text]));
-        }
-
-        let view = self.view();
-        let (start, end) = self.window(view.len());
-
-        // the focused area is tinted; inside it the selected row is a selection bar
-        let list_focused = matches!(self.zone, Zone::List | Zone::Options);
-        let item_row = |i: usize, selected: bool, w: usize| -> Line<'static> {
-            let line = self.render_item(i, selected, w);
-            match (selected, self.zone, list_focused) {
-                (true, Zone::List, _) => filled(line, w, theme::selection_bg()),
-                (_, _, true) => filled(line, w, theme::inked(theme::focus_area())),
-                _ => line,
+    fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
+        self.fits.set(usize::MAX);
+        loop {
+            let lines = self.drawn(width as usize);
+            let shown = self.visible();
+            if lines.len() <= ctx.rows || shown == 1 {
+                return lines;
             }
-        };
-        let detail_row = |line: String, w: usize| -> Line<'static> {
-            let text = format!("{}{line}", " ".repeat(DETAIL_INDENT));
-            let line = Line::from(Span::styled(text, theme::muted()));
-            match list_focused {
-                true => filled(line, w, theme::inked(theme::focus_area())),
-                false => line,
-            }
-        };
-        let list_w = self.list_width(width);
-        let unfolded = match view.get(self.selected) {
-            Some(&i) => self.unfolded(i, list_w),
-            None => Vec::new(),
-        };
-
-        if self.sidebar_on() {
-            let side = self.sidebar_width(width);
-            if side == 0 {
-                out.push(self.tab_row(width));
-            }
-            let right_w = list_w;
-            let mut right: Vec<Line<'static>> = self
-                .rows(&view, right_w)
-                .into_iter()
-                .map(|row| match row {
-                    Row::Detail(_, n) => detail_row(unfolded[n].clone(), right_w),
-                    Row::Header(i) | Row::Item(i) => {
-                        item_row(i, view.get(self.selected) == Some(&i), right_w)
-                    }
-                })
-                .collect();
-            if view.is_empty() {
-                right.push(Line::from(Span::styled(
-                    format!("  {}", word("no matches")),
-                    theme::muted(),
-                )));
-            }
-            let cats = self.category_cells(side);
-            // the column scrolls to keep the current category in sight
-            let height = self.sidebar_height(right_w);
-            let cat_start = self
-                .cat
-                .saturating_sub(height - 1)
-                .min(cats.len().saturating_sub(height));
-            let side_tint = if self.zone == Zone::Sections {
-                theme::focus_area()
-            } else {
-                Default::default()
-            };
-            let right_tint = if list_focused {
-                theme::focus_area()
-            } else {
-                Default::default()
-            };
-            for r in 0..height {
-                let mut spans = Vec::new();
-                if side > 0 {
-                    let cell = cats.get(cat_start + r).cloned().unwrap_or_default();
-                    spans.extend(filled(cell, side, side_tint).spans);
-                    spans.push(Span::styled("│ ", theme::faint()));
-                }
-                // rows past the list keep the area's tint so the whole column reads as one
-                let line = right.get(r).cloned().unwrap_or_default();
-                spans.extend(filled(line, right_w, right_tint).spans);
-                out.push(Line::from(spans));
-            }
-            out.push(self.hint(end - start, view.len(), width));
-            return out;
+            self.fits.set(shown - 1);
         }
-
-        if view.is_empty() {
-            out.push(Line::from(Span::styled(format!("  {}", word("no matches")), theme::muted())));
-        }
-        if start > 0 {
-            out.push(Line::from(Span::styled(
-                format!("  {}", fill("↑ {n} more", &[("n", &start)])),
-                theme::faint(),
-            )));
-        }
-        for row in self.rows(&view, width) {
-            match row {
-                Row::Header(i) => {
-                    let name = self.items[i].group.clone().unwrap_or_default();
-                    out.push(Line::from(Span::styled(
-                        truncate(&name, width),
-                        theme::tone("agent").add_modifier(Modifier::BOLD),
-                    )));
-                }
-                Row::Item(i) => {
-                    let selected = view.get(self.selected) == Some(&i);
-                    out.push(item_row(i, selected, width));
-                }
-                Row::Detail(_, n) => out.push(detail_row(unfolded[n].clone(), width)),
-            }
-        }
-        let height = self.detail_height(view[start..end].iter().copied(), width);
-        let spare = height - unfolded.len();
-        out.extend((0..spare).map(|_| detail_row(String::new(), width)));
-        out.push(self.hint(end - start, view.len(), width));
-        out
     }
 
     fn focusable(&self) -> bool {
@@ -850,10 +870,10 @@ impl Component for Picker {
                     (Zone::List, _) if up => self.selected = self.selected.saturating_sub(1),
                     (Zone::List, _) if down => self.selected = (self.selected + 1).min(last),
                     (Zone::List, KeyCode::PageUp) => {
-                        self.selected = self.selected.saturating_sub(self.max_visible)
+                        self.selected = self.selected.saturating_sub(self.visible())
                     }
                     (Zone::List, KeyCode::PageDown) => {
-                        self.selected = (self.selected + self.max_visible).min(last)
+                        self.selected = (self.selected + self.visible()).min(last)
                     }
 
                     // ←/→ move across the areas (inside the options: across its groups first)

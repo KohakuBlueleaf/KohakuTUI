@@ -452,6 +452,47 @@ fn a_docked_dialog_takes_the_input_box_place_and_keeps_every_key() {
     assert!(!rows.iter().any(|r| r.starts_with('┌') || r.contains("┐")), "no modal box");
 }
 
+/// A list with groups, docked, on a screen too low for the entries it may show at once.
+#[test]
+fn a_docked_list_shows_what_fits_and_keeps_the_chosen_entry_and_its_frame() {
+    for (sidebar, mode) in [
+        (false, Mode::Fullscreen),
+        (true, Mode::Fullscreen),
+        (false, Mode::Inline),
+    ] {
+        let mut m = Model::new();
+        create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+        let entry = |i: usize| {
+            let group = format!("group {}", i / 3);
+            map(vec![
+                ("label", format!("entry {i}").into()),
+                ("group", group.into()),
+            ])
+        };
+        let picker = map(vec![
+            ("items", Value::Array((0..12).map(entry).collect())),
+            ("max_visible", 10.into()),
+            ("sidebar", sidebar.into()),
+            ("dock", "input".into()),
+            ("title", "Pick".into()),
+        ]);
+        create(&mut m, 50, "picker", OVERLAYS, picker);
+        let mut vs = ViewState::new(mode);
+        let steps = if sidebar { 2 } else { 11 };
+        for at in 0..=steps {
+            let rows = match mode {
+                Mode::Inline => texts(&inline(&m, &vs, 60, 14, &ctx()).lines),
+                _ => drawn(&m, &mut vs, 60, 18),
+            };
+            assert!(rows.iter().any(|r| r.contains("Pick")), "{rows:#?}");
+            assert!(rows.iter().any(|r| r.contains(&format!("› entry {at}"))), "{at}: {rows:#?}");
+            let last = rows.iter().rfind(|r| !r.is_empty()).unwrap();
+            assert!(last.starts_with('╰'), "{at}: {rows:#?}");
+            press(&mut m, &mut vs, KeyCode::Down);
+        }
+    }
+}
+
 /// A batch cell titled "tool calls" with `n` calls (grep ×2, read, then edits), the second failed.
 fn batch(m: &mut Model, id: NodeId, n: usize) {
     let props = map(vec![

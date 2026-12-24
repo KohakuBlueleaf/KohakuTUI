@@ -239,7 +239,11 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
         _ => (Vec::new(), None),
     };
     let (mut bottom, mut bottom_cursor) = match docked {
-        Some(top) => framed(m, top, width, ctx, target == Some(top)),
+        // its frame and the gap above it take three rows
+        Some(top) => {
+            let ctx = &ctx.within(max_h.saturating_sub(3));
+            framed(m, top, width, ctx, target == Some(top))
+        }
         None => region(m, BOTTOM, width, ctx, target),
     };
     if overlay_cursor.is_some() {
@@ -468,6 +472,7 @@ pub fn fullscreen(
     let docked = docked_overlay(m);
     let (mut bottom, mut bottom_cursor, bottom_rows) = match docked {
         Some(top) => {
+            let ctx = &ctx.within((area.height as usize * 2 / 3).saturating_sub(3));
             let (lines, cursor) = framed(m, top, cw, ctx, target == Some(top));
             (lines, cursor, Vec::new())
         }

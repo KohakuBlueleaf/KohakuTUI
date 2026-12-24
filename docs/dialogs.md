@@ -75,7 +75,7 @@ A fuzzy-filtered list.
 | ---- | ------- |
 | `items` | strings, or `{"label", "value", "detail", "group", "current", "available", "checked", "choices", "chosen"}` |
 | `title`, `placeholder` | heading and filter hint; a blank hint, for a list of a few items, leaves the filter's row out until something is typed |
-| `max_visible` | rows shown at once |
+| `max_visible` | entries shown at once; fewer where the screen is too low for them |
 | `sidebar` | `group`s become a section column on the left (a tab row when narrow) |
 | `section` | open on this section |
 | `multi` | ☐/☑ rows: space ticks, the answer is the list of ticked values (the highlighted one when none is) |
