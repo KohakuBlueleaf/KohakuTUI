@@ -170,7 +170,8 @@ fn markdown_lines_fit_the_width() {
 fn a_table_too_wide_wraps_its_cells_and_loses_nothing() {
     let src = "| File | Change |\n| --- | --- |\n\
         | src/app/control.py | an empty notice is not shown any more |\n\
-        | docs/a.md | 空的通知會佔一行，所以不顯示 |\n";
+        | docs/a.md | 空的通知會佔一行，所以不顯示 |\n\
+        | b.md | |\n";
     let rows = |src: &str, width| -> Vec<String> {
         let out = texts(&render_markdown(src, width));
         out.iter().map(|l| l.trim_end().to_owned()).collect()
@@ -182,8 +183,11 @@ fn a_table_too_wide_wraps_its_cells_and_loses_nothing() {
             "───────────────────┼────────────────────",
             "src/app/control.py │ an empty notice is",
             "                   │ not shown any more",
+            "                   │",
             "docs/a.md          │ 空的通知會佔一行，",
             "                   │ 所以不顯示",
+            "                   │",
+            "b.md               │",
         ]
     );
     // narrower than the words: they break, still whole and side by side

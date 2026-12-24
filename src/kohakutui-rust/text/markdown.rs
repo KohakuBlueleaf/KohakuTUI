@@ -426,31 +426,33 @@ impl<'a> Renderer<'a> {
         }
         let budget = self.width.saturating_sub(3 * (cols - 1)).max(cols);
         let widths = column_widths(&t.rows, cols, budget);
-        for (r, row) in t.rows.iter().enumerate() {
-            let style = if r == 0 {
-                theme::bold()
-            } else {
-                Style::default()
-            };
-            let cell = |i: usize| row.get(i).map_or("", String::as_str);
-            let mut cells: Vec<_> = widths
-                .iter()
-                .enumerate()
-                .map(|(i, w)| wrap_text(cell(i), style, *w).into_iter())
-                .collect();
-            let rows = cells.iter().map(ExactSizeIterator::len).max().unwrap_or(1);
+        let wrapped: Vec<Vec<Vec<Line<'static>>>> = t
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                let style = if r == 0 {
+                    theme::bold()
+                } else {
+                    Style::default()
+                };
+                let cell = |i: usize| row.get(i).map_or("", String::as_str);
+                let sized = widths.iter().enumerate();
+                sized.map(|(i, w)| wrap_text(cell(i), style, *w)).collect()
+            })
+            .collect();
+        let height = |cells: &Vec<Vec<_>>| cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        // rows of several lines stand apart from each other
+        let apart = wrapped.iter().skip(1).any(|cells| height(cells) > 1);
+        for (r, cells) in wrapped.into_iter().enumerate() {
+            if apart && r > 1 {
+                self.table_line(&widths, Vec::new(), t.src);
+            }
+            let rows = height(&cells);
+            let mut cells: Vec<_> = cells.into_iter().map(Vec::into_iter).collect();
             for _ in 0..rows {
-                let mut spans = Vec::new();
-                for (i, w) in widths.iter().enumerate() {
-                    if i > 0 {
-                        spans.extend(source::column_border(theme::muted()));
-                    }
-                    let line = source::unwrapped(cells[i].next().unwrap_or_default());
-                    let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
-                    spans.extend(line.spans);
-                    spans.push(source::blank(w.saturating_sub(used)));
-                }
-                self.emit_unwrapped(spans, t.src);
+                let line = cells.iter_mut().map(|c| c.next().unwrap_or_default());
+                self.table_line(&widths, line.collect(), t.src);
             }
             if r == 0 {
                 let sep = widths
@@ -461,6 +463,22 @@ impl<'a> Renderer<'a> {
                 self.emit_unwrapped(vec![Span::styled(sep, source::rule(theme::muted()))], t.src);
             }
         }
+    }
+
+    /// One line of a table: a line of each cell, empty where there is none.
+    fn table_line(&mut self, widths: &[usize], cells: Vec<Line<'static>>, src: usize) {
+        let mut spans = Vec::new();
+        let mut cells = cells.into_iter();
+        for (i, w) in widths.iter().enumerate() {
+            if i > 0 {
+                spans.extend(source::column_border(theme::muted()));
+            }
+            let line = source::unwrapped(cells.next().unwrap_or_default());
+            let used: usize = line.spans.iter().map(|s| display_width(&s.content)).sum();
+            spans.extend(line.spans);
+            spans.push(source::blank(w.saturating_sub(used)));
+        }
+        self.emit_unwrapped(spans, src);
     }
 
     fn emit_unwrapped(&mut self, spans: Vec<Span<'static>>, src: usize) {
