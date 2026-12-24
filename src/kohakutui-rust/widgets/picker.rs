@@ -117,6 +117,8 @@ pub struct Picker {
     selected: usize,
     max_visible: usize,
     back: bool,
+    /// What the hint says esc does, instead of "cancel".
+    esc: Option<String>,
     /// Report what is typed as `change` `{"filter": text}`.
     report_filter: bool,
     sidebar: bool,
@@ -147,6 +149,7 @@ impl Default for Picker {
             selected: 0,
             max_visible: 10,
             back: false,
+            esc: None,
             report_filter: false,
             sidebar: false,
             dock: false,
@@ -597,7 +600,11 @@ impl Picker {
         if let Some(z) = zones.get(at + 1) {
             keys.push_str(&format!(" · → {}", side(*z)));
         }
-        keys.push_str(&format!(" · {}", word("enter select · esc cancel")));
+        let close = match &self.esc {
+            Some(esc) => fill("enter select · esc {esc}", &[("esc", esc)]),
+            None => word("enter select · esc cancel"),
+        };
+        keys.push_str(&format!(" · {close}"));
         let text = if shown < total {
             let of = fill("{shown} of {total}", &[("shown", &shown), ("total", &total)]);
             format!("  {of} · {keys}")
@@ -618,6 +625,7 @@ impl Component for Picker {
         upd_opt_str(p, "placeholder", &mut self.placeholder);
         upd_usize(p, "max_visible", &mut self.max_visible, 10);
         upd_bool(p, "back", &mut self.back, false);
+        upd_opt_str(p, "esc", &mut self.esc);
         upd_bool(p, "report_filter", &mut self.report_filter, false);
         upd_bool(p, "sidebar", &mut self.sidebar, false);
         upd_bool(p, "multi", &mut self.multi, false);

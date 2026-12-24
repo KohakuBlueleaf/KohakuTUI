@@ -376,7 +376,8 @@ class Picker(Component):
     shift+tab) move the focus across them, ↑↓ act on the focused one (section, item, option
     value), enter selects, typing filters. ``dock="input"`` (every dialog kind) draws the
     dialog where the input box is, in both modes, instead of over the content.
-    ``report_filter=True`` sends ``change`` with ``{"filter": text}`` as it is typed.
+    ``report_filter=True`` sends ``change`` with ``{"filter": text}`` as it is typed. ``esc``
+    is what the hint says esc does, instead of "cancel".
     """
 
     kind: ClassVar[str] = "picker"
@@ -390,6 +391,7 @@ class Picker(Component):
     multi: bool | None = None
     section: str | None = None
     report_filter: bool | None = None
+    esc: str | None = None
 
 
 @dataclass
@@ -406,7 +408,8 @@ class Confirm(Component):
 
 @dataclass
 class Prompt(Component):
-    """A question with a text answer; submits the text."""
+    """A question with a text answer; submits the text. ``esc`` is what the hint says esc does,
+    instead of "cancel"."""
 
     kind: ClassVar[str] = "prompt"
     question: str = ""
@@ -415,6 +418,7 @@ class Prompt(Component):
     value: str | None = None
     dock: str | None = None
     secret: bool | None = None
+    esc: str | None = None
 
 
 @dataclass

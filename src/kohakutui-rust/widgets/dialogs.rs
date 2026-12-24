@@ -11,7 +11,7 @@ use super::props::{upd_bool, upd_opt_str, upd_str};
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, str_of};
 use crate::proto::Value;
-use crate::text::words::word;
+use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, render_markdown, theme, wrap_text};
 
 fn button(label: &str, selected: bool) -> Span<'static> {
@@ -129,6 +129,8 @@ pub struct Prompt {
     dock: bool,
     /// Drawn as one • per character (API keys); the answer is the real text.
     secret: bool,
+    /// What the hint says esc does, instead of "cancel".
+    esc: Option<String>,
 }
 
 impl Prompt {
@@ -182,6 +184,7 @@ impl Component for Prompt {
         upd_opt_str(p, "placeholder", &mut self.placeholder);
         upd_bool(p, "multiline", &mut self.multiline, false);
         upd_bool(p, "secret", &mut self.secret, false);
+        upd_opt_str(p, "esc", &mut self.esc);
         if let Some(v) = get(p, "value") {
             self.editor.set(&display(v));
         }
@@ -191,10 +194,13 @@ impl Component for Prompt {
     fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
         let mut out = self.question_lines(width);
         out.extend(self.body(width).0);
-        let hint = if self.multiline {
-            word("enter submit · alt+enter newline · esc cancel")
-        } else {
-            word("enter submit · esc cancel")
+        let hint = match (&self.esc, self.multiline) {
+            (Some(esc), true) => {
+                fill("enter submit · alt+enter newline · esc {esc}", &[("esc", esc)])
+            }
+            (Some(esc), false) => fill("enter submit · esc {esc}", &[("esc", esc)]),
+            (None, true) => word("enter submit · alt+enter newline · esc cancel"),
+            (None, false) => word("enter submit · esc cancel"),
         };
         out.push(clip(
             Line::from(Span::styled(format!("  {hint}"), theme::muted())),

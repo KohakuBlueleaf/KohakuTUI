@@ -127,6 +127,21 @@ fn composer_burst_needs_keys_close_together_not_just_a_fast_enter() {
     assert_eq!(out, vec![Emit::Submit("hi".into())]);
 }
 
+#[test]
+fn a_dialog_says_what_esc_does_there() {
+    let items = Value::Array(vec!["alpha".into()]);
+    let picker = map(vec![("items", items), ("esc", "later".into())]);
+    let prompt = map(vec![("question", "Name?".into()), ("esc", "later".into())]);
+    for (kind, props) in [("picker", picker), ("prompt", prompt)] {
+        let mut c = build(kind, &props).unwrap();
+        let hint = texts(c.as_ref(), 80).pop().unwrap();
+        assert!(hint.contains("· esc later"), "{hint}");
+        c.update(&map(vec![("esc", Value::Nil)])).unwrap();
+        let hint = texts(c.as_ref(), 80).pop().unwrap();
+        assert!(hint.contains("· esc cancel"), "{hint}");
+    }
+}
+
 fn click(row: u16, col: u16, width: u16) -> Mouse {
     Mouse { act: MouseAct::Click, row, col, width }
 }

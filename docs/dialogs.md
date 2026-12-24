@@ -76,6 +76,7 @@ A fuzzy-filtered list.
 | `section` | open on this section |
 | `multi` | ☐/☑ rows: space ticks, the answer is the list of ticked values (the highlighted one when none is) |
 | `back` | ← with nothing to its left closes with reason `back`, for nested pickers |
+| `esc` | what the hint says esc does, instead of "cancel", such as `"later"` for a question that stays open |
 | `dock` | `"input"` |
 | `report_filter` | `change` with `{"filter": text}` as the user types, for items the app looks up |
 
@@ -103,7 +104,7 @@ selected element is a solid bar; the hint line names only that area's keys.
 ## Prompt
 
 A question with a text answer. `question`, `placeholder`, `value` (prefill), `multiline`
-(alt+enter for a newline), `secret` (shown as •, answered as typed), `dock`.
+(alt+enter for a newline), `secret` (shown as •, answered as typed), `esc` (as for a picker), `dock`.
 
 ## Confirm
 
