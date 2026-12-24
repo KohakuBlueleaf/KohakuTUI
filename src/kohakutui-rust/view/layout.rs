@@ -496,9 +496,8 @@ pub fn fullscreen(
     let h = main_h as usize;
     // follow: scrolled up, the line at the top of the view stays there whatever changes below
     // or around it (new lines, a re-wrap, a fold), until the user scrolls; messages that arrive
-    // meanwhile are counted
-    let cells = m.shown(m.doc()).count();
-    hold_still(vs, &bases, total, h, cells);
+    // meanwhile below it are counted
+    hold_still(vs, &bases, total, h);
     match vs.anchor.filter(|a| vs.scroll > 0 && vs.scroll == a.scroll) {
         Some(a) => {
             if let Some(&(_, base)) = bases.iter().find(|(id, _)| *id == a.node) {
@@ -507,7 +506,7 @@ pub fn fullscreen(
                 let least = usize::from(vs.hold.is_none());
                 vs.scroll = total.saturating_sub(top + h).max(least);
             }
-            vs.unseen += cells.saturating_sub(a.cells);
+            vs.unseen += cells_below(&bases, a.node).map_or(0, |n| n.saturating_sub(a.below));
         }
         None if vs.scroll == 0 => vs.unseen = 0,
         None => {}
@@ -567,7 +566,8 @@ pub fn fullscreen(
         vs.hold = Some(vs.scroll);
     }
     let top_node = bases.iter().rev().find(|(_, b)| *b <= start);
-    vs.follow_top = top_node.map(|&(id, base)| (id, start - base, cells));
+    vs.follow_top =
+        top_node.map(|&(id, base)| (id, start - base, cells_below(&bases, id).unwrap_or(0)));
     if let Some(find) = vs.find.clone() {
         let current = found
             .get(found.len().saturating_sub(1 + find.current))
@@ -584,7 +584,8 @@ pub fn fullscreen(
         // the node holding the top line, and how far into it, for the next frame
         if let Some(&(node, base)) = bases.iter().rev().find(|(_, b)| *b <= start) {
             let offset = start - base;
-            vs.anchor = Some(Anchor { node, offset, scroll: vs.scroll, cells });
+            let below = cells_below(&bases, node).unwrap_or(0);
+            vs.anchor = Some(Anchor { node, offset, scroll: vs.scroll, below });
         }
     }
     vs.heads = heads.iter().map(|(_, id)| *id).collect();
@@ -740,15 +741,15 @@ pub fn fullscreen(
     cursor.filter(|(x, y)| *x < area.right() && *y < area.bottom())
 }
 
+/// How many top-level nodes stand below `node`; none when it is gone.
+fn cells_below(bases: &[(NodeId, usize)], node: NodeId) -> Option<usize> {
+    let at = bases.iter().position(|(id, _)| *id == node)?;
+    Some(bases.len() - 1 - at)
+}
+
 /// While text is being selected or stays selected, a view that follows new lines keeps its top
 /// line instead (they are counted, as when the user has scrolled up), until the user scrolls.
-fn hold_still(
-    vs: &mut ViewState,
-    bases: &[(NodeId, usize)],
-    total: usize,
-    height: usize,
-    cells: usize,
-) {
+fn hold_still(vs: &mut ViewState, bases: &[(NodeId, usize)], total: usize, height: usize) {
     match vs.hold {
         Some(at) if at != vs.scroll => vs.hold = None,
         Some(0) => {
@@ -759,7 +760,7 @@ fn hold_still(
             let top = base.map_or(total, |b| b + offset);
             vs.scroll = total.saturating_sub(top + height);
             if vs.scroll > 0 {
-                vs.unseen = cells.saturating_sub(seen);
+                vs.unseen = cells_below(bases, node).map_or(0, |n| n.saturating_sub(seen));
                 vs.hold = Some(vs.scroll);
             }
         }

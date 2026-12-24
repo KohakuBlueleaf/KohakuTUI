@@ -200,8 +200,18 @@ class TestFullscreen:
                 app.transcript.add(Cell(role="assistant", children=[Text(f"new {i}")]))
             until(app, lambda: "↓ 3 new" in _screen(app))
             assert [line for line in app.screen() if "line " in line] == before
+
+            # what is put in above the view is older, not new: the view and the count stay
+            for i in range(5):
+                older = Cell(role="assistant", children=[Text(f"older {i}")])
+                app.transcript.add(older, index=i)
+            app.transcript.add(Cell(role="assistant", children=[Text("new 3")]))
+            until(app, lambda: "new · ctrl+end" in _screen(app))
+            app.sync()
+            assert "↓ 4 new" in _screen(app)
+            assert [line for line in app.screen() if "line " in line] == before
             app.inject({"key": "ctrl+end"})
-            until(app, lambda: "new 2" in _screen(app))
+            until(app, lambda: "new 3" in _screen(app))
             assert "↓" not in _screen(app)
 
     def test_alt_arrows_resize_the_focused_pane_and_f6_moves_between_areas(self):

@@ -36,13 +36,13 @@ pub struct Toast {
 }
 
 /// The top line of a scrolled-up full-screen view: `offset` lines into top-level `node`, while
-/// the scroll is `scroll` and the document has `cells` top-level nodes.
+/// the scroll is `scroll` and `below` top-level nodes stand under that one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Anchor {
     pub node: NodeId,
     pub offset: usize,
     pub scroll: usize,
-    pub cells: usize,
+    pub below: usize,
 }
 
 /// An input control inside a cell or a container, as drawn.
@@ -201,7 +201,7 @@ pub struct ViewState {
     /// The view follows new lines but is held still for a selection: its scroll meanwhile.
     pub(crate) hold: Option<usize>,
     /// Where the top of the view was on the last frame that followed, and the number of
-    /// top-level nodes then.
+    /// top-level nodes below that one then.
     pub(crate) follow_top: Option<(NodeId, usize, usize)>,
     /// Selected text waiting for the engine to put it on the clipboard.
     pub(crate) copied: Option<String>,
