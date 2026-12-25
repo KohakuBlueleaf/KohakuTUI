@@ -6,6 +6,7 @@
 
 mod engine;
 mod input;
+mod meta;
 mod pasting;
 #[cfg(feature = "python")]
 pub(crate) mod python;
