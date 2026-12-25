@@ -542,7 +542,9 @@ pub fn fullscreen(
         vs.nav = None;
     }
     if let Some(&(i, _)) = vs.nav.and_then(|n| heads.iter().find(|(_, id)| *id == n)) {
-        let lowest = (total - i).saturating_sub(h);
+        // clear of a sticky prompt on the first row
+        let above = usize::from(prompts.iter().any(|&at| at < i) && h > 2);
+        let lowest = (total - i + above).saturating_sub(h);
         vs.scroll = vs
             .scroll
             .clamp(lowest, (total - i).saturating_sub(1).max(lowest));
