@@ -279,17 +279,7 @@ impl Engine {
     }
 
     fn animating(&self) -> bool {
-        self.model
-            .subtree(crate::model::LIVE)
-            .into_iter()
-            .chain(self.model.subtree(self.model.doc()))
-            .chain(self.model.subtree(crate::model::OVERLAYS))
-            .chain(self.model.subtree(crate::model::BOTTOM))
-            .any(|id| {
-                self.model
-                    .node(id)
-                    .is_some_and(|n| !n.sealed && n.comp.animating())
-            })
+        self.model.animating()
     }
 
     fn housekeeping(&mut self) {
@@ -400,7 +390,7 @@ impl Engine {
                         self.report(None, e);
                     }
                     self.paused.store(false, Ordering::SeqCst);
-                    self.vs.cache.clear();
+                    self.vs.restyle();
                 }
             }
             Op::ShowDoc { id, note, top } => {
@@ -422,7 +412,7 @@ impl Engine {
             }
             Op::SetLinks { osc8 } => {
                 crate::text::link::set_osc8(osc8 && !self.term.is_plain());
-                self.vs.cache.clear();
+                self.vs.restyle();
             }
             Op::Settle { id, ms } => self.vs.settle(id, Duration::from_millis(ms)),
             Op::Copy { text } => {
@@ -434,14 +424,14 @@ impl Engine {
                     Some(t) => {
                         crate::text::theme::set_current(t.with_overrides(&overrides));
                         // cached full-screen lines still carry the old colours
-                        self.vs.cache.clear();
+                        self.vs.restyle();
                     }
                     None => self.report(None, format!("unknown theme `{scheme}`")),
                 }
             }
             Op::SetWords { words } => {
                 crate::text::words::set_current(words.into_iter().collect());
-                self.vs.cache.clear();
+                self.vs.restyle();
             }
             Op::Focus { id } => match self.model.node(id) {
                 Some(n) if n.comp.focusable() && !n.sealed => self.vs.focus_on(id),
@@ -574,7 +564,7 @@ impl Engine {
             self.report(None, e);
         }
         self.paused.store(false, Ordering::SeqCst);
-        self.vs.cache.clear();
+        self.vs.restyle();
         self.dirty = true;
     }
 
@@ -675,7 +665,10 @@ impl Engine {
             Mode::Fullscreen => {
                 self.term.set_viewport(rows)?;
                 let mut buf = Buffer::empty(self.term.area());
+                // who waits for the frame gets it with everything in its place
+                self.vs.whole = !self.syncs.is_empty();
                 let cursor = view::fullscreen(&self.model, &mut self.vs, &mut buf, &ctx);
+                self.dirty |= self.vs.unfinished;
                 self.vs.link_hits = view::link_hits(&buf);
                 match self.vs.link_hover {
                     // the link moved away under a still pointer: no highlight left behind

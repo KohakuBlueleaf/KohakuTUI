@@ -5,7 +5,7 @@
 
 use ratatui::text::Line;
 
-use super::render::{cell_parts, node_lines, separator, FirstFold};
+use super::render::{cell_parts, forget, node_lines, separator, FirstFold};
 use crate::model::{FlushState, Model};
 use crate::proto::NodeId;
 use crate::text::theme;
@@ -31,7 +31,7 @@ fn leave_out(
 ) -> Option<Line<'static>> {
     let backlog = backlog?;
     let ready: Vec<NodeId> = m
-        .children(m.doc())
+        .unwritten()
         .iter()
         .copied()
         .filter(|id| m.flush_state(*id).is_none())
@@ -71,10 +71,14 @@ pub fn take_flushable(
     let mut out = Vec::new();
     let mut note = leave_out(m, width, ctx, backlog, false);
     // only the shown document reaches scrollback; another one flushes when it is shown
-    let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
+    let (cells, written) = (m.unwritten().to_vec(), m.written());
 
-    let mut folds = FirstFold::default();
-    for id in cells {
+    let mut folds = FirstFold::behind(written);
+    for (i, id) in cells.into_iter().enumerate() {
+        if i > 0 {
+            // the one before did not end the loop: it is written whole
+            m.set_written(folds.written(written.nodes + i));
+        }
         let ctx = &folds.ctx(m, id, ctx);
         let state = m.flush_state(id);
         if state == Some(FlushState::Full) {
@@ -95,6 +99,7 @@ pub fn take_flushable(
             let mut sink = None;
             out.extend(node_lines(m, id, width, ctx, None, &mut sink));
             m.set_flush(id, FlushState::Full);
+            forget(m, id);
             continue;
         }
 
@@ -104,6 +109,7 @@ pub fn take_flushable(
                 out.extend(separator(m, id));
                 out.extend(parts.all());
                 m.set_flush(id, FlushState::Full);
+                forget(m, id);
             }
             (None, false) => {
                 let Some((stable, _, end)) = parts.body else {
@@ -131,6 +137,7 @@ pub fn take_flushable(
                     out.extend(pending);
                     out.extend(parts.trailer);
                     m.set_flush(id, FlushState::Full);
+                    forget(m, id);
                 } else {
                     m.set_flush(id, FlushState::Partial { src_off: end });
                     break;
@@ -152,9 +159,9 @@ pub fn flush_all(
 ) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let mut note = leave_out(m, width, ctx, backlog, true);
-    let cells: Vec<NodeId> = m.children(m.doc()).to_vec();
+    let cells = m.unwritten().to_vec();
 
-    let mut folds = FirstFold::default();
+    let mut folds = FirstFold::behind(m.written());
     for id in cells {
         let ctx = &folds.ctx(m, id, ctx);
         match m.flush_state(id) {

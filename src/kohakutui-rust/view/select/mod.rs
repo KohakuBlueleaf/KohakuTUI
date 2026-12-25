@@ -3,8 +3,8 @@
 //! A press picks a surface (the transcript, a pane, the input, a dialog …) and a place in its
 //! text; moving selects from there, and the selection stays inside that surface. Its ends are
 //! kept as places in the text (node, line, column), so scrolling, streaming and text the screen
-//! does not show are all part of it. Each frame every surface is handed over with all its lines
-//! (`paint`): the selected text is drawn reversed and, when a copy was asked for, read back as
+//! does not show are all part of it. Each frame every surface is handed over with its whole text
+//! (`paint`): the selected part is drawn reversed and, when a copy was asked for, read back as
 //! source text (`text::source`).
 //!
 //! What a press hits acts on the release, and only when nothing was selected.
@@ -12,6 +12,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{MouseButton, MouseEventKind};
@@ -51,6 +52,45 @@ pub(crate) enum Surface {
     Overlay(NodeId),
 }
 
+/// The text of a surface, by line.
+pub(crate) trait Text {
+    fn count(&self) -> usize;
+    /// Line `line` read back as source text.
+    fn row(&mut self, line: usize) -> Row;
+    /// The nodes with a line in `shown`, each with its first line.
+    fn starts(&self, shown: Range<usize>) -> Vec<(usize, NodeId)>;
+    /// The line that is number `line` in `node`, or that node's last one.
+    fn line_of(&self, node: NodeId, line: usize) -> Option<usize>;
+}
+
+/// The text of a surface whose lines are all at hand, with the first line of each node.
+pub(crate) struct Whole<'a> {
+    pub lines: &'a [Line<'static>],
+    pub starts: Vec<(usize, NodeId)>,
+}
+
+impl Text for Whole<'_> {
+    fn count(&self) -> usize {
+        self.lines.len()
+    }
+
+    fn row(&mut self, line: usize) -> Row {
+        self.lines.get(line).map_or_else(Row::default, Row::read)
+    }
+
+    fn starts(&self, _shown: Range<usize>) -> Vec<(usize, NodeId)> {
+        self.starts.clone()
+    }
+
+    fn line_of(&self, node: NodeId, line: usize) -> Option<usize> {
+        let i = self.starts.iter().position(|(_, n)| *n == node)?;
+        let count = self.lines.len();
+        let end = self.starts.get(i + 1).map_or(count, |(at, _)| *at);
+        let line = (self.starts[i].0 + line).min(end.saturating_sub(1));
+        (line < count).then_some(line)
+    }
+}
+
 /// A surface as drawn on the last frame.
 #[derive(Debug, Clone)]
 pub(crate) struct Drawn {
@@ -59,7 +99,7 @@ pub(crate) struct Drawn {
     /// The first line shown, of `count`.
     top: usize,
     count: usize,
-    /// The first line of each node, in order.
+    /// The first line of each node in view, in order.
     starts: Vec<(usize, NodeId)>,
     /// Rows that show something else over the text.
     covered: Vec<u16>,
@@ -136,16 +176,11 @@ fn place(starts: &[(usize, NodeId)], line: usize, col: usize) -> Point {
 }
 
 /// The surface line of a place; None when its node or line is gone.
-fn line_of(starts: &[(usize, NodeId)], count: usize, p: &Point) -> Option<usize> {
-    let line = match p.node {
-        Some(id) => {
-            let i = starts.iter().position(|(_, n)| *n == id)?;
-            let end = starts.get(i + 1).map_or(count, |(at, _)| *at);
-            (starts[i].0 + p.line).min(end.saturating_sub(1))
-        }
-        None => p.line,
-    };
-    (line < count).then_some(line)
+fn line_of(text: &dyn Text, p: &Point) -> Option<usize> {
+    match p.node {
+        Some(id) => text.line_of(id, p.line),
+        None => (p.line < text.count()).then_some(p.line),
+    }
 }
 
 impl Drawn {
@@ -179,6 +214,11 @@ pub(crate) fn active(vs: &ViewState) -> bool {
 pub(crate) fn drawn_now(vs: &ViewState) -> bool {
     vs.selection
         .is_none_or(|s| vs.surfaces.iter().any(|d| d.surface == s.surface))
+}
+
+/// Whether the next frame reads the selected text of `surface` out.
+pub(crate) fn copies(vs: &ViewState, surface: Surface) -> bool {
+    vs.selection.is_some_and(|s| s.copy && s.surface == surface)
 }
 
 /// Asks the next frame to copy the selected text again, and ends the selection.
@@ -436,21 +476,21 @@ pub fn autoscroll(vs: &mut ViewState) -> bool {
     }
 }
 
-/// Records surface lines shown from line `top` in `area`, and draws the selection in them.
-#[allow(clippy::too_many_arguments)]
+/// Records the surface whose text is shown from line `top` in `area`, and draws the selection
+/// in it.
 pub(crate) fn paint(
     vs: &mut ViewState,
     surface: Surface,
-    lines: &[Line<'static>],
-    starts: Vec<(usize, NodeId)>,
+    text: &mut dyn Text,
     area: Rect,
     top: usize,
     buf: &mut Buffer,
 ) {
     let area = area.intersection(buf.area);
-    let hit = Drawn { surface, area, top, count: lines.len(), starts, covered: Vec::new() };
+    let starts = text.starts(top..top + usize::from(area.height));
+    let hit = Drawn { surface, area, top, count: text.count(), starts, covered: Vec::new() };
     if let Some(sel) = vs.selection.filter(|s| s.surface == surface) {
-        vs.selection = draw(sel, &hit, lines, buf, &mut vs.copied);
+        vs.selection = draw(sel, &hit, text, buf, &mut vs.copied);
         if vs.selection.is_none() {
             clear(vs);
         }
@@ -474,7 +514,7 @@ pub(crate) fn cover(vs: &mut ViewState, main: Rect, y: u16, buf: &mut Buffer) {
 fn draw(
     mut sel: Selection,
     hit: &Drawn,
-    lines: &[Line<'static>],
+    text: &mut dyn Text,
     buf: &mut Buffer,
     copied: &mut Option<String>,
 ) -> Option<Selection> {
@@ -484,35 +524,32 @@ fn draw(
     if sel.follow && sel.held {
         sel.head = hit.at(sel.pointer);
     }
-    let find = |p: &Point| Some((line_of(&hit.starts, hit.count, p)?, p.col));
+    let find = |p: &Point| Some((line_of(text, p)?, p.col));
     let (anchor, head) = (find(&sel.anchor)?, find(&sel.head)?);
     if !sel.visible() {
         return Some(sel);
     }
-    let range = covered(lines, anchor, head, sel.unit);
+    let range = covered(text, anchor, head, sel.unit);
 
     if std::mem::take(&mut sel.copy) {
-        let rows: Vec<Row> = lines[range.first..=range.last]
-            .iter()
-            .map(Row::read)
-            .collect();
-        let text = source::text(&rows, range.from, range.to);
-        if text.trim().is_empty() {
+        let rows: Vec<Row> = (range.first..=range.last).map(|i| text.row(i)).collect();
+        let source = source::text(&rows, range.from, range.to);
+        if source.trim().is_empty() {
             return None;
         }
-        *copied = Some(text);
+        *copied = Some(source);
     }
     if sel.ending {
         return None;
     }
 
-    let shown = hit.top..(hit.top + usize::from(hit.area.height)).min(lines.len());
+    let shown = hit.top..(hit.top + usize::from(hit.area.height)).min(hit.count);
     for i in shown {
         let Some((from, to)) = range.columns(i) else {
             continue;
         };
         let y = hit.area.y + (i - hit.top) as u16;
-        for g in Row::read(&lines[i]).within(from, to) {
+        for g in text.row(i).within(from, to) {
             for x in g.x..(g.x + g.width).min(usize::from(hit.area.width)) {
                 let cell = &mut buf[(hit.area.x + x as u16, y)];
                 cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
@@ -523,14 +560,14 @@ fn draw(
 }
 
 /// Selected text: from column `from` of line `first` to column `to` (exclusive) of line `last`.
-struct Range {
+struct Covered {
     first: usize,
     from: usize,
     last: usize,
     to: usize,
 }
 
-impl Range {
+impl Covered {
     /// The columns selected on line `i`.
     fn columns(&self, i: usize) -> Option<(usize, usize)> {
         let from = if i == self.first { self.from } else { 0 };
@@ -540,26 +577,27 @@ impl Range {
 }
 
 /// What a selection between two places covers, both included, in whole `unit`s.
-fn covered(lines: &[Line<'static>], a: (usize, usize), b: (usize, usize), unit: Unit) -> Range {
-    let grown = |p: (usize, usize)| match unit {
+fn covered(text: &mut dyn Text, a: (usize, usize), b: (usize, usize), unit: Unit) -> Covered {
+    let mut grown = |p: (usize, usize)| match unit {
         Unit::Char => (p, (p.0, p.1 + 1)),
-        Unit::Word => word(lines, p).unwrap_or((p, (p.0, p.1 + 1))),
+        Unit::Word => word(text, p).unwrap_or((p, (p.0, p.1 + 1))),
         Unit::Line => {
-            let (lo, hi) = logical(lines, p.0);
+            let (lo, hi) = logical(text, p.0);
             ((lo, 0), (hi, usize::MAX))
         }
     };
     let ((a0, a1), (b0, b1)) = (grown(a), grown(b));
     let (start, end) = (a0.min(b0), a1.max(b1));
-    Range { first: start.0, from: start.1, last: end.0, to: end.1 }
+    Covered { first: start.0, from: start.1, last: end.0, to: end.1 }
 }
 
 /// The rows the source line drawn on row `line` was wrapped over.
-fn logical(lines: &[Line<'static>], line: usize) -> (usize, usize) {
-    let goes_on = |i: usize| Row::read(&lines[i]).wrapped.is_some();
+fn logical(text: &mut dyn Text, line: usize) -> (usize, usize) {
+    let count = text.count();
+    let mut goes_on = |i: usize| text.row(i).wrapped.is_some();
     let lo = (0..line).rev().take_while(|&i| goes_on(i)).last();
     let mut hi = line;
-    while hi + 1 < lines.len() && goes_on(hi) {
+    while hi + 1 < count && goes_on(hi) {
         hi += 1;
     }
     (lo.unwrap_or(line), hi)
@@ -579,12 +617,12 @@ fn class(glyph: &Glyph) -> u8 {
 
 /// The word at a place, also over a wrapped line's break, as its start and exclusive end.
 #[allow(clippy::type_complexity)]
-fn word(lines: &[Line<'static>], at: (usize, usize)) -> Option<((usize, usize), (usize, usize))> {
-    let (lo, hi) = logical(lines, at.0);
+fn word(text: &mut dyn Text, at: (usize, usize)) -> Option<((usize, usize), (usize, usize))> {
+    let (lo, hi) = logical(text, at.0);
     // (row, glyph), None where the source has a space the wrap dropped
     let mut run: Vec<Option<(usize, Glyph)>> = Vec::new();
-    for (i, line) in lines.iter().enumerate().take(hi + 1).skip(lo) {
-        let row = Row::read(line);
+    for i in lo..=hi {
+        let row = text.row(i);
         run.extend(row.glyphs.into_iter().map(|g| Some((i, g))));
         if row.wrapped.is_some_and(|gap| !gap.is_empty()) {
             run.push(None);

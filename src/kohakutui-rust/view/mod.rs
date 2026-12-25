@@ -3,6 +3,7 @@
 //! open) never reaches Python.
 
 mod chord;
+mod doc;
 mod flush;
 mod input;
 mod layout;
@@ -14,8 +15,6 @@ mod tests;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
-
-use ratatui::text::Line;
 
 use crate::proto::{Level, Mode, NodeId};
 
@@ -88,6 +87,18 @@ impl ViewState {
             (true, _) => Reveal::Node,
             (false, true) => Reveal::Row,
             _ => Reveal::Nothing,
+        }
+    }
+
+    /// The layout of the shown document, once it was drawn in full screen.
+    pub(crate) fn laid(&mut self, m: &crate::model::Model) -> Option<&mut doc::Laid> {
+        self.layouts.get_mut(&m.doc())
+    }
+
+    /// Nodes are drawn otherwise from now on (another theme, language or kind of links).
+    pub(crate) fn restyle(&mut self) {
+        for laid in self.layouts.values_mut() {
+            laid.restyle();
         }
     }
 
@@ -189,8 +200,6 @@ pub struct ViewState {
     /// The screen width on the last full-screen frame (caps pane widths).
     pub(crate) screen_width: u16,
     pub(crate) screen_height: u16,
-    /// Every foldable header of the transcript in order, for keyboard navigation.
-    pub(crate) heads: Vec<NodeId>,
     /// The header under the mouse pointer (full screen).
     pub(crate) hover: Option<NodeId>,
     /// The link under the pointer (full screen), drawn highlighted.
@@ -211,8 +220,12 @@ pub struct ViewState {
     pub(crate) follow_top: Option<(NodeId, usize, usize)>,
     /// Selected text waiting for the engine to put it on the clipboard.
     pub(crate) copied: Option<String>,
-    /// Rendered sealed cells for the full-screen transcript.
-    pub(crate) cache: HashMap<NodeId, CachedCell>,
+    /// Full screen: the layout of each document that was shown.
+    pub(crate) layouts: HashMap<NodeId, doc::Laid>,
+    /// The next frame lays the whole document out, however long that takes.
+    pub(crate) whole: bool,
+    /// The last frame left some of that to the next ones.
+    pub(crate) unfinished: bool,
     /// Full screen: find in the shown document (ctrl+f).
     pub(crate) find: Option<Find>,
     /// Where the find bar's caret was drawn on the last frame.
@@ -230,15 +243,6 @@ pub(crate) struct Find {
     /// Matches on the last frame (shown as `current + 1 / total`).
     pub total: usize,
 }
-
-/// One sealed cell rendered for full screen: width, version, expand-all and hint it was drawn
-/// with, its lines, and the headers and scroll boxes inside them.
-pub(crate) type CachedCell = (
-    (u16, u64, bool, Option<NodeId>),
-    Vec<Line<'static>>,
-    Vec<(usize, NodeId)>,
-    Vec<(usize, usize, NodeId)>,
-);
 
 impl ViewState {
     pub fn new(mode: Mode) -> Self {
@@ -277,7 +281,6 @@ impl ViewState {
             unseen: 0,
             screen_width: 80,
             screen_height: 24,
-            heads: Vec::new(),
             hover: None,
             link_hover: None,
             nav: None,
@@ -288,7 +291,9 @@ impl ViewState {
             hold: None,
             follow_top: None,
             copied: None,
-            cache: HashMap::new(),
+            layouts: HashMap::new(),
+            whole: false,
+            unfinished: false,
             find: None,
             find_caret: None,
         }

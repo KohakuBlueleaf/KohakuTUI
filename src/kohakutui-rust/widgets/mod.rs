@@ -188,6 +188,8 @@ pub trait Component: Send + Any {
     }
     /// Freezes the component: streams finish.
     fn seal(&mut self) {}
+    /// Lets go of what is only kept for the next drawing: the node is far off the screen.
+    fn forget(&self) {}
     /// The component's own lines at `width` (a container's header only).
     fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>>;
     /// Whether children are laid out under this node.

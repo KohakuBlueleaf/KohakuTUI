@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{FlushState, Model, Node, DOCS, REGIONS, TRANSCRIPT};
+use super::{Change, Changes, FlushState, Model, Node, Written, DOCS, REGIONS, TRANSCRIPT};
 use crate::proto::NodeId;
 use crate::widgets::{Component, Stack};
 
@@ -34,9 +34,13 @@ impl Model {
         Model {
             nodes,
             flush: HashMap::new(),
+            written: HashMap::new(),
             open: HashSet::new(),
             held: Vec::new(),
             shown: TRANSCRIPT,
+            changes: Changes::default(),
+            clock: 0,
+            moving: HashSet::new(),
         }
     }
 
@@ -203,6 +207,21 @@ impl Model {
         self.flush.insert(id, state);
     }
 
+    /// What of the shown document is in scrollback for good.
+    pub(crate) fn written(&self) -> Written {
+        self.written.get(&self.shown).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn set_written(&mut self, written: Written) {
+        self.written.insert(self.shown, written);
+    }
+
+    /// The nodes of the shown document that are not in scrollback for good, in order.
+    pub(crate) fn unwritten(&self) -> &[NodeId] {
+        let nodes = self.written().nodes;
+        self.children(self.shown).get(nodes..).unwrap_or_default()
+    }
+
     /// Whether `id` or an ancestor has any of it in scrollback.
     pub fn in_scrollback(&self, id: NodeId) -> bool {
         let mut cur = id;
@@ -220,21 +239,26 @@ impl Model {
     /// Leading cells of document `doc` with anything in scrollback: positions before this are
     /// frozen.
     pub fn frozen_len(&self, doc: NodeId) -> usize {
-        self.children(doc)
-            .iter()
-            .take_while(|id| self.flush.contains_key(id))
-            .count()
+        let whole = self.written.get(&doc).map_or(0, |w| w.nodes);
+        let after = self.children(doc).iter().skip(whole);
+        whole + after.take_while(|id| self.flush.contains_key(id)).count()
     }
 
-    /// Bumps the version of `id` and every ancestor, so render caches see the change.
+    /// Gives `id` and every ancestor another version, so what was drawn of them is drawn anew.
     pub(crate) fn bump(&mut self, id: NodeId) {
-        let mut cur = id;
+        let version = self.tick();
+        self.note_motion(id);
+        let (mut cur, mut below) = (id, None);
         while let Some(n) = self.nodes.get_mut(&cur) {
-            n.version += 1;
-            if n.parent == 0 {
+            n.version = version;
+            let parent = n.parent;
+            if let Some(child) = below.filter(|_| self.is_doc(cur)) {
+                self.note(Change::Node { doc: cur, id: child });
+            }
+            if parent == 0 {
                 break;
             }
-            cur = n.parent;
+            (cur, below) = (parent, Some(cur));
         }
     }
 
@@ -242,6 +266,10 @@ impl Model {
         if let Some(p) = self.nodes.get_mut(&parent) {
             let at = index.unwrap_or(p.children.len()).min(p.children.len());
             p.children.insert(at, id);
+            if self.is_doc(parent) {
+                self.note(Change::Order { doc: parent, from: at });
+                self.note(Change::Node { doc: parent, id });
+            }
         }
         if let Some(n) = self.nodes.get_mut(&id) {
             n.parent = parent;
@@ -254,7 +282,11 @@ impl Model {
             return;
         };
         if let Some(p) = self.nodes.get_mut(&parent) {
+            let at = p.children.iter().position(|c| *c == id);
             p.children.retain(|c| *c != id);
+            if let Some(from) = at.filter(|_| self.is_doc(parent)) {
+                self.note(Change::Order { doc: parent, from });
+            }
         }
         self.bump(parent);
     }
@@ -274,7 +306,9 @@ impl Model {
                 stack.extend(n.children);
             }
             self.flush.remove(&cur);
+            self.written.remove(&cur);
             self.open.remove(&cur);
+            self.moving.remove(&cur);
             self.held.retain(|(id, _)| *id != cur);
         }
     }

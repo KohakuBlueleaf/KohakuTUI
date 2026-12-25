@@ -119,7 +119,11 @@ On every frame Rust lays the regions out for the current mode:
 seconds. With a `key`, it takes the place of a toast with the same key that is still shown:
 `app.notify("reconnected", "success", key="link")` replaces the "connection lost" before it.
 
-Sealed cells are cached per width, so a long transcript costs nothing to redraw.
+In full screen a frame costs what changed and what is on screen, however long the transcript is:
+of the rest only the heights are known, and its lines are drawn again when the view, a selection
+or find comes to it. Another width, or a record of thousands of cells shown for the first time, is
+measured over several frames from the newest cell up; the view stays where it is meanwhile, and
+`app.sync()` waits for all of it.
 
 ## Widgets
 

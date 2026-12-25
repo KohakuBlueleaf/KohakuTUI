@@ -11,19 +11,14 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
-use super::panes;
-use super::render::{
-    cell_parts, collect_controls, first_control, fold_in, navigable, node_lines, separator, Drawn,
-    FirstFold,
-};
+use super::render::{cell_parts, node_lines, separator, FirstFold};
 use super::select::{self, Surface};
-use super::ViewState;
-use super::{Anchor, Mode};
+use super::{doc, panes, Mode, ViewState};
 use crate::model::{FlushState, Model, BOTTOM, HEAD, LIVE, OVERLAYS, PANELS};
 use crate::proto::{Level, NodeId};
-use crate::text::words::{fill, word};
+use crate::text::words::fill;
 use crate::text::{clip, display_width, source, theme};
-use crate::widgets::{Cell, Ctx, Pane, Role};
+use crate::widgets::{Ctx, Pane};
 
 /// The inline viewport: its lines, the caret within them, and where the top overlay's content
 /// is: (overlay, row, col, width, height), the row possibly above the viewport when cut.
@@ -64,14 +59,6 @@ pub(crate) fn page_input(m: &Model, vs: &ViewState) -> Option<NodeId> {
         .into_iter()
         .flat_map(|r| m.subtree(r))
         .find(|id| open(*id))
-}
-
-/// What the keys do on the cell navigation is on: "enter use · c copy · e edit".
-fn nav_hint(m: &Model, id: NodeId) -> Option<String> {
-    let enter = first_control(m, id).map(|_| word("enter use"));
-    let actions = m.comp_as::<Cell>(id).and_then(Cell::actions_hint);
-    let parts: Vec<String> = enter.into_iter().chain(actions).collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn toast_lines(vs: &ViewState, width: u16) -> Vec<Line<'static>> {
@@ -186,8 +173,8 @@ fn framed(
 /// Unflushed transcript lines: whole cells, or the unflushed tail of the head cell.
 fn transcript_tail(m: &Model, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
     let mut out = Vec::new();
-    let mut folds = FirstFold::default();
-    for &id in m.children(m.doc()) {
+    let mut folds = FirstFold::behind(m.written());
+    for &id in m.unwritten() {
         let ctx = &folds.ctx(m, id, ctx);
         match m.flush_state(id) {
             Some(FlushState::Full) => {}
@@ -324,99 +311,9 @@ fn keep_gap_above(bottom: &mut Vec<Line<'static>>, cursor: &mut Option<(u16, u16
     }
 }
 
-/// Every transcript line for full screen, with the foldable headers (line, node) and scroll
-/// boxes (first line, height, node) at every depth. Sealed cells are cached by width, version,
-/// expand-all and the hint in them; opening a nested header bumps its ancestors' versions.
-struct Transcript {
-    lines: Vec<Line<'static>>,
-    /// Foldable headers: (line, node).
-    heads: Vec<(usize, NodeId)>,
-    /// Scroll boxes: (first line, lines, node).
-    scrolls: Vec<(usize, usize, NodeId)>,
-    /// The first line of each user message (the sticky prompt when scrolled past it).
-    prompts: Vec<usize>,
-    /// Each top-level node's first line (its separator included), in order.
-    bases: Vec<(NodeId, usize)>,
-    /// Top-level nodes that are not cells and take input (a page's tree): (first line after
-    /// the separator, lines, node).
-    plain: Vec<(usize, usize, NodeId)>,
-    /// Input controls inside open cells.
-    controls: Vec<Drawn>,
-}
-
-fn transcript_all(m: &Model, vs: &mut ViewState, width: u16, ctx: &Ctx) -> Transcript {
-    let ctx = ctx.expanded(vs.expand_all);
-    // the newest folded cell says how to open it: the node of the transcript it is in, and itself
-    let hint = m
-        .children(m.doc())
-        .iter()
-        .rev()
-        .find_map(|&id| Some((id, fold_in(m, id, &ctx, true)?)));
-    let mut out = Vec::new();
-    let mut heads = Vec::new();
-    let mut scrolls = Vec::new();
-    let mut prompts = Vec::new();
-    let mut bases = Vec::new();
-    let mut plain = Vec::new();
-    let mut controls = Vec::new();
-    for &id in m.children(m.doc()) {
-        let Some(node) = m.node(id).filter(|n| !n.hidden) else {
-            continue;
-        };
-        bases.push((id, out.len()));
-        out.extend(separator(m, id));
-        let base = out.len();
-        if m.comp_as::<Cell>(id).is_some_and(|c| c.role == Role::User) {
-            prompts.push(base);
-        }
-
-        let ctx = ctx.hinting(hint.filter(|h| h.0 == id).map(|h| h.1));
-        let drawn_for = (width, node.version, vs.expand_all, ctx.hint);
-        let cached = vs
-            .cache
-            .get(&id)
-            .filter(|c| node.sealed && c.0 == drawn_for);
-        let (lines, h, sc) = match cached {
-            Some(c) => (c.1.clone(), c.2.clone(), c.3.clone()),
-            None => {
-                let rendered = if m.comp_as::<Cell>(id).is_some() {
-                    // an open cell's controls (a form in a reply) take clicks where drawn
-                    let (mut parts, found) = collect_controls(|| cell_parts(m, id, width, &ctx));
-                    let placed = |d: Drawn| Drawn { row: out.len() + d.row, ..d };
-                    controls.extend(found.into_iter().map(placed));
-                    let mut h = std::mem::take(&mut parts.heads);
-                    let sc = std::mem::take(&mut parts.scrolls);
-                    if navigable(m, id) {
-                        h.insert(0, (0, id));
-                    }
-                    (parts.all(), h, sc)
-                } else {
-                    // a page's own nodes draw the focus too, containers down to the control
-                    let mut sink = None;
-                    let (lines, found) =
-                        collect_controls(|| node_lines(m, id, width, &ctx, ctx.focus, &mut sink));
-                    let placed = |d: Drawn| Drawn { row: out.len() + d.row, ..d };
-                    controls.extend(found.into_iter().filter(|d| d.id != id).map(placed));
-                    (lines, Vec::new(), Vec::new())
-                };
-                if node.sealed {
-                    let (l, h, sc) = &rendered;
-                    let entry = (drawn_for, l.clone(), h.clone(), sc.clone());
-                    vs.cache.insert(id, entry);
-                }
-                rendered
-            }
-        };
-        // (only ones that take input: text and links keep the transcript's own handling)
-        if m.comp_as::<Cell>(id).is_none() && node.comp.focusable() && !node.sealed {
-            plain.push((base, lines.len(), id));
-        }
-        heads.extend(h.into_iter().map(|(i, n)| (base + i, n)));
-        scrolls.extend(sc.into_iter().map(|(i, len, n)| (base + i, len, n)));
-        out.extend(lines);
-    }
-    vs.cache.retain(|id, _| m.contains(*id));
-    Transcript { lines: out, heads, scrolls, prompts, bases, plain, controls }
+/// Lines that belong to no node, as a surface's text.
+fn whole<'a>(lines: &'a [Line<'static>]) -> select::Whole<'a> {
+    select::Whole { lines, starts: Vec::new() }
 }
 
 fn draw_lines(buf: &mut Buffer, area: Rect, lines: &[Line<'static>]) {
@@ -512,213 +409,8 @@ pub fn fullscreen(
     let main = Rect::new(column.x, column.y, cw, main_h);
     let below = column.y + main_h;
 
-    let t = transcript_all(m, vs, main.width, ctx);
-    let Transcript { lines, heads, scrolls, prompts, bases, plain, controls } = t;
-    let total = lines.len();
-    let h = main_h as usize;
-    // follow: scrolled up, the line at the top of the view stays there whatever changes below
-    // or around it (new lines, a re-wrap, a fold), until the user scrolls; messages that arrive
-    // meanwhile below it are counted
-    hold_still(vs, &bases, total, h);
-    match vs.anchor.filter(|a| vs.scroll > 0 && vs.scroll == a.scroll) {
-        Some(a) => {
-            if let Some(&(_, base)) = bases.iter().find(|(id, _)| *id == a.node) {
-                let top = (base + a.offset).min(total);
-                // 0 would follow again, which is right only while a selection holds the view
-                let least = usize::from(vs.hold.is_none());
-                vs.scroll = total.saturating_sub(top + h).max(least);
-            }
-            vs.unseen += cells_below(&bases, a.node).map_or(0, |n| n.saturating_sub(a.below));
-        }
-        None if vs.scroll == 0 => vs.unseen = 0,
-        None => {}
-    }
-    vs.anchor = None;
-    // the header focused by keyboard navigation stays in view; a removed one ends navigation
-    if vs
-        .nav
-        .is_some_and(|n| !heads.iter().any(|(_, id)| *id == n))
-    {
-        vs.nav = None;
-    }
-    if let Some(&(i, _)) = vs.nav.and_then(|n| heads.iter().find(|(_, id)| *id == n)) {
-        // clear of a sticky prompt on the first row
-        let above = usize::from(prompts.iter().any(|&at| at < i) && h > 2);
-        let lowest = (total - i + above).saturating_sub(h);
-        vs.scroll = vs
-            .scroll
-            .clamp(lowest, (total - i).saturating_sub(1).max(lowest));
-    }
-    // find: the matching lines (counted from the bottom); a jump brings the current one into
-    // the middle of the view
-    let found = find_lines(vs, &lines);
-    if let Some(find) = vs.find.as_mut() {
-        find.total = found.len();
-        find.current = find.current.min(found.len().saturating_sub(1));
-        if find.jump {
-            find.jump = false;
-            if let Some(&line) = found.get(found.len().saturating_sub(1 + find.current)) {
-                vs.scroll = total.saturating_sub(line + 1 + h / 2);
-                vs.nav = None;
-            }
-        }
-    }
-    // a control in the document that just got the keys, or the row a key moved to, comes into
-    // view
     let reveal = vs.reveal(target);
-    let spots = controls
-        .iter()
-        .map(|d| (d.row, d.rows, d.id))
-        .chain(plain.iter().copied());
-    if let Some(spot) = panes::spot(m, spots, target, reveal, h) {
-        let start = total.saturating_sub(vs.scroll.min(total.saturating_sub(h)) + h);
-        // clear of the "more below" note on the last row and a sticky prompt on the first
-        let mut moved = panes::into_view(start, h.saturating_sub(1).max(1), spot);
-        if moved == spot.0 && prompts.iter().any(|&at| at < moved) {
-            moved -= 1;
-        }
-        if moved != start {
-            vs.scroll = total.saturating_sub(moved + h);
-        }
-    }
-    let max_scroll = total.saturating_sub(h);
-    vs.scroll = vs.scroll.min(max_scroll);
-    let end = total - vs.scroll;
-    let start = end.saturating_sub(h);
-    draw_lines(buf, main, &lines[start..end]);
-    if vs.hold.is_some() {
-        vs.hold = Some(vs.scroll);
-    }
-    let top_node = bases.iter().rev().find(|(_, b)| *b <= start);
-    vs.follow_top =
-        top_node.map(|&(id, base)| (id, start - base, cells_below(&bases, id).unwrap_or(0)));
-    if let Some(find) = vs.find.clone() {
-        let current = found
-            .get(found.len().saturating_sub(1 + find.current))
-            .copied();
-        mark_found(buf, main, &lines, start, end, &find.query, current);
-    }
-    let starts = bases.iter().map(|&(id, at)| (at, id)).collect();
-    select::paint(vs, Surface::Main, &lines, starts, main, start, buf);
-    vs.main_area = main;
-    // top-level nodes that are not cells (a page's tree or table) take clicks
-    vs.doc_rows = panes::visible_rows(&plain, start, end - start, main.y);
-    vs.control_rows = panes::visible_controls(&controls, start, end - start, (main.x, main.y));
-    if vs.scroll > 0 {
-        // the node holding the top line, and how far into it, for the next frame
-        if let Some(&(node, base)) = bases.iter().rev().find(|(_, b)| *b <= start) {
-            let offset = start - base;
-            let below = cells_below(&bases, node).unwrap_or(0);
-            vs.anchor = Some(Anchor { node, offset, scroll: vs.scroll, below });
-        }
-    }
-    // which message holds the first and the last row of the view
-    let nav_at = heads
-        .iter()
-        .find(|(_, id)| vs.nav == Some(*id))
-        .map(|&(i, _)| i);
-    let picked = |line: usize| {
-        let base = |line: usize| bases.iter().rev().map(|b| b.1).find(|&b| b <= line);
-        let head = heads.iter().rev().map(|h| h.0).find(|&i| i <= line);
-        nav_at.is_some_and(|at| head == Some(at) && base(line) == base(at))
-    };
-    let covers_picked = end - start == h && h > 0 && picked(end - 1) && !picked(start);
-    vs.heads = heads.iter().map(|(_, id)| *id).collect();
-    vs.hits = heads
-        .into_iter()
-        .filter(|(i, _)| (start..end).contains(i))
-        .map(|(i, id)| (main.y + (i - start) as u16, main.width, id))
-        .collect();
-    vs.scroll_hits = scrolls
-        .into_iter()
-        .filter(|(i, len, _)| *i < end && i + len > start)
-        .map(|(i, len, id)| {
-            let top = i.max(start);
-            let bottom = (i + len).min(end);
-            (main.y + (top - start) as u16, (bottom - top) as u16, id)
-        })
-        .collect();
-    // the header under the pointer is tinted, the navigated one highlighted
-    for &(y, w, id) in &vs.hits {
-        let style = if vs.nav == Some(id) {
-            theme::selection()
-        } else if vs.hover == Some(id) {
-            theme::user_band()
-        } else {
-            continue;
-        };
-        buf.set_style(Rect::new(main.x, y, w, 1), style);
-    }
-    // scrolled past a prompt: the last one above the view stays on the top row
-    if let Some(&at) = prompts.iter().rev().find(|&&at| at < start) {
-        if main_h > 2 {
-            select::cover(vs, main, main.y, buf);
-            let band = theme::inked(theme::user_band());
-            buf.set_style(Rect::new(main.x, main.y, main.width, 1), band);
-            buf.set_line(main.x, main.y, &lines[at], main.width);
-            vs.hits.retain(|&(y, _, _)| y != main.y);
-            // a scroll box under the sticky row starts one row lower
-            vs.scroll_hits = std::mem::take(&mut vs.scroll_hits)
-                .into_iter()
-                .filter_map(|(y, rows, id)| match y == main.y {
-                    true => (rows > 1).then_some((y + 1, rows - 1, id)),
-                    false => Some((y, rows, id)),
-                })
-                .collect();
-        }
-    }
-    if let Some(find) = vs.find.as_ref().filter(|_| main_h > 0) {
-        // the find bar takes the bottom row of the transcript, over the "↓ more" note
-        let y = main.y + main_h - 1;
-        let count = match find.total {
-            0 if find.query.is_empty() => String::new(),
-            0 => format!("  {}", word("no match")),
-            n => format!("  {}/{n}", n - find.current),
-        };
-        let hint = format!("  {}", word("↑ older · ↓ newer · esc"));
-        let head = format!(" {} {}", word("find:"), find.query);
-        select::cover(vs, main, y, buf);
-        let line = Line::from(vec![
-            Span::styled(head.clone(), theme::selection()),
-            Span::styled(count, theme::accent()),
-            Span::styled(hint, theme::muted()),
-        ]);
-        buf.set_line(main.x, y, &line, main.width);
-        vs.find_caret = Some((main.x + display_width(&head) as u16, y));
-    } else if let Some(hint) = vs.nav.and_then(|n| nav_hint(m, n)).filter(|_| main_h > 0) {
-        // a navigated message: its keys on the bottom row, or on the top one when the
-        // message itself is at the bottom
-        let y = if covers_picked {
-            main.y
-        } else {
-            main.y + main_h - 1
-        };
-        select::cover(vs, main, y, buf);
-        let line = Line::from(vec![
-            Span::styled(format!(" {hint} "), theme::selection()),
-            Span::styled(format!("  {}", word("↑↓ move · esc")), theme::muted()),
-        ]);
-        buf.set_line(main.x, y, &line, main.width);
-    } else if vs.scroll > 0 && main_h > 0 {
-        let text = if vs.unseen > 0 {
-            format!(" {} ", fill("↓ {n} new · ctrl+end", &[("n", &vs.unseen)]))
-        } else {
-            format!(" {} ", fill("↓ {n} more · ctrl+end", &[("n", &vs.scroll)]))
-        };
-        // a mark, not a selection: the keys are elsewhere
-        let style = theme::accent().add_modifier(Modifier::BOLD);
-        let note = Line::from(Span::styled(text, theme::layer("raised").patch(style)));
-        // on the top row instead when the bottom one holds the navigated header
-        let bottom = main.y + main_h - 1;
-        let covers = vs
-            .hits
-            .iter()
-            .any(|&(y, _, id)| y == bottom && vs.nav == Some(id));
-        let y = if covers { main.y } else { bottom };
-        // the note's row is its own: what was drawn under it is cleared, not half covered
-        select::cover(vs, main, y, buf);
-        buf.set_line(main.x, y, &note, main.width);
-    }
+    doc::draw(m, vs, buf, main, ctx, (target, reveal));
 
     for hit in pane_hits.iter_mut() {
         panes::draw(m, vs, hit, buf, ctx, (target, reveal));
@@ -740,18 +432,18 @@ pub fn fullscreen(
         }
         let content = Rect::new(pane.x + 2, pane.y, inner, pane.height);
         draw_lines(buf, content, &panel_lines);
-        select::paint(vs, Surface::Panel, &panel_lines, Vec::new(), content, 0, buf);
+        select::paint(vs, Surface::Panel, &mut whole(&panel_lines), content, 0, buf);
     }
 
     // under the transcript, in the chat column: toasts, the live rows, then the input
     let notes: Vec<Line<'static>> = toasts.into_iter().chain(live).collect();
     let notes_area = Rect::new(column.x, below, cw, notes.len() as u16);
     draw_lines(buf, notes_area, &notes);
-    select::paint(vs, Surface::Notes, &notes, Vec::new(), notes_area, 0, buf);
+    select::paint(vs, Surface::Notes, &mut whole(&notes), notes_area, 0, buf);
     let bottom_y = below + notes.len() as u16;
     let bottom_area = Rect::new(column.x, bottom_y, cw, bottom.len() as u16);
     draw_lines(buf, bottom_area, &bottom);
-    select::paint(vs, Surface::Bottom, &bottom, Vec::new(), bottom_area, 0, buf);
+    select::paint(vs, Surface::Bottom, &mut whole(&bottom), bottom_area, 0, buf);
     let skip = u16::from(gap && docked.is_none() && !bottom_rows.is_empty());
     let room = bottom.len().saturating_sub(skip as usize);
     vs.bottom_rows = panes::visible_rows(&bottom_rows, 0, room, bottom_y + skip);
@@ -779,94 +471,6 @@ pub fn fullscreen(
         cursor = vs.find_caret;
     }
     cursor.filter(|(x, y)| *x < area.right() && *y < area.bottom())
-}
-
-/// How many top-level nodes stand below `node`; none when it is gone.
-fn cells_below(bases: &[(NodeId, usize)], node: NodeId) -> Option<usize> {
-    let at = bases.iter().position(|(id, _)| *id == node)?;
-    Some(bases.len() - 1 - at)
-}
-
-/// While text is being selected or stays selected, a view that follows new lines keeps its top
-/// line instead (they are counted, as when the user has scrolled up), until the user scrolls.
-fn hold_still(vs: &mut ViewState, bases: &[(NodeId, usize)], total: usize, height: usize) {
-    match vs.hold {
-        Some(at) if at != vs.scroll => vs.hold = None,
-        Some(0) => {
-            let Some((node, offset, seen)) = vs.follow_top else {
-                return;
-            };
-            let base = bases.iter().find(|(id, _)| *id == node).map(|(_, b)| *b);
-            let top = base.map_or(total, |b| b + offset);
-            vs.scroll = total.saturating_sub(top + height);
-            if vs.scroll > 0 {
-                vs.unseen = cells_below(bases, node).map_or(0, |n| n.saturating_sub(seen));
-                vs.hold = Some(vs.scroll);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Lines of the transcript containing the find query (case-insensitive), top to bottom.
-fn find_lines(vs: &ViewState, lines: &[Line<'static>]) -> Vec<usize> {
-    let Some(query) = vs.find.as_ref().map(|f| f.query.to_lowercase()) else {
-        return Vec::new();
-    };
-    if query.is_empty() {
-        return Vec::new();
-    }
-    lines
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| crate::text::plain(l).to_lowercase().contains(&query))
-        .map(|(i, _)| i)
-        .collect()
-}
-
-/// Highlights every match of `query` in the drawn lines; the current line's matches stronger.
-fn mark_found(
-    buf: &mut Buffer,
-    main: Rect,
-    lines: &[Line<'static>],
-    start: usize,
-    end: usize,
-    query: &str,
-    current: Option<usize>,
-) {
-    if query.is_empty() {
-        return;
-    }
-    let q: Vec<char> = query.to_lowercase().chars().collect();
-    for (i, line) in lines.iter().enumerate().take(end).skip(start) {
-        let text: Vec<char> = crate::text::plain(line).chars().collect();
-        let lower: Vec<char> = text.iter().flat_map(|c| c.to_lowercase()).collect();
-        if lower.len() != text.len() {
-            continue; // a character whose lower case is longer: columns would not line up
-        }
-        let y = main.y + (i - start) as u16;
-        let style = if current == Some(i) {
-            theme::selection()
-        } else {
-            theme::user_band()
-        };
-        let mut at = 0;
-        while at + q.len() <= lower.len() {
-            if lower[at..at + q.len()] == q[..] {
-                let col: String = text[..at].iter().collect();
-                let hit: String = text[at..at + q.len()].iter().collect();
-                let x = main.x + display_width(&col) as u16;
-                let w = display_width(&hit) as u16;
-                if x < main.right() {
-                    let w = w.min(main.right() - x);
-                    buf.set_style(Rect::new(x, y, w, 1), style);
-                }
-                at += q.len();
-            } else {
-                at += 1;
-            }
-        }
-    }
 }
 
 /// Draws an overlay as a centered bordered box; returns its caret in screen coordinates and
@@ -902,7 +506,7 @@ fn modal(
 
     let inner = Rect::new(rect.x + 2, rect.y + 1, inner_w, h.saturating_sub(2));
     draw_lines(buf, inner, &lines);
-    select::paint(vs, Surface::Overlay(id), &lines, Vec::new(), inner, 0, buf);
+    select::paint(vs, Surface::Overlay(id), &mut whole(&lines), inner, 0, buf);
     let cursor = cursor
         .filter(|(r, _)| *r < inner.height)
         .map(|(r, c)| (inner.x + c, inner.y + r));

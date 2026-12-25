@@ -6,7 +6,7 @@
 
 use ratatui::text::{Line, Span};
 
-use crate::model::Model;
+use crate::model::{Model, Written};
 use crate::proto::NodeId;
 use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, source, theme, MdLine};
@@ -493,6 +493,15 @@ fn bare_cell(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> CellParts {
     parts
 }
 
+/// Lets go of what the nodes of sealed node `id` keep for their next drawing.
+pub(crate) fn forget(m: &Model, id: NodeId) {
+    for inner in m.subtree(id) {
+        if let Some(comp) = m.comp(inner) {
+            comp.forget();
+        }
+    }
+}
+
 /// Whether navigation stops on the cell: it folds, it has actions, or a control in it can be
 /// used.
 pub(crate) fn navigable(m: &Model, id: NodeId) -> bool {
@@ -543,12 +552,21 @@ pub(crate) fn fold_in(m: &Model, id: NodeId, ctx: &Ctx, newest: bool) -> Option<
 
 /// Which folded cell says how to open it where printed lines stay (inline): the first one after
 /// each message of the person. Takes the transcript's nodes in order.
-#[derive(Default)]
 pub(crate) struct FirstFold {
     said: bool,
 }
 
 impl FirstFold {
+    /// Behind what of the shown document is written.
+    pub fn behind(written: Written) -> Self {
+        FirstFold { said: written.hinted }
+    }
+
+    /// The same behind `nodes` written ones.
+    pub fn written(&self, nodes: usize) -> Written {
+        Written { nodes, hinted: self.said }
+    }
+
     pub fn ctx(&mut self, m: &Model, id: NodeId, ctx: &Ctx) -> Ctx {
         if m.comp_as::<Cell>(id).is_some_and(|c| c.role == Role::User) {
             self.said = false;

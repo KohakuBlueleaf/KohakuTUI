@@ -407,7 +407,6 @@ fn navigate(
         return None;
     }
     let ctrl = mods.contains(KeyModifiers::CONTROL);
-    let at = vs.nav.and_then(|n| vs.heads.iter().position(|h| *h == n));
     // a navigated cell's own keys first (copy, edit, retry)
     if let (Some(id), KeyCode::Char(c)) = (vs.nav, code) {
         let action = m
@@ -420,15 +419,13 @@ fn navigate(
         }
     }
     match (vs.nav, code) {
-        (None, KeyCode::Up) if ctrl => vs.nav = vs.heads.last().copied(),
+        (None, KeyCode::Up) if ctrl => vs.nav = vs.laid(m).and_then(|l| l.last_head(m)),
         (None, _) => return None,
-        (Some(_), KeyCode::Up | KeyCode::Char('k')) => {
-            let i = at.map_or(vs.heads.len().saturating_sub(1), |i| i.saturating_sub(1));
-            vs.nav = vs.heads.get(i).copied();
+        (Some(id), KeyCode::Up | KeyCode::Char('k')) => {
+            vs.nav = vs.laid(m).and_then(|l| l.head_before(m, id));
         }
-        (Some(_), KeyCode::Down | KeyCode::Char('j')) => {
-            let i = at.map_or(0, |i| (i + 1).min(vs.heads.len().saturating_sub(1)));
-            vs.nav = vs.heads.get(i).copied();
+        (Some(id), KeyCode::Down | KeyCode::Char('j')) => {
+            vs.nav = vs.laid(m).and_then(|l| l.head_after(m, id));
         }
         (Some(id), KeyCode::Enter | KeyCode::Char(' ')) => {
             match super::render::first_control(m, id) {

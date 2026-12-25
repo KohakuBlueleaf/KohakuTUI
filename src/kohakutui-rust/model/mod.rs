@@ -2,6 +2,7 @@
 //! (design §5). The model enforces the invariants that keep scrollback append-only.
 
 mod apply;
+mod changes;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -12,6 +13,9 @@ use thiserror::Error;
 
 use crate::proto::{NodeId, ProtoError};
 use crate::widgets::{Component, WidgetError};
+
+pub(crate) use changes::Change;
+use changes::Changes;
 
 /// Finished output, written to scrollback in inline mode.
 pub const TRANSCRIPT: NodeId = 1;
@@ -45,7 +49,7 @@ pub struct Node {
     /// The layer the node sits on: a theme role or colour (the `background` prop, which every
     /// kind takes).
     pub background: Option<String>,
-    /// Bumped on every change to the node or a descendant.
+    /// Another one after every change to the node or a descendant.
     pub version: u64,
 }
 
@@ -58,10 +62,21 @@ pub enum FlushState {
     Full,
 }
 
+/// The beginning of a document that is in scrollback for good.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Written {
+    /// How many of its children, all of them whole.
+    pub nodes: usize,
+    /// A folded cell since the last message of the user said how to open it.
+    pub hinted: bool,
+}
+
 /// The node tree plus per-cell flush state.
 pub struct Model {
     nodes: HashMap<NodeId, Node>,
     flush: HashMap<NodeId, FlushState>,
+    /// By document.
+    written: HashMap<NodeId, Written>,
     /// Foldable nodes the user opened (or closed under expand-all): view state, kept here so
     /// every level of the tree renders it.
     open: HashSet<NodeId>,
@@ -69,6 +84,11 @@ pub struct Model {
     held: Vec<(NodeId, bool)>,
     /// The document shown as the transcript: `TRANSCRIPT` or a child of `DOCS`.
     shown: NodeId,
+    changes: Changes,
+    /// The version given last.
+    clock: u64,
+    /// Open nodes that change with time.
+    moving: HashSet<NodeId>,
 }
 
 /// An op the model refuses; the engine reports it as `Event::Error`.

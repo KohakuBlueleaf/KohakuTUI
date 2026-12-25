@@ -16,8 +16,8 @@ bindings in `python.rs` (gated on the `python` feature, registered from `lib.rs`
 | `proto/` | `Op`, `Event`, value helpers, Python ↔ value conversion | `decode.rs`, `encode.rs`, `value.rs`, `python.rs` |
 | `text/` | Wrapping by display width, Markdown to lines tagged with source offsets, streaming hold-back, theme, the engine's own words | `wrap.rs`, `markdown.rs`, `stream.rs`, `theme.rs`, `words.rs` |
 | `widgets/` | The `Component` trait, the registry, every component | `registry.rs`, `cell.rs`, `composer.rs`, `editor.rs`, `picker.rs`, ... |
-| `model/` | Regions, the node tree, seal and flush rules | `tree.rs`, `apply.rs` |
-| `view/` | Scrollback flushing, inline and full-screen layout, key routing, chords | `flush.rs`, `layout.rs`, `render.rs`, `input.rs` |
+| `model/` | Regions, the node tree, seal and flush rules, the log of what changed | `tree.rs`, `apply.rs`, `changes.rs` |
+| `view/` | Scrollback flushing, inline and full-screen layout, the shown document (`doc/`), selection (`select/`), key routing, chords | `flush.rs`, `layout.rs`, `doc/`, `render.rs`, `input.rs` |
 | `term/` | TTY output, history insertion, viewport, alternate screen, restore guard, test screen | `history.rs`, `screen.rs`, `out.rs`, `guard.rs` |
 | `runtime/` | Engine and input threads, `Session`, the `_Session` pyclass | `engine.rs`, `session.rs`, `input.rs`, `python.rs` |
 

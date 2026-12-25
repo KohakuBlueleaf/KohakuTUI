@@ -46,6 +46,7 @@ impl Model {
                 let comp = build(&kind, &props)?;
                 let mut background = None;
                 update_background(&props, &mut background);
+                let version = self.tick();
                 self.insert(Node {
                     id,
                     parent,
@@ -54,8 +55,9 @@ impl Model {
                     sealed: false,
                     hidden: hidden_prop(&props).unwrap_or(false),
                     background,
-                    version: 0,
+                    version,
                 });
+                self.note_motion(id);
                 self.attach(id, parent, index);
                 Ok(id)
             }
@@ -111,6 +113,7 @@ impl Model {
                             node.comp.seal();
                         }
                     }
+                    self.note_motion(n);
                 }
                 self.bump(id);
                 Ok(id)

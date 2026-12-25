@@ -724,7 +724,17 @@ fn full_screen_hover_tints_navigation_opens_nested_calls_and_the_wheel_scrolls_b
     assert_eq!(vs.nav, Some(20));
     handle_input(&mut m, &mut vs, key(KeyCode::Enter, none), &mut events);
     draw(&m, &mut vs);
-    assert_eq!(vs.heads, vec![20, 21, 23, 25], "the opened batch lists its calls");
+    let mut walk = |code: KeyCode| {
+        let mut events = Vec::new();
+        (0..3)
+            .map(|_| {
+                handle_input(&mut m, &mut vs, key(code, none), &mut events);
+                vs.nav.unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(walk(KeyCode::Down), [21, 23, 25], "the opened batch lists its calls");
+    assert_eq!(walk(KeyCode::Up), [23, 21, 20]);
     handle_input(&mut m, &mut vs, key(KeyCode::Down, none), &mut events);
     handle_input(&mut m, &mut vs, key(KeyCode::Char(' '), none), &mut events);
     let buf = draw(&m, &mut vs);

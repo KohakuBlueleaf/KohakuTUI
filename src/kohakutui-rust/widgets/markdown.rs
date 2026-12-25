@@ -93,6 +93,10 @@ impl Component for Markdown {
         Ok(())
     }
 
+    fn forget(&self) {
+        self.clear_cache();
+    }
+
     fn seal(&mut self) {
         self.stream.finish();
     }

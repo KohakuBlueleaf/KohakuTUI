@@ -230,7 +230,8 @@ pub(crate) fn draw(
     hit.controls = visible_controls(&controls, top, room, (hit.content_x, y));
     let starts = rows.iter().map(|&(at, _, id)| (at, id)).collect();
     let content = Rect::new(inner.x + 1, y, content_w, room as u16);
-    select::paint(vs, Surface::Pane(hit.id), &lines, starts, content, top, buf);
+    let mut text = select::Whole { lines: &lines, starts };
+    select::paint(vs, Surface::Pane(hit.id), &mut text, content, top, buf);
     if top > 0 {
         buf.set_string(inner.x + inner.width - 1, y, "↑", theme::faint());
     }
