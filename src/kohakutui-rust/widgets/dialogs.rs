@@ -275,7 +275,9 @@ fn edit(ed: &mut TextEditor, input: &Input, multiline: bool, out: &mut Vec<Emit>
 
 /// A titled Markdown body with action buttons; selecting an action (enter, its digit or a
 /// click) emits its id. ←/→, ↑↓ and tab move between them; with `back`, ← closes it with
-/// reason `back`. The keys that choose stand after the buttons.
+/// reason `back`. The keys that choose stand after the buttons. With `words` it also takes an
+/// answer in words: a letter or a paste opens a line in place of the buttons, as in `prompt`
+/// with `report_draft`; with nothing left in it the buttons are back.
 #[derive(Debug, Default)]
 pub struct Card {
     title: Option<String>,
@@ -284,9 +286,42 @@ pub struct Card {
     selected: usize,
     back: bool,
     dock: bool,
+    words: bool,
+    /// What the hint of the line for words says esc does.
+    esc: Option<String>,
+    written: Option<Prompt>,
 }
 
 impl Card {
+    /// Gives `input` to the line for words; false when it is for the buttons.
+    fn write(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
+        if self.written.is_none() {
+            let begins = match input {
+                Input::Paste(text) => !text.trim().is_empty(),
+                Input::Key { code: KeyCode::Char(c), mods, .. } => {
+                    let typed =
+                        mods.contains(KeyModifiers::CONTROL) == mods.contains(KeyModifiers::ALT);
+                    typed && !c.is_ascii_digit() && *c != ' '
+                }
+                Input::Key { .. } => false,
+            };
+            if !(self.words && begins) {
+                return false;
+            }
+            let esc = self.esc.clone();
+            self.written =
+                Some(Prompt { multiline: true, report_draft: true, esc, ..Prompt::default() });
+        }
+        let Some(line) = &mut self.written else {
+            return false;
+        };
+        let taken = line.on_input(input, out);
+        if line.editor.is_empty() {
+            self.written = None;
+        }
+        taken
+    }
+
     /// Lines above the buttons at `width`.
     fn text_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut out = Vec::new();
@@ -334,6 +369,8 @@ impl Component for Card {
         upd_opt_str(p, "title", &mut self.title);
         upd_str(p, "body", &mut self.body);
         upd_bool(p, "back", &mut self.back, false);
+        upd_bool(p, "words", &mut self.words, false);
+        upd_opt_str(p, "esc", &mut self.esc);
         super::upd_dock(p, &mut self.dock);
         if let Some(actions) = get(p, "actions") {
             self.actions = actions
@@ -370,8 +407,12 @@ impl Component for Card {
         Ok(())
     }
 
-    fn lines(&self, width: u16, _ctx: &Ctx) -> Vec<Line<'static>> {
+    fn lines(&self, width: u16, ctx: &Ctx) -> Vec<Line<'static>> {
         let mut out = self.text_lines(width);
+        if let Some(line) = &self.written {
+            out.extend(line.lines(width, ctx));
+            return out;
+        }
         if !self.actions.is_empty() {
             let mut spans = Vec::new();
             let mut used = 0;
@@ -405,7 +446,15 @@ impl Component for Card {
         !self.actions.is_empty()
     }
 
+    fn cursor(&self, width: u16) -> Option<(u16, u16)> {
+        let (row, col) = self.written.as_ref()?.cursor(width)?;
+        Some((self.text_lines(width).len() as u16 + row, col))
+    }
+
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
+        if self.write(input, out) {
+            return true;
+        }
         let Input::Key { code, .. } = input else {
             return false;
         };
@@ -430,7 +479,7 @@ impl Component for Card {
     }
 
     fn on_mouse(&mut self, m: &Mouse, out: &mut Vec<Emit>) -> bool {
-        if m.act != MouseAct::Click {
+        if m.act != MouseAct::Click || self.written.is_some() {
             return false;
         }
         let Some(row) = (m.row as usize).checked_sub(self.text_lines(m.width).len()) else {

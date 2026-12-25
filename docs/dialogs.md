@@ -124,7 +124,10 @@ Yes or no; submits a bool. `question`, `default`, `yes`, `no` (labels), `dock`.
 
 A titled Markdown body with buttons. `title`, `body`, `actions` (strings or `{"id", "label"}`),
 `default` (the id highlighted at first), `back`, `dock`. ←/→, ↑↓ and tab move between the buttons;
-enter, a button's digit or a click chooses; the answer is the action's id.
+enter, a button's digit or a click chooses; the answer is the action's id. With `words=True`
+it also takes an answer in words: typing or pasting opens a line in place of the buttons, and
+enter answers with its text; each `change` event carries `{"draft": text}`, `esc` says in its
+hint what esc does, and with nothing left in the line the buttons are back.
 
 ## Scroll as a dialog
 

@@ -78,6 +78,7 @@ Children seen through a window of `height` rows, following the end until scrolle
 | `height` | visible rows (0: all) |
 | `title` | a bold line above |
 | `keys` | `{"s": "stop"}`: pressing a key selects that action (`select` with the action as value) |
+| `top` | open it at the first line, for a text to read |
 | `dock` | `"input"` to use it as a dialog at the input box |
 
 ↑↓, pgup/pgdn and home/end scroll it as a dialog; in full screen the wheel scrolls a box in the
@@ -257,6 +258,7 @@ The input box: multi-line editing, history (↑↓), a `/` command popup, paste 
 | `rich_submit` | submit `{"text", "now"}`: `now` is true for ctrl+enter or ctrl+s |
 | `triggers` | `["@"]`: a word starting with one sends `change` `{"complete": {"trigger", "query"}}` |
 | `suggestions` | the answer to it, `[{"label", "value", "detail"}]`, listed under the text |
+| `gives_way` | set together with `value`: a message you suggest. Enter sends it, the first letter or paste takes its place, any other key makes it the user's own text |
 | `report_enter` | enter with nothing written, which submits nothing, sends `change` `{"enter": "empty"}` |
 | `value` | set the text (and leave the history: ↑ starts at the newest entry again) |
 | `title`, `title_right` | text in the box's top edge, at its left and right; the right one is left out where both do not fit |

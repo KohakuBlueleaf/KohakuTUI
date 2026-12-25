@@ -20,7 +20,7 @@ ANSWERS = {
     "picker": {"select", "close"},
     "prompt": {"submit", "close"},
     "confirm": {"submit", "close"},
-    "card": {"select", "close"},
+    "card": {"select", "submit", "close"},
     "scroll": {"select", "close"},
 }
 

@@ -18,6 +18,8 @@
 //!   prompt and the label on the box.
 //! * `attachments` (labels): chips above the text; backspace at the start of an empty input
 //!   asks to drop the last one with `change` `{"detach": index}`.
+//! * `gives_way`, set with a `value`: a message the app suggests. Enter sends it, the first
+//!   letter or paste takes its place, any other key makes it the user's own text.
 //! * ctrl+g: `change` `{"edit": text}`, for an external editor (the app sets `value` back).
 //! * `title`, `title_right`: text in the top border of the box, at its left (a mode's label
 //!   takes that place) and its right (dropped first where the box is narrow).
@@ -90,6 +92,8 @@ pub struct Composer {
     /// Report enter with nothing written as `change` `{"enter": "empty"}`.
     report_enter: bool,
     reported: String,
+    /// The text is a suggestion that the first letter or paste replaces.
+    gives_way: bool,
 }
 
 /// What the popup lists.
@@ -708,6 +712,9 @@ impl Component for Composer {
             self.pastes.clear();
             self.search = None;
             self.hist_pos = None;
+            self.gives_way = get(p, "gives_way")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             // set by the app: not reported back
             self.reported = self.editor.text().to_owned();
         }
@@ -776,12 +783,20 @@ impl Component for Composer {
 }
 
 impl Composer {
+    /// A suggestion is over with the first input: gone when something is written instead.
+    fn make_way(&mut self, written: bool) {
+        if std::mem::take(&mut self.gives_way) && written {
+            self.editor.set("");
+        }
+    }
+
     fn on_input_inner(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
         let (code, mods, pasted) = match input {
             Input::Paste(s) => {
                 if self.search.is_some() {
                     return true;
                 }
+                self.make_way(true);
                 self.paste(s);
                 self.ask(out);
                 return true;
@@ -792,6 +807,9 @@ impl Composer {
         if self.search_key(code, ctrl) {
             return true;
         }
+        let letter = matches!(code, KeyCode::Char(_))
+            && !mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        self.make_way(letter);
         let consumed = self.key(code, mods, pasted, out);
         if consumed {
             self.ask(out);

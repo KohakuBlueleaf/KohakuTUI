@@ -919,8 +919,17 @@ impl Component for Picker {
                             it.cycle(if up { -1 } else { 1 });
                         }
                     }
-                    (Zone::List, _) if up => self.selected = self.selected.saturating_sub(1),
-                    (Zone::List, _) if down => self.selected = (self.selected + 1).min(last),
+                    // the list goes round
+                    (Zone::List, _) if up => {
+                        self.selected = self.selected.checked_sub(1).unwrap_or(last)
+                    }
+                    (Zone::List, _) if down => {
+                        self.selected = if self.selected < last {
+                            self.selected + 1
+                        } else {
+                            0
+                        }
+                    }
                     (Zone::List, KeyCode::PageUp) => {
                         self.selected = self.selected.saturating_sub(self.visible())
                     }

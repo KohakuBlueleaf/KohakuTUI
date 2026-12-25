@@ -1,7 +1,8 @@
 //! `scroll`: a container whose children show through a window of `height` rows (0: all of
 //! them). ↑↓, pgup/pgdn, home/end and the wheel move the window; at the bottom it follows new
 //! lines. `keys` maps single characters to actions: pressing one emits `select` with the action
-//! as its value (`{"k": "stop"}`). As a dialog it takes `dock: "input"` like the others.
+//! as its value (`{"k": "stop"}`). `top`: it opens at the first line instead of the last one.
+//! As a dialog it takes `dock: "input"` like the others.
 
 use std::any::Any;
 use std::cell::Cell as Shared;
@@ -12,6 +13,7 @@ use ratatui::text::{Line, Span};
 use super::props::{upd_keys, upd_opt_str, upd_usize};
 use super::text::truncate;
 use super::{upd_dock, Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
+use crate::proto::value::get;
 use crate::proto::Value;
 use crate::text::theme;
 use crate::text::words::{fill, word};
@@ -24,7 +26,8 @@ pub struct Scroll {
     height: usize,
     keys: Vec<(char, String)>,
     dock: bool,
-    /// Lines between the bottom of the window and the end of the content; 0 follows the tail.
+    /// Lines between the bottom of the window and the end of the content; 0 follows the tail,
+    /// more than there are is the top.
     from_bottom: usize,
     /// Content height and window height at the last render, to clamp key scrolling.
     seen: Shared<(usize, usize)>,
@@ -51,9 +54,10 @@ impl Scroll {
 
     /// Moves the window; false when it could not move (already at that end, nothing to scroll).
     fn move_by(&mut self, up: isize) -> bool {
-        let next = self.from_bottom as isize + up;
-        let next = next.clamp(0, self.max_from_bottom() as isize) as usize;
-        let moved = next != self.from_bottom;
+        let most = self.max_from_bottom();
+        let now = self.from_bottom.min(most);
+        let next = (now as isize + up).clamp(0, most as isize) as usize;
+        let moved = next != now;
         self.from_bottom = next;
         moved
     }
@@ -93,6 +97,9 @@ impl Component for Scroll {
         upd_usize(p, "height", &mut self.height, 12);
         upd_dock(p, &mut self.dock);
         upd_keys(p, &mut self.keys);
+        if get(p, "top").and_then(Value::as_bool) == Some(true) {
+            self.from_bottom = usize::MAX;
+        }
         Ok(())
     }
 

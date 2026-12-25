@@ -305,8 +305,8 @@ class Cell(Component):
 class Scroll(Component):
     """Children seen through a window of ``height`` rows (0: all); ↑↓, pgup/pgdn, home/end and the
     wheel scroll it, and at the bottom it follows new lines. ``keys`` maps characters to actions
-    (``{"k": "stop"}``): pressing one emits ``select`` with the action. Takes ``dock="input"`` as a
-    dialog; esc closes it then.
+    (``{"k": "stop"}``): pressing one emits ``select`` with the action. ``top=True`` opens it at
+    the first line, for a text to read. Takes ``dock="input"`` as a dialog; esc closes it then.
     """
 
     kind: ClassVar[str] = "scroll"
@@ -314,6 +314,7 @@ class Scroll(Component):
     title: str | None = None
     height: int | None = None
     keys: dict[str, str] | None = None
+    top: bool | None = None
     dock: str | None = None
 
 
@@ -340,6 +341,8 @@ class Composer(Component):
     * ``report_draft``: ``{"draft": text}`` whenever the text changes (not for a ``value``
       set by the app), to keep a draft per conversation.
     * ``report_enter``: ``{"enter": "empty"}`` for enter with nothing written.
+    * ``gives_way``, set together with ``value``: a message you suggest. Enter sends it, the
+      first letter or paste takes its place, any other key makes it the user's own text.
     * ctrl+g emits ``{"edit": text}``: open it in an editor (``App.edit_text``) and set
       ``value`` to the result.
     """
@@ -351,6 +354,7 @@ class Composer(Component):
     history: list[str] | None = None
     commands: list[Any] | None = None
     value: str | None = None
+    gives_way: bool | None = None
     triggers: list[str] | None = None
     suggestions: list[Any] | None = None
     fold_paste: int | None = None
@@ -382,7 +386,7 @@ class Picker(Component):
     Keys act on one focused area: the sections (``sidebar=True`` turns groups into a category
     column, a tab row when narrow), the list, or the highlighted row's options. ←/→ (or tab /
     shift+tab) move the focus across them, ↑↓ act on the focused one (section, item, option
-    value), enter selects, typing filters. ``dock="input"`` (every dialog kind) draws the
+    value; past the end they go round), enter selects, typing filters. ``dock="input"`` (every dialog kind) draws the
     dialog where the input box is, in both modes, instead of over the content.
     ``report_filter=True`` sends ``change`` with ``{"filter": text}`` as it is typed. ``esc``
     is what the hint says esc does, instead of "cancel".
@@ -435,8 +439,11 @@ class Prompt(Component):
 @dataclass
 class Card(Component):
     """A titled Markdown body with action buttons; choosing one (enter, its digit or a click)
-    selects its id; ←/→, ↑↓ and tab move between them. ``default`` is the id highlighted at first (else the first action). With
-    ``back=True``, ← closes it with reason ``"back"``."""
+    selects its id; ←/→, ↑↓ and tab move between them. ``default`` is the id highlighted at
+    first (else the first action). With ``back=True``, ← closes it with reason ``"back"``.
+    With ``words=True`` it also takes an answer in words: typing or pasting opens a line in
+    place of the buttons, enter submits its text, ``change`` carries it as
+    ``{"draft": text}``, and ``esc`` is what its hint says esc does."""
 
     kind: ClassVar[str] = "card"
     title: str | None = None
@@ -444,6 +451,8 @@ class Card(Component):
     actions: list[Any] | None = None
     default: str | None = None
     back: bool | None = None
+    words: bool | None = None
+    esc: str | None = None
     dock: str | None = None
 
 

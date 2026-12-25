@@ -444,9 +444,31 @@ fn composer_completes_a_slash_command_before_submitting() {
 }
 
 #[test]
+fn a_card_takes_an_answer_in_words() {
+    let none = KeyModifiers::NONE;
+    let actions = Value::Array(vec!["sea".into(), "none".into()]);
+    let mut c = build("card", &map(vec![("actions", actions), ("words", true.into())])).unwrap();
+    let draft = |text: &str| Emit::Change(map(vec![("draft", text.into())]));
+    assert_eq!(keys(c.as_mut(), &chars("在1")), vec![draft("在"), draft("在1")]);
+    assert_eq!(texts(c.as_ref(), 60)[0], "› 在1");
+    let out = keys(c.as_mut(), &[(KeyCode::Enter, none)]);
+    assert_eq!(out, vec![Emit::Submit("在1".into())]);
+    let out = keys(c.as_mut(), &[(KeyCode::Backspace, none), (KeyCode::Backspace, none)]);
+    assert_eq!(out, vec![draft("在"), draft("")]);
+    // with nothing written the buttons are back, and a digit chooses one
+    let out = keys(c.as_mut(), &chars("1"));
+    assert_eq!(out, vec![Emit::Select { index: 0, value: "sea".into() }]);
+}
+
+#[test]
 fn picker_filters_fuzzily_and_selects_the_original_index() {
     let items = Value::Array(vec!["gpt-5".into(), "claude-opus".into(), "gemini-pro".into()]);
     let mut p = build("picker", &map(vec![("items", items)])).unwrap();
+    // before the first is the last, and after it the first
+    let round = [KeyCode::Up, KeyCode::Enter, KeyCode::Down, KeyCode::Enter];
+    let out = keys(p.as_mut(), &round.map(|key| (key, KeyModifiers::NONE)));
+    let last = Emit::Select { index: 2, value: "gemini-pro".into() };
+    assert_eq!(out, vec![last, Emit::Select { index: 0, value: "gpt-5".into() }]);
     keys(p.as_mut(), &chars("cop"));
     let shown = texts(p.as_ref(), 40);
     assert!(shown.iter().any(|l| l.contains("claude-opus")), "{shown:?}");
@@ -780,6 +802,13 @@ fn a_scroll_box_windows_its_content_follows_the_tail_and_maps_action_keys() {
         ["line 9", "line 10", "line 11"],
         "back to following"
     );
+
+    // a text to read opens at its first line and goes on from there
+    let top = map(vec![("height", 3.into()), ("top", true.into())]);
+    let mut text = build("scroll", &top).unwrap();
+    assert_eq!(shown(text.as_ref(), 10)[..3], ["line 0", "line 1", "line 2"]);
+    keys(text.as_mut(), &[(KeyCode::Down, none)]);
+    assert_eq!(shown(text.as_ref(), 10)[..3], ["line 1", "line 2", "line 3"]);
 
     // a mapped key selects its action; an unmapped one is not consumed
     let out = keys(sc.as_mut(), &chars("k"));
@@ -2244,4 +2273,33 @@ fn a_matrix_scrolls_sideways_with_the_cursor() {
     assert!(rows[0].starts_with("← 9") && !rows[0].contains('→'), "{rows:#?}");
     keys(c.as_mut(), &[key(KeyCode::Home), key(KeyCode::Right)]);
     assert!(texts(c.as_ref(), 60)[0].contains("worker-00"));
+}
+
+#[test]
+fn a_suggested_message_gives_way_to_the_first_letter() {
+    let suggest = || {
+        let props = vec![
+            ("value", "What is here?".into()),
+            ("gives_way", true.into()),
+        ];
+        let mut c = build("composer", &map(vec![("report_draft", true.into())])).unwrap();
+        c.update(&map(props)).unwrap();
+        c
+    };
+    let enter = [key(KeyCode::Enter)];
+    let sent = |c: &mut dyn Component| keys(c, &enter);
+
+    let mut c = suggest();
+    keys(c.as_mut(), &chars("你好 all"));
+    assert!(sent(c.as_mut()).contains(&Emit::Submit("你好 all".into())));
+    let mut c = suggest();
+    c.on_input(&Input::Paste("pasted".into()), &mut Vec::new());
+    assert!(sent(c.as_mut()).contains(&Emit::Submit("pasted".into())));
+    let mut c = suggest();
+    assert!(sent(c.as_mut()).contains(&Emit::Submit("What is here?".into())));
+    // a cursor key makes it the user's own
+    let mut c = suggest();
+    keys(c.as_mut(), &[key(KeyCode::End)]);
+    keys(c.as_mut(), &chars(" Please"));
+    assert!(sent(c.as_mut()).contains(&Emit::Submit("What is here? Please".into())));
 }
