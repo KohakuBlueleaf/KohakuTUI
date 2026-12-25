@@ -1411,6 +1411,33 @@ fn a_cell_with_actions_is_navigable_and_its_keys_become_actions() {
     assert_eq!(events, vec![Event::Action { name: "copy".into(), focus: Some(20) }]);
 }
 
+#[test]
+fn the_keys_of_a_picked_message_do_not_cover_it() {
+    let mut m = Model::new();
+    let copy = map(vec![("key", "c".into()), ("label", "copy".into())]);
+    let last = 20 + 2 * 11;
+    for id in (20..=last).step_by(2) {
+        let actions = Value::Array(vec![copy.clone()]);
+        let props = map(vec![("role", "user".into()), ("actions", actions)]);
+        create(&mut m, id, "cell", TRANSCRIPT, props);
+        create(&mut m, id + 1, "text", id, map(vec![("value", format!("said {id}").into())]));
+        m.apply(Op::Seal { id }).unwrap();
+    }
+    create(&mut m, 90, "composer", BOTTOM, Value::Map(vec![]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    vs.focus = Some(90);
+    drawn(&m, &mut vs, 40, 8);
+    let mut events = Vec::new();
+    handle_input(&mut m, &mut vs, key(KeyCode::Up, KeyModifiers::CONTROL), &mut events);
+    for _ in 0..12 {
+        let id = vs.nav.expect("a message is picked");
+        let screen = drawn(&m, &mut vs, 40, 8).join("\n");
+        assert!(screen.contains("c copy"), "{screen}");
+        assert!(screen.contains(&format!("said {id}")), "{id} is covered:\n{screen}");
+        handle_input(&mut m, &mut vs, key(KeyCode::Up, KeyModifiers::NONE), &mut events);
+    }
+}
+
 /// A composer, and a card held over it that offers `deny` first.
 fn held() -> (Model, ViewState) {
     let mut m = Model::new();

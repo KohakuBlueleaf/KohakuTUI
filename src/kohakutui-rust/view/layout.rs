@@ -610,6 +610,17 @@ pub fn fullscreen(
             vs.anchor = Some(Anchor { node, offset, scroll: vs.scroll, below });
         }
     }
+    // which message holds the first and the last row of the view
+    let nav_at = heads
+        .iter()
+        .find(|(_, id)| vs.nav == Some(*id))
+        .map(|&(i, _)| i);
+    let picked = |line: usize| {
+        let base = |line: usize| bases.iter().rev().map(|b| b.1).find(|&b| b <= line);
+        let head = heads.iter().rev().map(|h| h.0).find(|&i| i <= line);
+        nav_at.is_some_and(|at| head == Some(at) && base(line) == base(at))
+    };
+    let covers_picked = end - start == h && h > 0 && picked(end - 1) && !picked(start);
     vs.heads = heads.iter().map(|(_, id)| *id).collect();
     vs.hits = heads
         .into_iter()
@@ -673,8 +684,13 @@ pub fn fullscreen(
         buf.set_line(main.x, y, &line, main.width);
         vs.find_caret = Some((main.x + display_width(&head) as u16, y));
     } else if let Some(hint) = vs.nav.and_then(|n| nav_hint(m, n)).filter(|_| main_h > 0) {
-        // a navigated message: its keys on the bottom row
-        let y = main.y + main_h - 1;
+        // a navigated message: its keys on the bottom row, or on the top one when the
+        // message itself is at the bottom
+        let y = if covers_picked {
+            main.y
+        } else {
+            main.y + main_h - 1
+        };
         select::cover(vs, main, y, buf);
         let line = Line::from(vec![
             Span::styled(format!(" {hint} "), theme::selection()),
