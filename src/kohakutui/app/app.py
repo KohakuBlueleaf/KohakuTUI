@@ -4,15 +4,18 @@ import os
 from dataclasses import fields
 
 from kohakutui import _rs
+from kohakutui.app.areas import AreasMixin
 from kohakutui.app.capture import CaptureMixin
+from kohakutui.app.commands import CommandsMixin
 from kohakutui.app.control import ControlMixin
 from kohakutui.app.core import CoreMixin
 from kohakutui.app.dialogs import DialogsMixin
+from kohakutui.app.drawing import DrawingMixin
 from kohakutui.app.terminal import Terminal
 from kohakutui.ui.components import Document
 from kohakutui.ui.node import Node
 
-TRANSCRIPT, LIVE, BOTTOM, PANELS, OVERLAYS, DOCS, HEAD = 1, 2, 3, 4, 5, 6, 7
+PANELS, OVERLAYS, DOCS = 4, 5, 6
 
 THEMES = (
     "kohaku-dark",
@@ -34,7 +37,15 @@ def _said(told: Terminal) -> dict[str, object]:
     return {name: value for name, value in said.items() if value is not None}
 
 
-class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
+class App(
+    CoreMixin,
+    ControlMixin,
+    DrawingMixin,
+    AreasMixin,
+    CommandsMixin,
+    DialogsMixin,
+    CaptureMixin,
+):
     """A terminal UI: describe the screen with nodes, react to events.
 
     ``mode`` is ``"inline"`` (finished output goes to scrollback) or ``"fullscreen"``; ctrl+t
@@ -100,17 +111,20 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         )
         self._init_control_state()
         self._init_capture_state()
+        self._init_drawing_state()
+        self._init_areas_state()
+        self._init_commands_state(answer_key)
 
-        self.transcript = Node(self, TRANSCRIPT, "region")
-        self.live = Node(self, LIVE, "region")
-        self.bottom = Node(self, BOTTOM, "region")
+        self.transcript = self.area("transcript")
+        self.live = self.area("live")
+        self.bottom = self.area("bottom")
         self.panels = Node(self, PANELS, "region")
         self.overlays = Node(self, OVERLAYS, "region")
         # full screen only: a row over the transcript, for a tab strip
-        self.head = Node(self, HEAD, "region")
+        self.head = self.area("head")
         self._docs = Node(self, DOCS, "region")
         self._theme = theme
-        self._words = words
+        self._words_at_start = words
         self._terminal: Terminal | None = None
 
     @property
@@ -147,6 +161,6 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
             self._terminal = Terminal(**self._session.terminal())
         if not started and self._theme:
             self.set_theme(self._theme)
-        if not started and self._words is not None:
-            self.set_words(self._words)
+        if not started and self._words_at_start is not None:
+            self.set_words(self._words_at_start)
         return self

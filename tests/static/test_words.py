@@ -3,7 +3,7 @@
 import re
 from pathlib import Path
 
-from kohakutui import WORDS
+from kohakutui import WORDS, _rs
 
 RUST = Path(__file__).resolve().parents[2] / "src" / "kohakutui-rust"
 ASKED = re.compile(r'\b(?:word|fill)\(\s*"([^"]+)"')
@@ -16,5 +16,6 @@ def test_words_are_the_sentences_that_are_drawn():
         if file.name not in ("tests.rs", "words.rs"):
             source = file.read_text(encoding="utf-8")
             asked |= set(ASKED.findall(source)) | set(CHOSEN.findall(source))
-    assert asked == set(WORDS)
+    assert asked == set(_rs.WORDS)
+    assert set(WORDS) > asked
     assert len(WORDS) == len(set(WORDS))

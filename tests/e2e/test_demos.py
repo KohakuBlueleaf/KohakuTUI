@@ -173,7 +173,7 @@ def test_opening_the_task_list_twice_quickly_opens_it_once():
 def test_dashboard_demo_fills_its_main_pane_and_panel():
     app = make_app(110, 40, "fullscreen").start()
     board = Dashboard(app, epochs=1, steps=60, speed=0.0, hold=True)
-    worker = threading.Thread(target=board.run)
+    worker = threading.Thread(target=board.run, daemon=True)
     worker.start()
 
     until(app, lambda: any("epoch 1 done" in line for line in app.screen()))
@@ -184,7 +184,8 @@ def test_dashboard_demo_fills_its_main_pane_and_panel():
         "learning rate",
         "grad norm",
         "gpu0",
-        "eval",
+        "Eval",
+        "q quit",
     ]:
         assert any(needle in line for line in screen), (needle, screen)
 

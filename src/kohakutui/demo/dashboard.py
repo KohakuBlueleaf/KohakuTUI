@@ -1,8 +1,8 @@
 """Dashboard demo: a full-screen training monitor.
 
-The main pane holds progress and three charts (loss with its moving average, learning rate,
-gradient norm); the right panel holds run info, throughput, the eval table, GPU stats and an
-event log. ``q`` quits, ctrl+t switches to inline mode.
+Areas share the window: progress and three charts (loss with its moving average, learning rate,
+gradient norm), and from 100 columns on a side with run info, throughput, the eval table, GPU
+stats and an event log. ``q`` quits, f1 shows the keys, ctrl+t switches to inline mode.
 """
 
 import math
@@ -10,8 +10,19 @@ import time
 import random
 import threading
 
-from kohakutui.app import App, Event
-from kohakutui.ui import KV, Chart, Divider, Footer, Log, Progress, Stack, Table
+from kohakutui.app import App, Command
+from kohakutui.ui import (
+    KV,
+    Area,
+    Chart,
+    Column,
+    Hints,
+    Progress,
+    Row,
+    Stack,
+    Table,
+    Text,
+)
 
 RUN = {
     "run": "hdm-xl-v3 / stage2",
@@ -21,6 +32,25 @@ RUN = {
     "precision": "bf16",
 }
 SECONDS_PER_STEP = 0.82
+LAYOUT = Column(
+    Row(
+        Area("transcript"),
+        Column(
+            Area("run", title="Run", height="content"),
+            Area("speed", title="Speed", height="content"),
+            Area("evals", title="Eval", height="content"),
+            Area("gpus", title="GPU", height="content"),
+            Area("events", title="Events", follow=True, min=3),
+            divider="line",
+            width=0.33,
+            min=30,
+            max=52,
+            from_columns=100,
+        ),
+    ),
+    Area("bottom", height="content"),
+    divider="line",
+)
 
 
 def dashboard(
@@ -61,6 +91,7 @@ class Dashboard:
     def setup(self) -> None:
         app = self.app
         total = self.epochs * self.steps
+        app.layout = LAYOUT
         with app.batch():
             main = app.transcript.add(Stack(gap=1))
             self.total = main.add(Progress(total=total, label="total  ", unit="step"))
@@ -75,28 +106,24 @@ class Dashboard:
                 Chart(label="grad norm", height=4, unit="step", digits=3)
             )
 
-            app.panels.add(Stack(title="Run", children=[KV(fields=RUN)]))
-            app.panels.add(Divider(label="speed"))
-            self.speed_kv = app.panels.add(KV(fields={"throughput": "-", "eta": "-"}))
-            app.panels.add(Divider(label="eval"))
-            self.evals = app.panels.add(Table(columns=["epoch", "loss", "fid", "clip"]))
-            app.panels.add(Divider(label="gpu"))
-            self.gpu = app.panels.add(KV(fields=self.gpu_fields(0)))
-            app.panels.add(Divider(label="events"))
-            self.events = app.panels.add(Log(height=6))
+            app.area("run").add(KV(fields=RUN))
+            self.draw_speed("-", "-")
+            self.draw_evals([])
+            app.area("gpus").draw(KV(fields=self.gpu_fields(0)))
 
-            footer = "q quit · ctrl+t inline · pgup/pgdn scroll"
-            app.bottom.add(Footer(left=footer, right=RUN["run"]))
+            app.bottom.add(Hints())
+        app.commands.add(Command("quit", "Leave", "q", hint="quit", run=self.stop.set))
 
-        app.bind("q", "quit")
-        app.on("action")(self.on_action)
+    def draw_speed(self, throughput: str, left: str) -> None:
+        fields = {"throughput": throughput, "eta": left}
+        self.app.area("speed").draw(KV(fields=fields))
 
-    def on_action(self, ev: Event) -> None:
-        if ev.name == "quit":
-            self.stop.set()
+    def draw_evals(self, rows: list) -> None:
+        columns = ["epoch", "loss", "fid", "clip"]
+        self.app.area("evals").draw(Table(columns=columns, rows=rows))
 
     def event(self, text: str) -> None:
-        self.events.append(text + "\n")
+        self.app.area("events").add(Text(text))
 
     def gpu_fields(self, step: int) -> dict[str, str]:
         wave = math.sin(step / 37)
@@ -110,6 +137,7 @@ class Dashboard:
         self.setup()
         self.event("training started")
         loss, ema, step = 1.9, 1.9, 0
+        evals = []
         total = self.epochs * self.steps
 
         for epoch in range(1, self.epochs + 1):
@@ -143,7 +171,8 @@ class Dashboard:
 
             fid = 14.0 / epoch + random.uniform(-0.3, 0.3)
             clip = 0.29 + 0.012 * epoch
-            self.evals.append([epoch, f"{loss:.4f}", f"{fid:.2f}", f"{clip:.3f}"])
+            evals.append([epoch, f"{loss:.4f}", f"{fid:.2f}", f"{clip:.3f}"])
+            self.draw_evals(evals)
             self.event(f"epoch {epoch} done · FID {fid:.2f}")
 
         if self.hold:
@@ -153,10 +182,8 @@ class Dashboard:
     def update_speed(self, step: int, total: int) -> None:
         jitter = random.uniform(-120, 120)
         left = (total - step) * SECONDS_PER_STEP
-        self.speed_kv.update(
-            fields={
-                "throughput": f"{4096 / SECONDS_PER_STEP + jitter:,.0f} img/s",
-                "eta": f"{int(left // 3600)}h{int(left % 3600 // 60):02d}m",
-            }
+        self.draw_speed(
+            f"{4096 / SECONDS_PER_STEP + jitter:,.0f} img/s",
+            f"{int(left // 3600)}h{int(left % 3600 // 60):02d}m",
         )
-        self.gpu.update(fields=self.gpu_fields(step))
+        self.app.area("gpus").draw(KV(fields=self.gpu_fields(step)))

@@ -18,6 +18,7 @@ from kohakutui.ui.components import (
     Footer,
     Frame,
     Heatmap,
+    Hints,
     Log,
     Markdown,
     Matrix,
@@ -37,11 +38,17 @@ from kohakutui.ui.components import (
     Diff,
     Image,
 )
+from kohakutui.ui.layout import CHAT, Area, Column, OneOf, Row
 from kohakutui.ui.node import Node
 from kohakutui.ui.widget import Widget
 
 __all__ = [
+    "CHAT",
     "KV",
+    "Area",
+    "Column",
+    "OneOf",
+    "Row",
     "Bars",
     "Button",
     "Columns",
@@ -58,6 +65,7 @@ __all__ = [
     "Footer",
     "Frame",
     "Heatmap",
+    "Hints",
     "Log",
     "Markdown",
     "Matrix",

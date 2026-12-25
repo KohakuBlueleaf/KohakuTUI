@@ -142,8 +142,14 @@ class CoreMixin:
                         _thread.interrupt_main()
                     case "link" if self._open_links:
                         open_link(ev.data.get("url", ""))
+                    case "area":
+                        self._name_area(ev)
                     case "stopped":
                         self._mark_stopped()
+                self._know(ev)
+                asks = ev.kind == "key_taken" or "command" in ev.data
+                if asks and self.commands.handle(ev):
+                    continue
                 self.dispatcher.dispatch(ev)
                 if ev.kind == "stopped":
                     return

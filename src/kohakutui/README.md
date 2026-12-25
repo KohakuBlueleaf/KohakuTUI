@@ -9,8 +9,8 @@ loop and every keystroke; Python receives semantic events only.
 | Path | Responsibility |
 | ---- | -------------- |
 | `__init__.py` | Public API, re-exported from the packages below |
-| `app/` | `App`: lifecycle, sending, the event pump and dispatch, dialogs, capture |
-| `ui/` | `Node` handles, the `Widget` contract, component specs |
+| `app/` | `App`: lifecycle, sending, the event pump and dispatch, dialogs, capture, areas, commands |
+| `ui/` | `Node` handles, the `Widget` contract, component specs, layouts, `draw` |
 | `demo/` | `python -m kohakutui demo chat / train` |
 | `__main__.py` | `python -m kohakutui demo / reset / version` |
 | `_rs.pyi` | Type stub of the extension; `tests/static` checks it matches the module |

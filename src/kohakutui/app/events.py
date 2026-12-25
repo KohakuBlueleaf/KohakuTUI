@@ -105,7 +105,7 @@ class Dispatcher:
         self.app = app
         self._lock = threading.Lock()
         self._waiters: dict[int, Waiter] = {}
-        self._callbacks: list[tuple[str, int | None, Callable[[Event], Any]]] = []
+        self._callbacks: list[tuple[str, int | None, Any, Callable]] = []
         self._sync: queue.Queue[Event] = queue.Queue()
         self._mode: str | None = None
         self._async_queue: asyncio.Queue | None = None
@@ -127,13 +127,15 @@ class Dispatcher:
         with self._lock:
             self._waiters.pop(node_id, None)
 
-    def on(self, kind: str, node_id: int | None, fn: Callable[[Event], Any]) -> None:
+    def on(
+        self, kind: str, node_id: int | None, key: Any, fn: Callable[[Event], Any]
+    ) -> None:
         with self._lock:
-            self._callbacks.append((kind, node_id, fn))
+            self._callbacks.append((kind, node_id, key, fn))
 
     def off(self, fn: Callable[[Event], Any]) -> None:
         with self._lock:
-            self._callbacks = [c for c in self._callbacks if c[2] is not fn]
+            self._callbacks = [c for c in self._callbacks if c[3] is not fn]
 
     def dispatch(self, ev: Event) -> None:
         """Delivers one event; an exception in user code is reported, never raised."""
@@ -145,8 +147,10 @@ class Dispatcher:
                 waiter = None
             callbacks = [
                 fn
-                for kind, nid, fn in self._callbacks
-                if kind in (ev.kind, "*") and nid in (None, ev.id)
+                for kind, nid, key, fn in self._callbacks
+                if kind in (ev.kind, "*")
+                and nid in (None, ev.id)
+                and key in (None, ev.data.get("key"))
             ]
         if waiter is not None:
             waiter.resolve(ev)
@@ -154,14 +158,15 @@ class Dispatcher:
 
         owner = self.app.owner_of(ev.id)
         if owner is not None:
-            self._guard(owner.handle, ev)
+            self.guard(owner.handle, ev)
         for fn in callbacks:
-            self._guard(fn, ev)
+            self.guard(fn, ev)
         self._stream(ev)
 
-    def _guard(self, fn: Callable[[Event], Any], ev: Event) -> None:
+    def guard(self, fn: Callable[..., Any], *args: Any) -> None:
+        """Calls ``fn``; an exception in it is printed."""
         try:
-            fn(ev)
+            fn(*args)
         except Exception:
             self.app.print(traceback.format_exc().rstrip(), role="error")
 

@@ -43,8 +43,21 @@ class Node:
         ops = spec.to_ops(self.app.new_id, self.id, index, id)
         if owner is not None:
             self.app.own([op["id"] for op in ops], owner)
+        self.app.know_keys(spec, ops)
         self.app.send(ops)
         return Node(self.app, ops[0]["id"], spec.kind)
+
+    def draw(self, tree: Any, *, owner: "Widget | None" = None) -> None:
+        """Makes ``tree`` (components, or a function that yields them) what is in this node.
+
+        It is written as if it were drawn for the first time; only what differs from the last
+        ``draw`` is sent. A child with the same ``key`` and kind, or without a key the next one
+        of its kind, is the same node: what the user typed, opened or scrolled in it stays, and
+        a prop is sent only when the tree says something else than last time. A key counts inside
+        the nearest node around it that has one. None in ``tree`` is left out. Two children with one key, or a key that changes its kind, are a
+        ValueError, and then nothing is drawn. What is in the node is only what was drawn there.
+        """
+        self.app.draw_into(self.id, tree, owner)
 
     def update(self, **props: Any) -> "Node":
         """Changes props; a prop set to None returns to its default. Every kind takes

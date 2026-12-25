@@ -4,12 +4,23 @@ The Rust extension (``kohakutui._rs``) owns the terminal, the frame loop and eve
 this package is the Python SDK that describes what is on screen.
 """
 
-from kohakutui._rs import PROTOCOL, WORDS, reset_terminal, version
-from kohakutui.app import THEMES, App, Event, Terminal
+from kohakutui._rs import PROTOCOL, reset_terminal, version
+from kohakutui.app import (
+    THEMES,
+    WORDS,
+    App,
+    AreaNode,
+    Command,
+    Event,
+    Terminal,
+)
 from kohakutui.ui import (
+    CHAT,
     KV,
+    Area,
     Bars,
     Button,
+    Column,
     Columns,
     Document,
     Field,
@@ -24,14 +35,17 @@ from kohakutui.ui import (
     Footer,
     Frame,
     Heatmap,
+    Hints,
     Log,
     Markdown,
     Matrix,
     Pane,
     Node,
+    OneOf,
     Picker,
     Progress,
     Prompt,
+    Row,
     Scroll,
     Sparkline,
     Stack,
@@ -47,7 +61,15 @@ from kohakutui.ui import (
 )
 
 __all__ = [
+    "CHAT",
     "KV",
+    "Area",
+    "AreaNode",
+    "Column",
+    "Command",
+    "Hints",
+    "OneOf",
+    "Row",
     "Bars",
     "Button",
     "Columns",

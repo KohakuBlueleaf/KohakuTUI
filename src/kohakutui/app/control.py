@@ -28,6 +28,7 @@ class ControlMixin:
 
     def _init_control_state(self) -> None:
         self._owners: dict[int, "Widget"] = {}
+        self._words: dict[str, str] = {}
 
     def set_mode(self, mode: str) -> None:
         """Switches between ``"inline"`` and ``"fullscreen"``."""
@@ -52,13 +53,19 @@ class ControlMixin:
         self.send([op])
 
     def set_words(self, words: dict[str, str]) -> None:
-        """Writes the engine's own words (hints, notes about hidden rows) in another language.
+        """Writes the engine's own words (hints, notes about hidden rows, the help page and the
+        titles of the engine's commands) in another language.
 
         ``words`` maps the English sentences of ``WORDS`` to translations, in which ``{name}``
         stays as it is; one that is left out is English, so ``{}`` is English again. They are
         those of the process, like the theme.
         """
+        self._words = dict(words)
         self.send([{"op": "set_words", "words": dict(words)}])
+
+    def word(self, english: str) -> str:
+        """A sentence of ``WORDS`` in the language of ``set_words``."""
+        return self._words.get(english, english)
 
     def bind(self, chord: str, action: str) -> None:
         """Makes ``chord`` (e.g. ``"ctrl+k"``) send an ``action`` event named ``action``."""
@@ -164,12 +171,14 @@ class ControlMixin:
         ops.append({"op": "seal", "id": node_id})
         self.send(ops)
 
-    def on(self, kind: str, node: "Node | None" = None) -> Callable:
+    def on(self, kind: str, node: "Node | None" = None, *, key: Any = None) -> Callable:
         """Decorator: calls the function (on the pump thread) for each ``kind`` event,
-        optionally only from ``node``; ``"*"`` matches every kind."""
+        optionally only from ``node``, or from the node with ``key``, whichever that is then;
+        ``"*"`` matches every kind."""
 
         def register(fn: Callable[[Event], Any]) -> Callable[[Event], Any]:
-            self.dispatcher.on(kind, node.id if node is not None else None, fn)
+            node_id = node.id if node is not None else None
+            self.dispatcher.on(kind, node_id, key, fn)
             return fn
 
         return register
@@ -204,7 +213,9 @@ class ControlMixin:
             self._owners[i] = widget
 
     def disown(self, node_id: int) -> None:
+        """Forgets a node that is removed: its owner, its key and what was drawn in it."""
         self._owners.pop(node_id, None)
+        self._forget(node_id)
 
     def disown_widget(self, widget: "Widget") -> None:
         for i in [i for i, w in self._owners.items() if w is widget]:

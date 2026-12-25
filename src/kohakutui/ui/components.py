@@ -25,16 +25,21 @@ class Component:
 
     ``background`` puts the node on a layer: a colour role (``"surface"``, ``"raised"``), a
     palette name or ``#rrggbb`` behind its whole width, under anything with its own background.
+    ``key`` names the node in what ``Node.draw`` draws, and is the ``key`` of its events.
+    ``feed`` is data appended to it piece by piece (the points of a ``Chart``, the lines of a
+    ``Log``): drawn again with more of it, only the new pieces are sent.
     """
 
     kind: ClassVar[str] = ""
     background: str | None = field(default=None, kw_only=True)
+    key: Any = field(default=None, kw_only=True)
+    feed: list[Any] | None = field(default=None, kw_only=True)
 
     def props(self) -> dict[str, Any]:
         """The props dict sent to the engine; unset (None) props are left out."""
         out = {}
         for f in dataclasses.fields(self):
-            if f.name == "children":
+            if f.name in ("children", "key", "feed"):
                 continue
             value = getattr(self, f.name)
             if value is not None:
@@ -60,6 +65,7 @@ class Component:
                 "props": self.props(),
             }
         ]
+        ops.extend({"op": "append", "id": own, "data": d} for d in self.feed or [])
         for child in getattr(self, "children", None) or []:
             ops.extend(child.to_ops(new_id, own))
         return ops
@@ -227,6 +233,17 @@ class Footer(Component):
     kind: ClassVar[str] = "footer"
     left: str = ""
     right: str = ""
+
+
+@dataclass
+class Hints(Component):
+    """One line of the keys that work now, each with its word: the commands of
+    ``App.commands`` that have a ``hint`` and are valid where the keys are, as many as fit.
+    ``right=True`` puts it at the right end.
+    """
+
+    kind: ClassVar[str] = "hints"
+    right: bool | None = None
 
 
 @dataclass
