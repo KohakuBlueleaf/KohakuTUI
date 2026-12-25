@@ -79,14 +79,13 @@ impl Component for Markdown {
             reason: "markdown append takes a string".into(),
         })?;
         if self.stream.is_finished() {
-            let mut next = MdStream::new();
-            let src = self.stream.source().to_owned();
-            next.push(&src);
+            let mut next = self.stream.reopened();
             next.push(text);
             if !self.streaming {
                 next.finish();
             }
             self.stream = next;
+            self.clear_cache();
         } else {
             self.stream.push(text);
         }

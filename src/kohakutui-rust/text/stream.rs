@@ -18,6 +18,8 @@ pub struct MdStream {
     in_fence: bool,
     table_start: Option<usize>,
     finished: bool,
+    /// The last newline is not from the source.
+    closed: bool,
 }
 
 impl MdStream {
@@ -76,11 +78,19 @@ impl MdStream {
     pub fn finish(&mut self) {
         if !self.src.is_empty() && !self.src.ends_with('\n') {
             self.src.push('\n');
+            self.closed = true;
         }
         self.finished = true;
         self.table_start = None;
         self.scanned = self.src.len();
         self.stable_end = self.src.len();
+    }
+
+    /// The same source as a stream that takes more.
+    pub fn reopened(&self) -> Self {
+        let mut next = Self::new();
+        next.push(&self.src[..self.src.len() - usize::from(self.closed)]);
+        next
     }
 
     /// The stable prefix rendered as Markdown.
