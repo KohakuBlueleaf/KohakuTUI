@@ -1620,6 +1620,28 @@ fn composer_modes_chips_detach_and_the_editor_hook() {
 }
 
 #[test]
+fn a_marked_value_gives_way_to_what_is_typed() {
+    let props = map(vec![("marked", true.into()), ("value", "old name".into())]);
+    let answer = |pasted: &str, typed: &[(KeyCode, KeyModifiers)]| {
+        let mut c = build("prompt", &props).unwrap();
+        if !pasted.is_empty() {
+            c.on_input(&Input::Paste(pasted.into()), &mut Vec::new());
+        }
+        keys(c.as_mut(), typed);
+        match &keys(c.as_mut(), &[key(KeyCode::Enter)])[..] {
+            [Emit::Submit(v)] => v.as_str().unwrap_or_default().to_owned(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(answer("", &[]), "old name");
+    assert_eq!(answer("", &chars("new")), "new");
+    assert_eq!(answer("pasted", &[]), "pasted");
+    assert_eq!(answer("", &[key(KeyCode::Backspace)]), "");
+    assert_eq!(answer("", &[key(KeyCode::End), key(KeyCode::Char('s'))]), "old names");
+    assert_eq!(answer("", &[key(KeyCode::Left), key(KeyCode::Backspace)]), "old nae");
+}
+
+#[test]
 fn a_line_end_inside_a_paste_does_not_answer() {
     let many = map(vec![("multiline", true.into())]);
     let text = map(vec![("control", "text".into())]);
@@ -2297,6 +2319,10 @@ fn a_suggested_message_gives_way_to_the_first_letter() {
     assert!(sent(c.as_mut()).contains(&Emit::Submit("pasted".into())));
     let mut c = suggest();
     assert!(sent(c.as_mut()).contains(&Emit::Submit("What is here?".into())));
+    let mut c = suggest();
+    keys(c.as_mut(), &[key(KeyCode::Backspace)]);
+    keys(c.as_mut(), &chars("mine"));
+    assert!(sent(c.as_mut()).contains(&Emit::Submit("mine".into())));
     // a cursor key makes it the user's own
     let mut c = suggest();
     keys(c.as_mut(), &[key(KeyCode::End)]);

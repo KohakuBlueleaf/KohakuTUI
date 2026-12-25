@@ -115,6 +115,8 @@ A question with a text answer. `question`, `placeholder`, `value` (prefill), `mu
 (alt+enter for a newline), `secret` (shown as •, answered as typed), `esc` (as for a picker), `dock`.
 With `report_draft` it sends `change` with `{"draft": text}` whenever the text changes, so that
 the app still has what was typed when the dialog is closed; `value` puts it back.
+With `marked` the `value` stands selected, for a name or a number that is mostly replaced: typing or
+pasting takes its place, backspace empties it, and an arrow key goes into it to change it.
 
 ## Confirm
 

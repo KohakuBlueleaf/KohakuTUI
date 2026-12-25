@@ -341,8 +341,9 @@ class Composer(Component):
     * ``report_draft``: ``{"draft": text}`` whenever the text changes (not for a ``value``
       set by the app), to keep a draft per conversation.
     * ``report_enter``: ``{"enter": "empty"}`` for enter with nothing written.
-    * ``gives_way``, set together with ``value``: a message you suggest. Enter sends it, the
-      first letter or paste takes its place, any other key makes it the user's own text.
+    * ``gives_way``, set together with ``value``: a message you suggest, which stands
+      selected. Enter sends it, the first letter or paste takes its place, backspace empties
+      it, any other key makes it the user's own text.
     * ctrl+g emits ``{"edit": text}``: open it in an editor (``App.edit_text``) and set
       ``value`` to the result.
     """
@@ -423,6 +424,8 @@ class Prompt(Component):
     """A question with a text answer; submits the text. ``esc`` is what the hint says esc does,
     instead of "cancel". ``report_draft=True`` sends ``change`` with ``{"draft": text}``
     whenever the text changes, so that what was typed outlives a dialog that is closed.
+    With ``marked=True`` the ``value`` stands selected: what is typed or pasted takes its
+    place, and an arrow key goes into it to change it.
     """
 
     kind: ClassVar[str] = "prompt"
@@ -434,6 +437,7 @@ class Prompt(Component):
     secret: bool | None = None
     esc: str | None = None
     report_draft: bool | None = None
+    marked: bool | None = None
 
 
 @dataclass

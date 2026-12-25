@@ -120,7 +120,8 @@ impl Component for Confirm {
 }
 
 /// A question with a text answer; submits the text. With `report_draft` every change of the
-/// text emits `change` `{"draft": text}`, as the composer does.
+/// text emits `change` `{"draft": text}`, as the composer does. A `value` that is `marked`
+/// stands selected: typing, pasting or deleting takes its place, any other key edits it.
 #[derive(Debug, Default)]
 pub struct Prompt {
     question: String,
@@ -135,9 +136,31 @@ pub struct Prompt {
     report_draft: bool,
     /// The text that was reported last, or set by the app.
     reported: String,
+    marked: bool,
+    /// Whether the text is selected as a whole now.
+    selected: bool,
 }
 
 impl Prompt {
+    /// Gives way to `input` when the text is selected; whether that was all it asked for.
+    fn replace_selected(&mut self, input: &Input) -> bool {
+        if !std::mem::take(&mut self.selected) {
+            return false;
+        }
+        let deletes = match input {
+            Input::Paste(_) => false,
+            Input::Key { code: KeyCode::Char(_), mods, .. }
+                if !mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                false
+            }
+            Input::Key { code: KeyCode::Backspace | KeyCode::Delete, .. } => true,
+            _ => return false,
+        };
+        self.editor.set("");
+        deletes
+    }
+
     fn body(&self, width: u16) -> (Vec<Line<'static>>, (u16, u16)) {
         let avail = (width as usize).saturating_sub(2).max(1);
         if self.secret {
@@ -161,6 +184,12 @@ impl Prompt {
             if self.editor.is_empty() {
                 let ph = self.placeholder.clone().unwrap_or_default();
                 spans.push(Span::styled(ph, theme::muted()));
+            } else if self.selected {
+                let text = line
+                    .spans
+                    .into_iter()
+                    .map(|s| s.patch_style(theme::selection()));
+                spans.extend(text);
             } else {
                 spans.extend(line.spans);
             }
@@ -190,9 +219,11 @@ impl Component for Prompt {
         upd_bool(p, "secret", &mut self.secret, false);
         upd_opt_str(p, "esc", &mut self.esc);
         upd_bool(p, "report_draft", &mut self.report_draft, false);
+        upd_bool(p, "marked", &mut self.marked, false);
         if let Some(v) = get(p, "value") {
             self.editor.set(&display(v));
             self.reported = self.editor.text().to_owned();
+            self.selected = self.marked && !self.editor.is_empty();
         }
         Ok(())
     }
@@ -220,7 +251,8 @@ impl Component for Prompt {
     }
 
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
-        let consumed = edit(&mut self.editor, input, self.multiline, out);
+        let consumed =
+            self.replace_selected(input) || edit(&mut self.editor, input, self.multiline, out);
         if self.report_draft && self.editor.text() != self.reported {
             self.reported = self.editor.text().to_owned();
             let draft = vec![("draft".into(), self.reported.clone().into())];

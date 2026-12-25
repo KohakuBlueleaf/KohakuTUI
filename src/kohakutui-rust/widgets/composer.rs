@@ -18,8 +18,9 @@
 //!   prompt and the label on the box.
 //! * `attachments` (labels): chips above the text; backspace at the start of an empty input
 //!   asks to drop the last one with `change` `{"detach": index}`.
-//! * `gives_way`, set with a `value`: a message the app suggests. Enter sends it, the first
-//!   letter or paste takes its place, any other key makes it the user's own text.
+//! * `gives_way`, set with a `value`: a message the app suggests, which stands selected. Enter
+//!   sends it, the first letter or paste takes its place, backspace empties it, any other key
+//!   makes it the user's own text.
 //! * ctrl+g: `change` `{"edit": text}`, for an external editor (the app sets `value` back).
 //! * `title`, `title_right`: text in the top border of the box, at its left (a mode's label
 //!   takes that place) and its right (dropped first where the box is narrow).
@@ -611,7 +612,11 @@ impl Composer {
                 let ph = self.placeholder.clone().unwrap_or_default();
                 spans.push(Span::styled(truncate(&ph, avail), source::decor(theme::muted())));
             } else {
-                spans.extend(line.spans);
+                let selected = self.gives_way;
+                spans.extend(line.spans.into_iter().map(|s| match selected {
+                    true => s.patch_style(theme::selection()),
+                    false => s,
+                }));
             }
             out.push(Line::from(spans));
         }
@@ -809,8 +814,9 @@ impl Composer {
         }
         let letter = matches!(code, KeyCode::Char(_))
             && !mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        self.make_way(letter);
-        let consumed = self.key(code, mods, pasted, out);
+        let deletes = self.gives_way && matches!(code, KeyCode::Backspace | KeyCode::Delete);
+        self.make_way(letter || deletes);
+        let consumed = deletes || self.key(code, mods, pasted, out);
         if consumed {
             self.ask(out);
         }
