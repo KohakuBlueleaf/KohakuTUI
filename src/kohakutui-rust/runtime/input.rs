@@ -31,11 +31,9 @@ impl Source for Terminal {
             if !event::poll(left.max(Duration::from_millis(1)))? {
                 return Ok(None);
             }
+            // what nothing is done with, such as the release of a key, hides nothing behind it
             if let Some(ev) = known(event::read()?) {
                 return Ok(Some(ev));
-            }
-            if Instant::now() >= until {
-                return Ok(None);
             }
         }
     }
