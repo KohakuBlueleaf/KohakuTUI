@@ -5,7 +5,7 @@ this package is the Python SDK that describes what is on screen.
 """
 
 from kohakutui._rs import PROTOCOL, WORDS, reset_terminal, version
-from kohakutui.app import THEMES, App, Event
+from kohakutui.app import THEMES, App, Event, Terminal
 from kohakutui.ui import (
     KV,
     Bars,
@@ -84,6 +84,7 @@ __all__ = [
     "TabStrip",
     "Table",
     "Tabs",
+    "Terminal",
     "Text",
     "Tree",
     "Diff",

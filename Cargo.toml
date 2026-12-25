@@ -22,7 +22,8 @@ ratatui = { version = "0.30", default-features = false, features = ["crossterm",
 crossterm = { version = "0.29", features = ["bracketed-paste", "use-dev-tty"] }
 crossbeam-channel = "0.5"
 rmpv = "1.3"
-
+# pictures that are real ones: read from a file, written for a terminal
+png = "0.18"
 
 pulldown-cmark = { version = "0.13", default-features = false }
 unicode-width = "0.2"

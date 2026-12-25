@@ -6,6 +6,7 @@
 
 mod engine;
 mod input;
+mod late;
 mod meta;
 mod pasting;
 #[cfg(feature = "python")]
@@ -23,7 +24,7 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use thiserror::Error;
 
 use crate::proto::{Event, Mode, Value};
-use crate::term::{Backend, TermError};
+use crate::term::{Backend, Pictures, TermError, Terminal};
 use crate::widgets::Input;
 
 pub use session::Session;
@@ -58,6 +59,10 @@ pub struct Config {
     pub backlog: Option<usize>,
     /// The line written for cells left out; `{n}` is their number.
     pub backlog_note: String,
+    /// How pictures are shown, whatever the terminal says (`Some(None)`: with blocks).
+    pub pictures: Option<Option<Pictures>>,
+    /// What the emulated terminal of a test says it can do.
+    pub told: Terminal,
 }
 
 impl Default for Config {
@@ -72,6 +77,8 @@ impl Default for Config {
             report_keys: false,
             backlog: None,
             backlog_note: "⋯ {n} earlier entries are not shown here".into(),
+            pictures: None,
+            told: Terminal::default(),
         }
     }
 }

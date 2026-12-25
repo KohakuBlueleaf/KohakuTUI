@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
+use super::late::Late;
 use super::meta::Meta;
-use super::pasting::{Injected, Reader};
+use super::pasting::{Injected, Reader, Source};
 use super::{Config, InputEv, Session};
 use crate::proto::value::{get, map};
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
@@ -587,4 +588,36 @@ fn an_arrow_with_an_esc_in_front_is_one_with_alt() {
     slow[1] =
         InputEv::Typed { code: KeyCode::Char('['), mods: none, gap: Duration::from_millis(80) };
     assert_eq!(read(slow)[0], (KeyCode::Esc, none));
+}
+
+/// Answers that come after the start would stand in the input box as text.
+#[test]
+fn an_answer_that_comes_late_is_no_key_and_everything_else_is_one() {
+    let read = |text: &str, late: bool| -> String {
+        let key = |code, mods| InputEv::Typed { code, mods, gap: Duration::from_millis(1) };
+        let mut chars = text.chars();
+        let mut evs = Vec::new();
+        while let Some(c) = chars.next() {
+            evs.push(match c {
+                // crossterm: Esc and a character are that one with Alt, BEL is ctrl+g
+                '\x1b' => key(KeyCode::Char(chars.next().unwrap()), KeyModifiers::ALT),
+                '\x07' => key(KeyCode::Char('g'), KeyModifiers::CONTROL),
+                c => key(KeyCode::Char(c), KeyModifiers::NONE),
+            });
+        }
+        let mut source = Injected::new();
+        source.push(evs);
+        let mut late = Late::new(source, late);
+        std::iter::from_fn(|| late.next(Duration::from_secs(9)).unwrap())
+            .map(|ev| match ev {
+                InputEv::Input(Input::Key { code: KeyCode::Char(c), .. }) => c,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let answers = "a\x1b]11;rgb:ffff/ffff/ffff\x1b\\b\x1bP>|foot(1.2)\x1b\\c\x1b]11;rgb:0/0/0\x07d";
+    assert_eq!(read(answers, true), "abcd");
+    assert_eq!(read("x\x1b]y\x1bPz", true), "x]yPz", "alt+] and alt+P are keys");
+    assert_eq!(read("\x1b]11\x1b\\", true), "]11\\", "no answer that is known");
+    assert!(read(answers, false).len() > 40, "all were in time: these are keys");
 }

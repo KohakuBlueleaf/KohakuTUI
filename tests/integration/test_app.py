@@ -6,6 +6,8 @@ emulated terminal.
 
 import sys
 import time
+import zlib
+import struct
 import asyncio
 import logging
 import threading
@@ -19,6 +21,7 @@ from kohakutui import (
     Cell,
     Code,
     Composer,
+    Image,
     Log,
     Markdown,
     Picker,
@@ -27,10 +30,28 @@ from kohakutui import (
     Sparkline,
     Stack,
     Table,
+    Terminal,
     Text,
     Widget,
 )
 from tests.conftest import until
+
+
+def png(width: int, height: int) -> bytes:
+    """A red PNG file, made without Pillow."""
+
+    def part(name: bytes, data: bytes) -> bytes:
+        check = struct.pack(">I", zlib.crc32(name + data))
+        return struct.pack(">I", len(data)) + name + data + check
+
+    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    rows = (b"\0" + b"\xff\0\0" * width) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + part(b"IHDR", head)
+        + part(b"IDAT", zlib.compress(rows))
+        + part(b"IEND", b"")
+    )
 
 
 class Counter(Widget):
@@ -529,6 +550,36 @@ class TestApp:
         until(app, lambda: len(errors) == 1)
         assert "unknown theme `nope`" in errors[0].message
         app.stop()
+
+    def test_the_theme_and_pictures_follow_what_the_terminal_says(self, tmp_path):
+        (tmp_path / "red.png").write_bytes(png(80, 40))
+
+        def shown(**options) -> tuple[Terminal, list, list[str]]:
+            app = App(backend="test", size=(40, 16), interrupt="event", **options)
+            assert app.terminal is None, "nothing is asked before the start"
+            app.start()
+            source = tmp_path / "red.png"
+            image = Image.from_file(source, width=10, alt="red", caption=True)
+            app.transcript.add(Cell(role="assistant", children=[image])).seal()
+            app.transcript.add(Cell(role="user", children=[Text("next")])).seal()
+            until(app, lambda: any("next" in line for line in app.history()))
+            seen = app.terminal, app.screen_cells(), app.history()
+            app.stop()
+            return seen
+
+        light = Terminal(background="#fafafa", pictures="sixel", cell=(10, 20))
+        known, cells, real = shown(theme="auto", told=light)
+        assert (known.light, known.pictures, known.cell) == (True, "sixel", (10, 20))
+        assert cells == shown(theme="kohaku-light", told=light)[1]
+        assert not any("▀" in line for line in real), "a real picture is no blocks"
+
+        # a terminal that says nothing is a dark one that shows blocks, in the same rows
+        known, cells, blocks = shown(theme="auto")
+        assert known == Terminal()
+        assert cells == shown(theme="kohaku-dark")[1]
+        assert any("▀" * 10 in line for line in blocks)
+        assert blocks.index("  red") == real.index("  red")
+        assert shown(theme="auto", told=light, pictures="blocks")[2] == blocks
 
     def test_screen_cells_carry_the_look_of_every_run(self, app: App):
         app.transcript.add(Cell(role="error", children=[Text("broken")])).seal()

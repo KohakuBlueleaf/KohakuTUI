@@ -243,6 +243,27 @@ In the `terminal` scheme, which has no shades, a block glyph (`░▒▓█`) ca
 
 ![A table of numbers, and the same numbers as a heatmap](images/components/heatmap.png)
 
+### `Image`
+
+A picture: a real one in a terminal that shows those (see [Terminals](terminals.md)), else half
+blocks, two pixels to a cell. In full screen it scrolls and is covered like text; inline it goes
+into the scrollback.
+
+```python
+app.transcript.add(ktui.Image.from_file("plot.png", width=60, alt="loss", caption=True))
+```
+
+| Prop | Meaning |
+| ---- | ------- |
+| `png` | the bytes of a PNG file |
+| `pixels` | rows of `"#rrggbb"` (`""` transparent) for the half blocks; made of `png` when left out |
+| `width` | the most columns it takes (default 64, or one per pixel of `pixels`); less where there is less room |
+| `alt` | stands in where nothing can be drawn |
+| `caption` | `True` writes `alt` under the picture |
+
+`Image.from_file` takes a path, bytes or a file object. PNG needs nothing else; other formats need
+Pillow.
+
 ## Input and status rows
 
 ### `Composer`

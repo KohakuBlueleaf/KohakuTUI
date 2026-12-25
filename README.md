@@ -139,6 +139,9 @@ tool calls and background tasks under the input.</td>
   and ends the selection; the next ctrl+c interrupts), a side panel.
 - **Themes**: eight schemes (`kohaku-dark`, `kohaku-light`, `tokyo-night`, `solarized-*`,
   `colorblind-*`, `terminal`), truecolor with a 256-colour fallback, switchable at runtime.
+- **Terminals**: real pictures in kitty, Ghostty, iTerm2, WezTerm, Windows Terminal and others
+  with sixels, half blocks elsewhere; shift+enter told from enter; a theme that follows the
+  terminal's background.
 - **Capture**: `print` and `logging` output goes into the transcript instead of tearing the
   screen (`app.capture_stdio()`, `app.capture_logging()`).
 - **Threads and asyncio**: any thread may update the screen; dialogs have blocking and `await`

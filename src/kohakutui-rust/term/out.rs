@@ -136,7 +136,7 @@ pub struct StyledRun {
 
 /// A shared in-memory terminal (vt100 emulator with scrollback), the test backend's screen.
 #[derive(Clone)]
-pub struct TestScreen(Arc<Mutex<vt100::Parser>>);
+pub struct TestScreen(Arc<Mutex<vt100::Parser>>, #[cfg(test)] pub(super) Arc<Mutex<Vec<u8>>>);
 
 impl std::fmt::Debug for TestScreen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -148,7 +148,11 @@ impl std::fmt::Debug for TestScreen {
 impl TestScreen {
     pub fn new(cols: u16, rows: u16) -> TestScreen {
         let parser = vt100::Parser::new(nz(rows.max(2)), nz(cols.max(8)), 100_000);
-        TestScreen(Arc::new(Mutex::new(parser)))
+        TestScreen(
+            Arc::new(Mutex::new(parser)),
+            #[cfg(test)]
+            Arc::default(),
+        )
     }
 
     fn lock(&self) -> MutexGuard<'_, vt100::Parser> {
@@ -257,6 +261,8 @@ fn nz(v: u16) -> NonZeroU16 {
 impl Write for TestScreen {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.lock().process(buf);
+        #[cfg(test)]
+        self.1.lock().unwrap().extend(buf);
         Ok(buf.len())
     }
 

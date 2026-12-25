@@ -1,12 +1,14 @@
 """``App``: one terminal UI session, assembled from one mixin per concern."""
 
 import os
+from dataclasses import fields
 
 from kohakutui import _rs
 from kohakutui.app.capture import CaptureMixin
 from kohakutui.app.control import ControlMixin
 from kohakutui.app.core import CoreMixin
 from kohakutui.app.dialogs import DialogsMixin
+from kohakutui.app.terminal import Terminal
 from kohakutui.ui.components import Document
 from kohakutui.ui.node import Node
 
@@ -24,6 +26,14 @@ THEMES = (
 )
 
 
+def _said(told: Terminal) -> dict[str, object]:
+    """``told`` as the engine takes it: what follows from the rest is left out."""
+    said = {f.name: getattr(told, f.name) for f in fields(told) if f.name != "light"}
+    if told.background is None and told.light:
+        said["background"] = "#ffffff"
+    return {name: value for name, value in said.items() if value is not None}
+
+
 class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     """A terminal UI: describe the screen with nodes, react to events.
 
@@ -32,8 +42,9 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     ``"plain"`` or ``"test"`` (an emulated ``size`` screen). ``interrupt`` decides ctrl+c:
     ``"raise"`` (KeyboardInterrupt in the main thread), ``"signal"`` (SIGINT, Unix),
     ``"event"`` (only an ``interrupt`` event) or ``"exit"``; ``"auto"`` is signal on Unix and
-    raise elsewhere. ``theme`` is a scheme from ``THEMES`` and ``words`` a translation of
-    ``WORDS`` (see ``set_words``), both applied at start. ``links`` is
+    raise elsewhere. ``theme`` is a scheme from ``THEMES``, or ``"auto"`` for the Kohaku one that
+    fits the terminal's background, and ``words`` a translation of ``WORDS`` (see ``set_words``),
+    both applied at start. ``links`` is
     ``"auto"`` (OSC 8 hyperlinks on a terminal, ``text (url)`` on plain output), ``"osc8"`` or
     ``"text"`` (for terminals that drop OSC 8). With ``open_links``, a link clicked in full
     screen (a ``link`` event) opens in the browser: http, https and mailto only.
@@ -43,6 +54,10 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
     ``backlog`` bounds what is written at once when the transcript is shown inline again (from
     full screen, or another document) and at the stop: the newest cells, about that many lines,
     under ``backlog_note`` (``{n}``: how many were left out). None writes everything.
+
+    ``pictures`` is how an ``Image`` is shown: ``"auto"`` (as the terminal can), ``"kitty"``,
+    ``"iterm2"``, ``"sixel"`` or ``"blocks"``. ``told`` (test backend) is what the emulated
+    terminal says of itself.
     """
 
     def __init__(
@@ -61,6 +76,8 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         backlog: int | None = None,
         backlog_note: str | None = None,
         words: dict[str, str] | None = None,
+        pictures: str = "auto",
+        told: Terminal | None = None,
     ):
         if interrupt == "auto":
             interrupt = "signal" if os.name == "posix" else "raise"
@@ -75,6 +92,8 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
             report_keys=report_keys,
             backlog=backlog,
             backlog_note=backlog_note,
+            pictures=pictures,
+            terminal=_said(told) if told is not None else None,
         )
         self._init_core_state(
             session, raise_on_interrupt=interrupt == "raise", open_links=open_links
@@ -92,6 +111,12 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         self._docs = Node(self, DOCS, "region")
         self._theme = theme
         self._words = words
+        self._terminal: Terminal | None = None
+
+    @property
+    def terminal(self) -> Terminal | None:
+        """What the terminal says it can do; None before the start."""
+        return self._terminal
 
     def add_document(self) -> Node:
         """A further transcript (one per conversation): add cells to it like to
@@ -118,6 +143,8 @@ class App(CoreMixin, ControlMixin, DialogsMixin, CaptureMixin):
         """Takes the terminal, starts the engine and the pump, and applies the theme and the words."""
         started = self.running
         super().start()
+        if not started and self._terminal is None and self.running:
+            self._terminal = Terminal(**self._session.terminal())
         if not started and self._theme:
             self.set_theme(self._theme)
         if not started and self._words is not None:

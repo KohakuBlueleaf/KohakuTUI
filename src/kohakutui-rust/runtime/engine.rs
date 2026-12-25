@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{never, select, unbounded, Receiver, Sender};
+use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::buffer::Buffer;
 
 use super::pasting::{Injected, Reader};
@@ -13,7 +14,7 @@ use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
 use crate::model::{Model, OVERLAYS};
 use crate::proto::value::get;
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
-use crate::term::{install_panic_hook, Clipboard, Term};
+use crate::term::{install_panic_hook, Clipboard, Keyboard, Term, Terminal};
 use crate::text::clip;
 use crate::text::words::fill;
 use crate::view::{self, Backlog, Chord, Outcome, Toast, ViewState};
@@ -35,9 +36,9 @@ pub(crate) fn run(
     cfg: Config,
     rx: Receiver<Inbound>,
     tx: Sender<Outbound>,
-    opened: Sender<Result<(), String>>,
+    opened: Sender<Result<Terminal, String>>,
 ) {
-    let term = match Term::open(&cfg.backend) {
+    let mut term = match Term::open(&cfg.backend) {
         Ok(t) => t,
         Err(e) => {
             let _ = opened.send(Err(e.to_string()));
@@ -45,18 +46,19 @@ pub(crate) fn run(
         }
     };
     install_panic_hook();
+    term.told(&cfg.told, cfg.pictures);
 
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let (input_rx, input_thread) = if term.is_tty() {
-        input::spawn(stop.clone(), paused.clone())
+        input::spawn(term.typed(), term.is_late(), stop.clone(), paused.clone())
     } else {
         (never(), None)
     };
 
+    let _ = opened.send(Ok(term.terminal().clone()));
     let mut eng = Engine::new(cfg, term, tx.clone());
     eng.paused = paused;
-    let _ = opened.send(Ok(()));
 
     // a panic still restores the terminal (Term's Drop) and still ends with Stopped
     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -419,6 +421,11 @@ impl Engine {
                 self.copy(text, false);
             }
             Op::SetTheme { scheme, overrides, truecolor } => {
+                let scheme = match scheme.as_str() {
+                    "auto" if self.term.terminal().light() => "kohaku-light".to_owned(),
+                    "auto" => "kohaku-dark".to_owned(),
+                    _ => scheme,
+                };
                 let truecolor = truecolor.unwrap_or_else(crate::text::theme::detect_truecolor);
                 match crate::text::theme::Theme::scheme(&scheme, truecolor) {
                     Some(t) => {
@@ -495,7 +502,7 @@ impl Engine {
                 return;
             }
             InputEv::Typed { code, mods, .. } => Input::Key { code, mods, pasted: false },
-            InputEv::Input(i) => i,
+            InputEv::Input(i) => self.as_before(i),
             InputEv::Mouse { kind, col, row } => {
                 let mut events = Vec::new();
                 if view::handle_mouse(&mut self.model, &mut self.vs, kind, col, row, &mut events) {
@@ -548,6 +555,27 @@ impl Engine {
             Outcome::Stop => self.stop(),
             Outcome::Interrupt => self.interrupt(),
         }
+    }
+
+    /// A terminal that tells keys apart also tells ctrl+[, ctrl+i and ctrl+m from the keys they
+    /// always were: they stay those, unless the app has a use for them.
+    fn as_before(&self, input: Input) -> Input {
+        let Input::Key { code: KeyCode::Char(c), mods: KeyModifiers::CONTROL, pasted } = input
+        else {
+            return input;
+        };
+        let code = match c {
+            '[' => KeyCode::Esc,
+            'i' => KeyCode::Tab,
+            'm' => KeyCode::Enter,
+            _ => return input,
+        };
+        let told = self.term.terminal().keyboard == Some(Keyboard::Kitty);
+        let bound = |(b, _): &(Chord, String)| b.matches(KeyCode::Char(c), KeyModifiers::CONTROL);
+        if !told || self.vs.bindings.iter().any(bound) {
+            return input;
+        }
+        Input::Key { code, mods: KeyModifiers::NONE, pasted }
     }
 
     /// Gives the terminal back and stops the job; goes on where it was once the shell continues it.

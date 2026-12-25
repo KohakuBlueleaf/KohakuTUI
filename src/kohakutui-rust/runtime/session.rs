@@ -9,7 +9,7 @@ use crossbeam_channel::{bounded, unbounded, Receiver, RecvTimeoutError, Sender};
 
 use super::{engine, Config, Inbound, InputEv, Outbound, RuntimeError};
 use crate::proto::{Event, Value};
-use crate::term::{Backend, TermError, TestScreen};
+use crate::term::{Backend, TermError, Terminal, TestScreen};
 
 /// A running engine.
 pub struct Session {
@@ -20,6 +20,7 @@ pub struct Session {
     /// Set once the engine thread has ended; a poll then never blocks.
     done: AtomicBool,
     screen: Option<TestScreen>,
+    terminal: Terminal,
 }
 
 impl Session {
@@ -38,13 +39,14 @@ impl Session {
             .name("kohakutui-engine".into())
             .spawn(move || engine::run(cfg, in_rx, out_tx, opened_tx))?;
         match opened_rx.recv() {
-            Ok(Ok(())) => Ok(Session {
+            Ok(Ok(terminal)) => Ok(Session {
                 tx,
                 rx,
                 wake,
                 join: Mutex::new(Some(join)),
                 done: AtomicBool::new(false),
                 screen,
+                terminal,
             }),
             Ok(Err(msg)) => {
                 let _ = join.join();
@@ -112,6 +114,11 @@ impl Session {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .is_some_and(|h| !h.is_finished())
+    }
+
+    /// What the terminal says it can do.
+    pub fn terminal(&self) -> &Terminal {
+        &self.terminal
     }
 
     /// The emulated screen of a test session.

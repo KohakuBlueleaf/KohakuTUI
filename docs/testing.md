@@ -30,6 +30,9 @@ app.stop()
 `"#rrggbb"`; flags name `bold`, `dim`, `italic`, `underline` and `inverse`. Use it to assert a
 look (an error is red, a selection is highlighted) or to paint screenshots.
 
+`App(told=Terminal(...))` is what the emulated terminal says it can do; see
+[Terminals](terminals.md#in-tests).
+
 ## Injecting input
 
 | Event | Sends |

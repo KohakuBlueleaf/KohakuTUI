@@ -5,10 +5,13 @@
 //! terminal device itself (`/dev/tty`, `CONOUT$`), never to fd 1, so redirected or captured
 //! stdout cannot touch the UI.
 
+mod ask;
+mod base64;
 mod clipboard;
 mod guard;
 mod history;
 mod out;
+mod pictures;
 mod resize;
 mod screen;
 #[cfg(unix)]
@@ -19,6 +22,7 @@ mod tests;
 use ratatui::buffer::Buffer;
 use thiserror::Error;
 
+pub use ask::{Keyboard, Pictures, Terminal};
 pub use clipboard::Clipboard;
 pub use guard::{install_panic_hook, reset_terminal};
 pub use out::{Out, TestScreen};
@@ -88,6 +92,14 @@ pub struct Term {
     raw: bool,
     /// Whether mouse reports are on.
     mouse: bool,
+    /// What the terminal says it can do.
+    terminal: Terminal,
+    /// The pictures it has, if it keeps them.
+    sent: pictures::Sent,
+    /// What was typed while it was asked.
+    typed: String,
+    /// It has not answered: what comes later is no key.
+    late: bool,
 }
 
 /// The terminal cannot be used.

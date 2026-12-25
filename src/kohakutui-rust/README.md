@@ -15,15 +15,16 @@ bindings in `python.rs` (gated on the `python` feature, registered from `lib.rs`
 | `lib.rs` | Crate root, `VERSION`, the `_rs` pymodule | |
 | `proto/` | `Op`, `Event`, value helpers, Python ↔ value conversion | `decode.rs`, `encode.rs`, `value.rs`, `python.rs` |
 | `text/` | Wrapping by display width, Markdown to lines tagged with source offsets, streaming hold-back, theme, the engine's own words | `wrap.rs`, `markdown.rs`, `stream.rs`, `theme.rs`, `words.rs` |
+| `picture/` | Pictures: the marks that stand for their cells, scaling, PNG and sixel output | `marks.rs`, `scale.rs`, `files.rs`, `sixel.rs` |
 | `widgets/` | The `Component` trait, the registry, every component | `registry.rs`, `cell.rs`, `composer.rs`, `editor.rs`, `picker.rs`, ... |
 | `model/` | Regions, the node tree, seal and flush rules, the log of what changed | `tree.rs`, `apply.rs`, `changes.rs` |
 | `view/` | Scrollback flushing, inline and full-screen layout, the shown document (`doc/`), selection (`select/`), key routing, chords | `flush.rs`, `layout.rs`, `doc/`, `render.rs`, `input.rs` |
-| `term/` | TTY output, history insertion, viewport, alternate screen, restore guard, test screen | `history.rs`, `screen.rs`, `out.rs`, `guard.rs` |
+| `term/` | What the terminal can do (`ask/`), TTY output, history insertion, pictures, viewport, alternate screen, restore guard, test screen | `ask/`, `history.rs`, `pictures.rs`, `screen.rs`, `out.rs`, `guard.rs` |
 | `runtime/` | Engine and input threads, `Session`, the `_Session` pyclass | `engine.rs`, `session.rs`, `input.rs`, `python.rs` |
 
 ## Dependency direction
 
-`proto` ← `text` ← `widgets` ← `model` ← `view` ← `term` ← `runtime` ← `lib.rs` bindings. A
+`proto` ← `text` ← `picture` ← `widgets` ← `model` ← `view` ← `term` ← `runtime` ← `lib.rs` bindings. A
 module never imports one to its right.
 
 ## Features

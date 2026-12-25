@@ -15,6 +15,7 @@
 //! With the `python` feature this crate builds the `kohakutui._rs` extension module.
 
 pub mod model;
+pub mod picture;
 pub mod proto;
 pub mod runtime;
 pub mod term;

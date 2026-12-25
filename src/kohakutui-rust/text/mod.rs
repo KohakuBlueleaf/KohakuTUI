@@ -4,6 +4,7 @@
 pub mod highlight;
 pub mod link;
 mod markdown;
+pub mod narrow;
 pub mod source;
 mod stream;
 #[cfg(test)]

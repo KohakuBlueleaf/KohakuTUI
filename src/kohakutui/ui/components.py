@@ -11,6 +11,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from kohakutui import _rs
+
 try:  # optional: only Image.from_file needs it
     from PIL import Image as PILImage
 except ImportError:  # pragma: no cover - depends on the environment
@@ -696,31 +698,37 @@ class Diff(Component):
 
 @dataclass
 class Image(Component):
-    """A picture in half blocks (two pixels per cell), on any colour terminal.
+    """A picture: a real one where the terminal shows those (``app.terminal.pictures``), else in
+    half blocks (two pixels per cell), on any colour terminal.
 
-    ``pixels``: rows of ``"#rrggbb"`` (``""`` transparent); ``Image.from_file`` builds them.
-    Wider than the room it scales down. ``alt`` stands in where there is nothing to draw and is
-    the caption with ``caption=True``.
+    ``png``: the bytes of a PNG file; ``pixels``: rows of ``"#rrggbb"`` (``""`` transparent) for
+    the blocks, made of the PNG when left out. ``Image.from_file`` builds both. It takes at most
+    ``width`` columns (without: one per pixel of ``pixels``, or 64) and scales down where there is
+    less room. ``alt`` stands in where there is nothing to draw and is the caption with
+    ``caption=True``.
     """
 
     kind: ClassVar[str] = "image"
     pixels: list[list[str]] | None = None
     alt: str | None = None
     caption: bool | None = None
+    png: bytes | None = None
+    width: int | None = None
 
     @classmethod
     def from_file(
         cls, source: Any, width: int = 64, alt: str | None = None, caption: bool = False
     ) -> "Image":
-        """From a picture file (a path, bytes or a file object), ``width`` pixels (= cells)
-        wide at most. Needs Pillow; without it, or for a file it cannot read, the image is
-        just its ``alt``."""
+        """From a picture file (a path, bytes or a file object), ``width`` columns wide at most
+        and never more than the picture has pixels. Every format but PNG needs Pillow; without
+        it, or for a file it cannot read, the image is just its ``alt``."""
         name = alt if alt is not None else _source_name(source)
+        made: dict[str, Any] = {}
         try:
-            pixels = _pixels(source, width)
+            made = _drawn(_bytes(source), width)
         except Exception:
-            pixels = None
-        return cls(pixels=pixels, alt=name, caption=caption or None)
+            pass
+        return cls(alt=name, caption=caption or None, **made)
 
 
 def _source_name(source: Any) -> str:
@@ -729,22 +737,51 @@ def _source_name(source: Any) -> str:
     return "image"
 
 
-def _pixels(source: Any, width: int) -> list[list[str]]:
-    if PILImage is None:
-        raise RuntimeError("Image.from_file needs Pillow")
+PNG = b"\x89PNG\r\n\x1a\n"
+# pixels a real picture has for each column it takes: the cells of a sharp screen have more
+PIXELS_A_COLUMN = 12
+
+
+def _bytes(source: Any) -> bytes:
     if isinstance(source, (bytes, bytearray)):
-        source = io.BytesIO(source)
-    with PILImage.open(source) as img:
-        img = img.convert("RGBA")
-        w, h = img.size
-        if w > width:
-            # cells are about twice as tall as wide, and a cell holds two pixel rows: keep ratio
-            img = img.resize((width, max(1, round(h * width / w))))
-        out = []
-        for y in range(img.size[1]):
-            row = []
-            for x in range(img.size[0]):
-                r, g, b, a = img.getpixel((x, y))
-                row.append("" if a < 128 else f"#{r:02x}{g:02x}{b:02x}")
-            out.append(row)
-        return out
+        return bytes(source)
+    if isinstance(source, (str, os.PathLike)):
+        with open(source, "rb") as file:
+            return file.read()
+    return source.read()
+
+
+def _drawn(data: bytes, width: int) -> dict[str, Any]:
+    """The props a picture is drawn from: the PNG only for a terminal that may show it."""
+    if PILImage is None:
+        return {"png": data, "width": width} if data.startswith(PNG) else {}
+    with PILImage.open(io.BytesIO(data)) as opened:
+        img = opened.convert("RGBA")
+    made: dict[str, Any] = {"pixels": _pixels(img, width)}
+    if _rs.shows_pictures() is not False:
+        made["png"] = _png(img, width * PIXELS_A_COLUMN)
+    return made
+
+
+def _png(img: Any, width: int) -> bytes:
+    w, h = img.size
+    if w > width:
+        img = img.resize((width, max(1, round(h * width / w))))
+    out = io.BytesIO()
+    img.save(out, "PNG", compress_level=1)
+    return out.getvalue()
+
+
+def _pixels(img: Any, width: int) -> list[list[str]]:
+    w, h = img.size
+    if w > width:
+        # cells are about twice as tall as wide, and a cell holds two pixel rows: keep ratio
+        img = img.resize((width, max(1, round(h * width / w))))
+    out = []
+    for y in range(img.size[1]):
+        row = []
+        for x in range(img.size[0]):
+            r, g, b, a = img.getpixel((x, y))
+            row.append("" if a < 128 else f"#{r:02x}{g:02x}{b:02x}")
+        out.append(row)
+    return out

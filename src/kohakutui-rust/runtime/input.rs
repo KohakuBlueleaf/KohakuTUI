@@ -1,7 +1,6 @@
 //! The input thread: reads terminal events and forwards keys, pastes, resizes, clicks and wheel
 //! steps.
 
-#[cfg(windows)]
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,8 +9,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver};
-use crossterm::event::{self, Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{
+    self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+    MouseEventKind,
+};
 
+use super::late::Late;
 use super::meta::Meta;
 use super::pasting::{Reader, Source};
 #[cfg(windows)]
@@ -24,18 +27,28 @@ const MOMENT: Duration = Duration::from_millis(1);
 
 /// The terminal, as crossterm reads it.
 struct Terminal {
-    /// Text keys that were taken out at once.
-    #[cfg(windows)]
+    /// Text keys that are there already.
     ahead: VecDeque<InputEv>,
     #[cfg(windows)]
     waiting: Waiting,
 }
 
 impl Terminal {
-    fn new() -> Self {
+    /// `typed`: what came before anybody read keys.
+    fn new(typed: &str) -> Self {
+        let key = |c| {
+            InputEv::Input(Input::Key {
+                code: if c == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(c)
+                },
+                mods: KeyModifiers::NONE,
+                pasted: false,
+            })
+        };
         Terminal {
-            #[cfg(windows)]
-            ahead: VecDeque::new(),
+            ahead: typed.chars().map(key).collect(),
             #[cfg(windows)]
             waiting: Waiting::new(),
         }
@@ -52,11 +65,11 @@ impl Source for Terminal {
         loop {
             // what comes in one piece may take a moment to be there whole
             let left = until.saturating_duration_since(Instant::now()).max(MOMENT);
+            if let Some(ev) = self.ahead.pop_front() {
+                return Ok(Some(ev));
+            }
             #[cfg(windows)]
             let left = {
-                if let Some(ev) = self.ahead.pop_front() {
-                    return Ok(Some(ev));
-                }
                 match self.waiting.look(left, &mut self.ahead) {
                     Came::Text => continue,
                     Came::Nothing => return Ok(None),
@@ -80,7 +93,7 @@ impl Source for Terminal {
 fn known(ev: TermEvent) -> Option<InputEv> {
     Some(match ev {
         // Windows reports releases too; only presses and repeats are input
-        TermEvent::Key(k) if k.kind != KeyEventKind::Release => {
+        TermEvent::Key(k) if k.kind != KeyEventKind::Release && !for_the_system(&k) => {
             InputEv::Input(Input::Key { code: k.code, mods: k.modifiers, pasted: false })
         }
         TermEvent::Paste(s) => InputEv::Input(Input::Paste(s)),
@@ -105,9 +118,19 @@ fn known(ev: TermEvent) -> Option<InputEv> {
     })
 }
 
+/// A character with cmd or the Windows key, which a terminal that tells keys apart sends as well:
+/// it writes nothing.
+fn for_the_system(key: &KeyEvent) -> bool {
+    let theirs = KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META;
+    matches!(key.code, KeyCode::Char(_)) && key.modifiers.intersects(theirs)
+}
+
 /// Starts reading; the thread stops within one poll interval after `stop` is set.
-/// While `paused` is set it reads nothing, so another program (an editor) gets the keys.
+/// While `paused` is set it reads nothing, so another program (an editor) gets the keys. `typed`
+/// came before, and with `late` answers of the terminal may be among the keys.
 pub(crate) fn spawn(
+    typed: String,
+    late: bool,
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
 ) -> (Receiver<InputEv>, Option<JoinHandle<()>>) {
@@ -115,7 +138,7 @@ pub(crate) fn spawn(
     let handle = thread::Builder::new()
         .name("kohakutui-input".into())
         .spawn(move || {
-            let mut reader = Reader::new(Meta::new(Terminal::new()));
+            let mut reader = Reader::new(Meta::new(Late::new(Terminal::new(&typed), late)));
             while !stop.load(Ordering::SeqCst) {
                 if paused.load(Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(30));

@@ -231,7 +231,7 @@ fn linked_cells_and_lines_are_wrapped_in_osc8_and_printed_without_the_mark() {
     buf.set_line(0, 0, &line, 12);
     let empty = Buffer::empty(buf.area);
     let mut out = Vec::new();
-    super::screen::draw_cells(&mut out, empty.diff(&buf)).unwrap();
+    super::screen::draw_cells(&mut out, empty.diff(&buf), None).unwrap();
     let out = String::from_utf8(out).unwrap();
     let id = link::id_of(link::mark("https://a.io/d").underline_color).unwrap();
     let open = format!("\x1b]8;id=kt{id};https://a.io/d\x1b\\");
@@ -246,7 +246,7 @@ fn linked_cells_and_lines_are_wrapped_in_osc8_and_printed_without_the_mark() {
     assert!(!out.contains("[58"), "{out:?}");
 
     let mut out = Vec::new();
-    super::history::write_line(&mut out, &line).unwrap();
+    super::history::write_line(&mut out, &line, None).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains(&format!("{open}docs{CLOSE}")), "{out:?}");
 }
@@ -306,4 +306,149 @@ fn a_frame_is_seen_only_once_it_is_whole() {
     assert_eq!(screen.screen(), before, "a frame in the making");
     t.end_frame().unwrap();
     assert_eq!(screen.screen()[0], "second");
+}
+
+/// The pixels a terminal with sixels shows, one per cell of 1 × 6 pixels: a character written
+/// into a cell takes the picture away there.
+#[derive(Default)]
+struct Painted(std::collections::HashMap<(usize, usize), u32>);
+
+impl Painted {
+    fn read(&mut self, bytes: &[u8]) {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let (mut at, mut x, mut y) = (0, 0, 0);
+        while at < text.len() {
+            let rest = &text[at..];
+            if let Some(body) = rest.strip_prefix("\x1bP") {
+                let end = body.find("\x1b\\").unwrap();
+                self.sixel(&body[..end], x, y);
+                at += end + 4;
+            } else if let Some(body) = rest.strip_prefix("\x1b[") {
+                let end = body.find(|c: char| ('@'..='~').contains(&c)).unwrap();
+                match (&body[..end], &body[end..=end]) {
+                    (place, "H") => {
+                        let mut n = place.split(';').map(|n| n.parse::<usize>().unwrap() - 1);
+                        (y, x) = (n.next().unwrap(), n.next().unwrap());
+                    }
+                    ("2", "J") => self.0.clear(),
+                    _ => {}
+                }
+                at += end + 3;
+            } else {
+                let c = rest.chars().next().unwrap();
+                self.0.remove(&(x, y));
+                x += 1;
+                at += c.len_utf8();
+            }
+        }
+    }
+
+    /// Every column of a strip is one full character in one colour.
+    fn sixel(&mut self, body: &str, x: usize, y: usize) {
+        let mut col = x;
+        let mut colours = std::collections::HashMap::new();
+        for part in body.split('#').skip(1) {
+            let digits = part.find(|c: char| c != ';' && !c.is_ascii_digit());
+            let (numbers, drawn) = part.split_at(digits.unwrap_or(part.len()));
+            let n: Vec<u32> = numbers.split(';').map(|n| n.parse().unwrap()).collect();
+            if let [n, 2, r, g, b] = n[..] {
+                colours.insert(n, r << 16 | g << 8 | b);
+                continue;
+            }
+            for c in drawn.chars() {
+                match c {
+                    '~' => _ = self.0.insert((col, y), colours[&n[0]]),
+                    '?' | '$' => {}
+                    other => panic!("{other} in {body:?}"),
+                }
+                col = if c == '$' { x } else { col + 1 };
+            }
+        }
+    }
+}
+
+/// Moved, covered and uncovered, what is painted is what the marks on the screen ask for, and a
+/// frame that changes nothing of it paints nothing.
+#[test]
+fn a_painted_picture_is_where_its_marks_are_and_nowhere_else() {
+    use super::{Pictures, Terminal};
+    use crate::picture::{at, Picture};
+
+    // three colours a row, none twice in the picture, so that a strip has no runs
+    let mut png_file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png_file, 3, 4);
+    encoder.set_color(png::ColorType::Rgb);
+    let pixels: Vec<u8> = (0..12u8)
+        .flat_map(|i| [i * 20, 250 - i * 20, 100])
+        .collect();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    let picture = Picture::new(&png_file).unwrap();
+    let rows = picture.rows((3, 4));
+    let colour = |row: u16, col: u16| {
+        let p = &pixels[usize::from(row * 3 + col) * 3..][..3];
+        let percent = |v: u8| (u32::from(v) * 100 + 127) / 255;
+        percent(p[0]) << 16 | percent(p[1]) << 8 | percent(p[2])
+    };
+
+    let (mut t, screen) = term(12, 8, 0, History::Region);
+    let sixel = Some(Pictures::Sixel);
+    t.told(&Terminal { pictures: sixel, cell: Some((1, 6)), ..Terminal::default() }, None);
+    t.enter_fullscreen().unwrap();
+    let mut painted = Painted::default();
+    // where the picture starts, and a word over it
+    let steps = [
+        (0, 0, (0, 0, "")),
+        (4, 2, (0, 0, "")),
+        (4, 1, (5, 2, "over")),
+        (4, 1, (5, 2, "over")),
+        (4, 1, (0, 2, "next to")),
+        (9, 6, (0, 0, "gone")),
+        (12, 8, (0, 0, "")),
+        (2, 3, (3, 3, "x")),
+    ];
+    for (step, (left, top, (x, y, word))) in steps.into_iter().enumerate() {
+        screen.1.lock().unwrap().clear();
+        t.begin_frame().unwrap();
+        t.set_viewport(8).unwrap();
+        let mut buf = Buffer::empty(t.area());
+        for (i, row) in rows.iter().enumerate().take(8usize.saturating_sub(top)) {
+            if left < 12 {
+                buf.set_line(left, (top + i) as u16, &Line::from(row.clone()), 12 - left);
+            }
+        }
+        buf.set_line(x, y, &Line::from(word), 12);
+        t.draw(&buf, None).unwrap();
+        t.end_frame().unwrap();
+
+        let bytes = screen.1.lock().unwrap().clone();
+        painted.read(&bytes);
+        let cells = (0..8).flat_map(|y| (0..12).map(move |x| (x, y)));
+        for (x, y) in cells {
+            let mark = at(buf.cell((x, y)).unwrap().symbol());
+            let got = painted.0.get(&(usize::from(x), usize::from(y))).copied();
+            assert_eq!(got, mark.map(|m| colour(m.row, m.col)), "step {step} at {x}, {y}");
+        }
+        let strips = bytes.windows(2).filter(|w| w == b"\x1bP").count();
+        assert!(step != 3 || strips == 0, "nothing changed: {strips} strips");
+    }
+    crate::picture::set_shown(None);
+}
+
+/// A terminal that draws lines two columns wide moves everything behind them.
+#[test]
+fn where_lines_are_wide_everything_stays_in_its_column() {
+    use super::Terminal;
+    use crate::text::narrow;
+    let (mut t, screen) = term(30, 4, 0, History::Region);
+    t.told(&Terminal { wide_lines: true, ..Terminal::default() }, None);
+    insert(&mut t, &["─ done · a→b αβ 珠 end".to_owned()]);
+    frame(&mut t, &["│ α now ▶ x"]);
+    narrow::set_lines_are_wide(false);
+    let bytes = String::from_utf8(screen.1.lock().unwrap().clone()).unwrap();
+    assert!(!bytes.contains(['─', '·', '→', '│', '▶']), "{bytes:?}");
+    // a letter that has no narrow form is followed by the column of the next one
+    assert!(bytes.contains("α\x1b["), "{bytes:?}");
+    assert_eq!(screen.history(), ["- done . a>b αβ 珠 end", "| α now > x"]);
 }

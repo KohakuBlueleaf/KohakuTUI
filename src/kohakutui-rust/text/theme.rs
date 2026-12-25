@@ -95,6 +95,14 @@ pub fn detect_truecolor() -> bool {
             .is_ok_and(|p| matches!(p.as_str(), "vscode" | "iTerm.app" | "WezTerm" | "ghostty"))
 }
 
+/// The parts of a `#rrggbb` (or `#rgb`) literal.
+pub fn rgb(s: &str) -> Option<(u8, u8, u8)> {
+    match parse_hex(s)? {
+        Color::Rgb(r, g, b) => Some((r, g, b)),
+        _ => None,
+    }
+}
+
 /// A `#rrggbb` (or `#rgb`) literal as a colour.
 pub fn parse_hex(s: &str) -> Option<Color> {
     let h = s.strip_prefix('#')?;

@@ -39,7 +39,8 @@ class ControlMixin:
         overrides: dict[str, str] | None = None,
         truecolor: bool | None = None,
     ) -> None:
-        """Switches the colour theme (see ``THEMES``).
+        """Switches the colour theme (see ``THEMES``); ``"auto"`` is ``kohaku-light`` on a light
+        background and ``kohaku-dark`` on every other.
 
         ``overrides`` maps a role (``accent``, ``tool``, ``agent``, ``running``, ``attention``,
         ``danger``, ``ok``, ``muted`` …) or a palette name (``iolite``, ``sapphire`` …) to a

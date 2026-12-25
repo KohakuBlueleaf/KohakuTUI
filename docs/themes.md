@@ -17,6 +17,9 @@ print(ktui.THEMES)
 | `tokyo-night` | Tokyo Night |
 | `terminal` | only the terminal's own 16 colours and its default background: no bands, no tints |
 
+`theme="auto"` takes `kohaku-light` where the terminal says its background is light, else
+`kohaku-dark` (see [Terminals](terminals.md)).
+
 Switching at runtime redraws everything, including full-screen content already laid out.
 
 ## Colour roles

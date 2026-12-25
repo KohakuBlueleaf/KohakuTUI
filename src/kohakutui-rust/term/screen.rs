@@ -1,5 +1,6 @@
 //! Opening the terminal, sizing the inline viewport, drawing frames and switching modes.
 
+use std::collections::HashSet;
 use std::io::{self, IsTerminal, Write};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -11,16 +12,24 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
+use super::ask::{self, Around};
 use super::clipboard::{self, Clipboard};
-use super::guard::{mark_active, mark_fullscreen, restore_bytes};
+use super::guard::{keys_off, keys_on, mark_active, mark_fullscreen, mark_keys, restore_bytes};
 use super::out::TtyOut;
-use super::{resize, Backend, History, Out, Term, TermError};
-use crate::text::{display_width, link, source, theme};
+use super::pictures::write_mark;
+use super::{resize, Backend, History, Out, Pictures, Term, TermError, Terminal};
+use crate::picture;
+use crate::text::{display_width, link, narrow, source, theme};
 
 /// Prints changed cells; each run of cells sharing a link sits between OSC 8 open and close,
 /// and the mark (`underline_color`, see `text::link`) is stripped before the cell is printed.
-/// Without colours (`NO_COLOR`) the selection is reversed instead of coloured.
-pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) -> io::Result<()> {
+/// Without colours (`NO_COLOR`) the selection is reversed instead of coloured. The cells of a
+/// picture are its marks for kitty, and blank where a strip is painted over them.
+pub(crate) fn draw_cells(
+    out: &mut impl Write,
+    cells: Vec<(u16, u16, &Cell)>,
+    pictures: Option<Pictures>,
+) -> io::Result<()> {
     let theme = theme::current();
     let colourless = Colored::ansi_color_disabled_memoized();
     let selection = theme.color("selection_bg").filter(|c| *c != Color::Reset);
@@ -34,7 +43,18 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
         }
         Ok(())
     };
+    let mut marked: Option<(u16, u16)> = None;
     for (x, y, cell) in cells {
+        let mark = picture::at(cell.symbol());
+        if let Some(mark) = mark.filter(|_| pictures == Some(Pictures::Kitty)) {
+            flush(out, &mut run)?;
+            if marked != Some((x, y)) {
+                queue!(out, MoveTo(x, y))?;
+            }
+            write_mark(out, mark)?;
+            marked = Some((x + 1, y));
+            continue;
+        }
         let id = link::id_of(Some(cell.underline_color));
         if id != open {
             flush(out, &mut run)?;
@@ -47,6 +67,13 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
             open = id;
         }
         let mut plain = cell.clone();
+        if mark.is_some() {
+            plain.set_symbol(" ");
+        }
+        let wider = narrow::is_wider(cell.symbol());
+        if wider {
+            plain.set_symbol(narrow::narrow(cell.symbol()));
+        }
         plain.fg = theme.written(cell.fg, cell.symbol());
         plain.underline_color = Color::Reset;
         plain.modifier = source::strip(plain.modifier);
@@ -58,7 +85,12 @@ pub(crate) fn draw_cells(out: &mut impl Write, cells: Vec<(u16, u16, &Cell)>) ->
             // a colour crossterm drops would be written as a reset of every attribute
             (plain.fg, plain.bg) = (Color::Reset, Color::Reset);
         }
+        let moves = wider && narrow::is_wider(plain.symbol());
         run.push((x, y, plain));
+        if moves {
+            // the next cell is told where it is
+            flush(out, &mut run)?;
+        }
     }
     flush(out, &mut run)?;
     if open.is_some() {
@@ -142,6 +174,10 @@ impl Term {
             history,
             raw: false,
             mouse: false,
+            terminal: Terminal::default(),
+            sent: Default::default(),
+            typed: String::new(),
+            late: false,
         }
     }
 
@@ -168,15 +204,81 @@ impl Term {
             write!(term.out, "\x1b[?2004h\x1b[?1004h")?;
         }
 
-        // crossterm asks the cursor row through stdout on Unix: only safe when stdout is the tty
-        let pos = if cfg!(windows) || io::stdout().is_terminal() {
-            crossterm::cursor::position().ok()
-        } else {
-            None
+        let pos = match term.ask() {
+            Some(cursor) => cursor,
+            None => position(),
         };
         let (col, row) = pos.unwrap_or((0, rows.saturating_sub(1)));
         term.anchor(row, col)?;
+        mark_keys(term.terminal.keyboard);
+        term.keys(true)?;
         Ok(term)
+    }
+
+    /// Asks the terminal what it can do. Where the cursor is, if it was asked: a terminal is
+    /// not where `KOHAKUTUI_ASK` is `never`.
+    fn ask(&mut self) -> Option<Option<(u16, u16)>> {
+        if std::env::var("KOHAKUTUI_ASK").is_ok_and(|v| v == "never") {
+            return None;
+        }
+        self.out.flush().ok()?;
+        let asked = ask::Tty::open()
+            .and_then(|mut line| ask::ask(&mut line, &Around::detect()))
+            .ok()?;
+        self.terminal = asked.terminal;
+        self.typed = asked.typed;
+        self.late = asked.late;
+        self.answers = asked.cursor.is_some();
+        Some(asked.cursor)
+    }
+
+    /// Takes the word of a test for the terminal's, and of the app for how pictures are shown.
+    /// `KOHAKUTUI_PICTURES` says it where the app does not.
+    pub fn told(&mut self, told: &Terminal, pictures: Option<Option<Pictures>>) {
+        if matches!(self.out, Out::Test(..)) {
+            self.terminal = told.clone();
+        }
+        let chosen = std::env::var("KOHAKUTUI_PICTURES").ok();
+        let chosen = chosen.and_then(|name| match name.as_str() {
+            "blocks" => Some(None),
+            name => Pictures::parse(name).map(Some),
+        });
+        if let Some(pictures) = pictures.or(chosen.filter(|_| self.is_tty())) {
+            self.terminal.pictures = pictures;
+        }
+        if self.terminal.pictures.is_some() && self.terminal.cell.is_none() && self.is_tty() {
+            let size = terminal::window_size().ok();
+            self.terminal.cell = size
+                .filter(|s| s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0)
+                .map(|s| (s.width / s.columns, s.height / s.rows));
+        }
+        picture::set_shown(self.picture_cell());
+        narrow::set_lines_are_wide(self.terminal.wide_lines);
+    }
+
+    /// What the terminal says it can do.
+    pub fn terminal(&self) -> &Terminal {
+        &self.terminal
+    }
+
+    /// What the user typed while the terminal was asked.
+    pub fn typed(&mut self) -> String {
+        std::mem::take(&mut self.typed)
+    }
+
+    /// Whether answers of the terminal may still come.
+    pub fn is_late(&self) -> bool {
+        self.late
+    }
+
+    /// Has the terminal tell keys apart that are one key without it, on the screen it shows now:
+    /// the main screen and the alternate one each keep that for themselves.
+    fn keys(&mut self, on: bool) -> io::Result<()> {
+        if !self.raw {
+            return Ok(());
+        }
+        let bytes = if on { keys_on } else { keys_off };
+        self.out.write_all(bytes(self.terminal.keyboard))
     }
 
     /// Starts the viewport at the cursor row, on a fresh line if the cursor is mid-line.
@@ -282,7 +384,14 @@ impl Term {
         };
 
         // diffed with the link marks in place, so a cell whose link changed is redrawn
-        draw_cells(&mut self.out, changed(&prev, buf))?;
+        self.send_for(buf)?;
+        let cells = changed(&prev, buf);
+        let written = match self.picture_cell() {
+            Some(_) => cells.iter().map(|(x, y, _)| (*x, *y)).collect(),
+            None => HashSet::new(),
+        };
+        draw_cells(&mut self.out, cells, self.terminal.pictures)?;
+        self.paint(buf, &written)?;
         match cursor {
             Some((x, y)) => queue!(self.out, MoveTo(x, y), Show)?,
             None => queue!(self.out, Hide, MoveTo(area.x, area.y))?,
@@ -299,6 +408,7 @@ impl Term {
         self.saved_vt = self.vt;
         self.parked = self.moved.take().or_else(|| self.shown());
         write!(self.out, "\x1b[?1049h")?;
+        self.keys(true)?;
         queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
         self.fullscreen = true;
         mark_fullscreen(true);
@@ -314,6 +424,7 @@ impl Term {
         if !self.fullscreen {
             return Ok(());
         }
+        self.keys(false)?;
         write!(self.out, "\x1b[?1049l")?;
         self.fullscreen = false;
         mark_fullscreen(false);
@@ -395,12 +506,14 @@ impl Term {
         self.set_mouse(false)?;
         self.mouse = mouse;
         if was_full {
+            self.keys(false)?;
             write!(self.out, "\x1b[?1049l")?;
         } else {
             // the live rows go; the program starts on a clean line where they were
             self.settle()?;
             queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
         }
+        self.keys(false)?;
         if cfg!(unix) {
             write!(self.out, "\x1b[?2004l\x1b[?1004l")?;
         }
@@ -423,20 +536,19 @@ impl Term {
         if cfg!(unix) {
             write!(self.out, "\x1b[?2004h\x1b[?1004h")?;
         }
+        self.keys(true)?;
         if was_full {
             write!(self.out, "\x1b[?1049h")?;
+            self.keys(true)?;
             queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
         } else if self.is_tty() {
             // the program may have written below the old viewport: start again at the cursor
-            let pos = if cfg!(windows) || io::stdout().is_terminal() {
-                crossterm::cursor::position().ok()
-            } else {
-                None
-            };
-            if let Some((col, row)) = pos {
+            if let Some((col, row)) = position() {
                 self.anchor(row, col)?;
             }
         }
+        // another program may have thrown the pictures away
+        self.sent.clear();
         if self.mouse {
             self.mouse = false;
             self.set_mouse(true)?;
@@ -471,6 +583,7 @@ impl Term {
         self.settle()?;
 
         // reset first: resetting the scroll region homes the cursor
+        self.keys(false)?;
         self.out.write_all(restore_bytes())?;
         self.clear_below()?;
         queue!(self.out, Show)?;
@@ -479,10 +592,21 @@ impl Term {
             terminal::disable_raw_mode()?;
             self.raw = false;
             mark_active(false);
+            mark_keys(None);
             #[cfg(unix)]
             super::signals::uninstall();
         }
         Ok(())
+    }
+}
+
+/// Where the cursor is, (column, row). crossterm asks through stdout on Unix, which is only safe
+/// when that is the terminal.
+fn position() -> Option<(u16, u16)> {
+    if cfg!(windows) || io::stdout().is_terminal() {
+        crossterm::cursor::position().ok()
+    } else {
+        None
     }
 }
 

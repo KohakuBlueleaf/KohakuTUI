@@ -3,6 +3,7 @@
 //! The class is frozen and keeps its session behind a lock it never holds while waiting, so a
 //! `poll` blocked on the pump thread never conflicts with `stop` on the main thread.
 
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,8 @@ use pyo3::types::{PyDict, PyList};
 use super::{Config, InputEv, Interrupt, RuntimeError, Session};
 use crate::proto::python::{to_py, to_value};
 use crate::proto::Mode;
-use crate::term::{reset_terminal, Backend, TestScreen};
+use crate::term::{reset_terminal, Backend, Keyboard, Pictures, Terminal, TestScreen};
+use crate::text::theme::rgb;
 use crate::view::Chord;
 use crate::widgets::Input;
 
@@ -22,6 +24,40 @@ impl From<RuntimeError> for PyErr {
     fn from(e: RuntimeError) -> PyErr {
         PyRuntimeError::new_err(e.to_string())
     }
+}
+
+/// Whether the terminal of this process shows real pictures: nobody knows before a start.
+static PICTURES: AtomicU8 = AtomicU8::new(UNKNOWN);
+const UNKNOWN: u8 = 0;
+const BLOCKS: u8 = 1;
+const SHOWS: u8 = 2;
+
+/// What a test says its terminal can do.
+fn told(said: &Bound<'_, PyDict>) -> PyResult<Terminal> {
+    let mut out = Terminal::default();
+    for (key, value) in said {
+        let key: String = key.extract()?;
+        match key.as_str() {
+            "name" => out.name = value.extract()?,
+            "background" => {
+                let text: String = value.extract()?;
+                let known = rgb(&text)
+                    .ok_or_else(|| PyValueError::new_err(format!("no colour {text:?}")))?;
+                out.background = Some(known);
+            }
+            "keyboard" => {
+                out.keyboard = value.extract::<bool>()?.then_some(Keyboard::Kitty);
+            }
+            "pictures" => {
+                let name: Option<String> = value.extract()?;
+                out.pictures = name.as_deref().and_then(Pictures::parse);
+            }
+            "cell" => out.cell = value.extract()?,
+            "wide_lines" => out.wide_lines = value.extract()?,
+            other => return Err(PyValueError::new_err(format!("a terminal says no {other:?}"))),
+        }
+    }
+    Ok(out)
 }
 
 /// One engine: start it, send it op dicts, poll its event dicts, stop it.
@@ -51,7 +87,7 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", report_keys=false, backlog=None, backlog_note=None))]
+    #[pyo3(signature = (backend="auto", mode="inline", size=None, interrupt="event", max_fps=60, links="auto", answer_key="f2", report_keys=false, backlog=None, backlog_note=None, pictures="auto", terminal=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         backend: &str,
@@ -64,7 +100,23 @@ impl PySession {
         report_keys: bool,
         backlog: Option<usize>,
         backlog_note: Option<String>,
+        pictures: &str,
+        terminal: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
+        let pictures = match pictures {
+            "auto" => None,
+            "blocks" => Some(None),
+            name => match Pictures::parse(name) {
+                Some(way) => Some(Some(way)),
+                None => return Err(PyValueError::new_err(format!("unknown pictures {name:?}"))),
+            },
+        };
+        if terminal.is_some() && backend != "test" {
+            return Err(PyValueError::new_err(
+                "only a backend=\"test\" session is told `terminal`",
+            ));
+        }
+        let told = terminal.map(told).transpose()?.unwrap_or_default();
         if Chord::parse(answer_key).is_none() {
             return Err(PyValueError::new_err(format!("unknown key {answer_key:?}")));
         }
@@ -102,6 +154,8 @@ impl PySession {
             report_keys,
             backlog,
             backlog_note: backlog_note.unwrap_or(defaults.backlog_note),
+            pictures,
+            told,
         };
         Ok(PySession { cfg: Mutex::new(Some(cfg)), session: Mutex::new(None), screen })
     }
@@ -115,8 +169,29 @@ impl PySession {
             .take()
             .ok_or_else(|| PyRuntimeError::new_err("the session was already started"))?;
         let session = py.detach(move || Session::start(cfg))?;
+        let shows = session.terminal().pictures.is_some();
+        PICTURES.store(if shows { SHOWS } else { BLOCKS }, Ordering::SeqCst);
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
         Ok(())
+    }
+
+    /// What the terminal said of itself when the session started: `name`, `background`
+    /// (`#rrggbb` or None), `light`, `keyboard` (keys such as shift+enter are told apart),
+    /// `pictures` (`kitty`, `iterm2`, `sixel` or None), `cell` (its width and height in pixels
+    /// or None) and `wide_lines`.
+    fn terminal(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let session = self.running()?;
+        let t = session.terminal();
+        let out = PyDict::new(py);
+        out.set_item("name", &t.name)?;
+        let hex = |(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}");
+        out.set_item("background", t.background.map(hex))?;
+        out.set_item("light", t.light())?;
+        out.set_item("keyboard", t.keyboard.is_some())?;
+        out.set_item("pictures", t.pictures.map(Pictures::name))?;
+        out.set_item("cell", t.cell)?;
+        out.set_item("wide_lines", t.wide_lines)?;
+        Ok(out.unbind())
     }
 
     /// Sends op dicts; each is decoded on the engine thread, a bad one becomes an error event.
@@ -339,8 +414,18 @@ fn py_reset_terminal() {
     reset_terminal();
 }
 
+/// Whether the terminal shows real pictures; None before a session started.
+#[pyfunction(name = "shows_pictures")]
+fn py_shows_pictures() -> Option<bool> {
+    match PICTURES.load(Ordering::SeqCst) {
+        UNKNOWN => None,
+        shows => Some(shows == SHOWS),
+    }
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySession>()?;
     m.add_function(wrap_pyfunction!(py_reset_terminal, m)?)?;
+    m.add_function(wrap_pyfunction!(py_shows_pictures, m)?)?;
     Ok(())
 }
