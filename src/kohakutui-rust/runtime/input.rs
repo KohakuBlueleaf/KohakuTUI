@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{unbounded, Receiver};
 use crossterm::event::{self, Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind};
 
+use super::meta::Meta;
 use super::pasting::{Reader, Source};
 use super::InputEv;
 use crate::widgets::Input;
@@ -79,7 +80,7 @@ pub(crate) fn spawn(
     let handle = thread::Builder::new()
         .name("kohakutui-input".into())
         .spawn(move || {
-            let mut reader = Reader::new(Terminal);
+            let mut reader = Reader::new(Meta::new(Terminal));
             while !stop.load(Ordering::SeqCst) {
                 if paused.load(Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(30));

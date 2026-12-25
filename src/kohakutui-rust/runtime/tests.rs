@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
+use super::meta::Meta;
+use super::pasting::{Injected, Reader};
 use super::{Config, InputEv, Session};
 use crate::proto::value::{get, map};
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
@@ -517,4 +519,72 @@ fn enter_sends_unless_more_of_a_paste_comes_behind_it() {
         let told = told.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
         assert_eq!(sent(pieces), (told, (*draft).to_owned()), "{name}");
     }
+}
+
+/// Terminal of macOS, with Option as the Meta key, puts an Esc before the sequence of an arrow;
+/// crossterm reads Esc and then text, which would stop a turn and write "[A".
+#[test]
+fn an_arrow_with_an_esc_in_front_is_one_with_alt() {
+    let key = |code, mods| InputEv::Typed { code, mods, gap: Duration::ZERO };
+    let typed = |text: &str| -> Vec<InputEv> {
+        text.chars()
+            .map(|c| match c {
+                '\x1b' => key(KeyCode::Esc, KeyModifiers::NONE),
+                c if c.is_ascii_uppercase() => key(KeyCode::Char(c), KeyModifiers::SHIFT),
+                c => key(KeyCode::Char(c), KeyModifiers::NONE),
+            })
+            .collect()
+    };
+    let read = |evs: Vec<InputEv>| -> Vec<(KeyCode, KeyModifiers)> {
+        let mut source = Injected::new();
+        source.push(evs);
+        let mut reader = Reader::new(Meta::new(source));
+        std::iter::from_fn(|| reader.read(Duration::from_secs(9)).unwrap())
+            .map(|ev| match ev {
+                InputEv::Input(Input::Key { code, mods, .. }) => (code, mods),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let (none, alt) = (KeyModifiers::NONE, KeyModifiers::ALT);
+
+    for (sent, came) in [
+        ("\x1b[A", vec![(KeyCode::Up, alt)]),
+        ("\x1bOB", vec![(KeyCode::Down, alt)]),
+        ("\x1b[3~", vec![(KeyCode::Delete, alt)]),
+        ("\x1b[1;2D", vec![(KeyCode::Left, alt | KeyModifiers::SHIFT)]),
+        (
+            "\x1b[A\x1b[Bx",
+            vec![
+                (KeyCode::Up, alt),
+                (KeyCode::Down, alt),
+                (KeyCode::Char('x'), none),
+            ],
+        ),
+        // nothing is lost of what is no key
+        (
+            "\x1b[z",
+            vec![
+                (KeyCode::Esc, none),
+                (KeyCode::Char('['), none),
+                (KeyCode::Char('z'), none),
+            ],
+        ),
+        (
+            "\x1bhi",
+            vec![
+                (KeyCode::Esc, none),
+                (KeyCode::Char('h'), none),
+                (KeyCode::Char('i'), none),
+            ],
+        ),
+    ] {
+        assert_eq!(read(typed(sent)), came, "{sent:?}");
+    }
+
+    // a person who types a bracket after Esc is slower
+    let mut slow = typed("\x1b[A");
+    slow[1] =
+        InputEv::Typed { code: KeyCode::Char('['), mods: none, gap: Duration::from_millis(80) };
+    assert_eq!(read(slow)[0], (KeyCode::Esc, none));
 }
