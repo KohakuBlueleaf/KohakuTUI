@@ -38,8 +38,10 @@ def some(rng: random.Random, depth: int, prefix: str = "") -> list:
                 tone = rng.choice([None, "danger"])
                 out.append(Text(f"{n} {' '.join(words)}", tone=tone, key=key))
             case 2 | 3:
+                # still: its speed would be another one each time
+                done, still = rng.randint(0, 9), True
                 out.append(
-                    Progress(value=rng.randint(0, 9), total=9, label=f"p{n}", key=key)
+                    Progress(value=done, total=9, label=f"p{n}", still=still, key=key)
                 )
             case 4 | 5:
                 source = "a list:\n\n- first\n- second"[: rng.randint(4, 25)]

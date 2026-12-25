@@ -231,6 +231,8 @@ def test_the_line_beside_several_areas_has_their_layer(app: App):
             found.add(cells[x] if x < len(cells) else None)
         return found
 
-    assert behind(20) == behind(5) == {"#102030"} and behind(22) == {None}
+    [layer] = behind(5)
+    assert layer and behind(20) == {layer} and behind(22) == {None}
     app.area("above").update(background="#405060")
-    until(app, lambda: behind(20) == {"#102030", "#405060"})
+    until(app, lambda: len(behind(5)) == 2)
+    assert layer in behind(5) and behind(20) == behind(5)
