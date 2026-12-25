@@ -3,21 +3,35 @@
 use std::io;
 use std::time::Duration;
 
+/// What came over the wire.
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    Bytes(Vec<u8>),
+    Nothing,
+    /// Something that is no text, and nothing else: it stays there for whoever reads the keys.
+    Other,
+}
+
 /// Both ends of the wire.
-pub(in crate::term) trait Line {
+pub trait Line {
     fn say(&mut self, bytes: &[u8]) -> io::Result<()>;
-    /// What came next, waiting at most `within`; None when nothing did.
-    fn hear(&mut self, within: Duration) -> io::Result<Option<Vec<u8>>>;
-    /// Gives the system back what came and could not be heard.
-    fn put_back(&mut self) -> io::Result<()> {
+    /// What came next, waiting at most `within`.
+    fn hear(&mut self, within: Duration) -> io::Result<Heard>;
+    /// The column and row of the cursor, and those behind a line character written there, where
+    /// the system knows them.
+    fn place(&mut self) -> io::Result<Vec<(u16, u16)>> {
+        Ok(Vec::new())
+    }
+    /// From now on somebody else reads the keys: what is no answer is left where it is.
+    fn share(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
 #[cfg(unix)]
-pub(in crate::term) use unix::Tty;
+pub use unix::Tty;
 #[cfg(windows)]
-pub(in crate::term) use windows::Tty;
+pub use windows::Tty;
 
 #[cfg(unix)]
 mod unix {
@@ -26,8 +40,9 @@ mod unix {
     use std::os::fd::AsRawFd;
     use std::time::Duration;
 
-    use super::Line;
+    use super::{Heard, Line};
 
+    /// The terminal itself, whatever stdin is.
     pub struct Tty(File);
 
     impl Tty {
@@ -62,13 +77,15 @@ mod unix {
             self.0.flush()
         }
 
-        fn hear(&mut self, within: Duration) -> io::Result<Option<Vec<u8>>> {
+        fn hear(&mut self, within: Duration) -> io::Result<Heard> {
             if !self.waits(within) {
-                return Ok(None);
+                return Ok(Heard::Nothing);
             }
             let mut some = [0; 1024];
-            let n = self.0.read(&mut some)?;
-            Ok((n > 0).then(|| some[..n].to_vec()))
+            match self.0.read(&mut some)? {
+                0 => Err(io::ErrorKind::UnexpectedEof.into()),
+                n => Ok(Heard::Bytes(some[..n].to_vec())),
+            }
         }
     }
 }
@@ -78,33 +95,59 @@ mod windows {
     use std::io;
     use std::time::Duration;
 
+    use crossterm::cursor::position;
     use crossterm_winapi::Handle;
     use winapi::shared::winerror::WAIT_TIMEOUT;
     use winapi::um::consoleapi::ReadConsoleInputW;
     use winapi::um::synchapi::WaitForSingleObject;
-    use winapi::um::wincon::WriteConsoleInputW;
+    use winapi::um::wincon::{PeekConsoleInputW, WriteConsoleInputW};
     use winapi::um::wincontypes::{INPUT_RECORD, KEY_EVENT};
 
     use super::super::super::out::TtyOut;
-    use super::Line;
+    use super::{Heard, Line};
+
+    /// How many records are read at a time.
+    const RECORDS: usize = 128;
 
     /// The console: an answer comes as keys nobody pressed, one for each character.
     pub struct Tty {
         out: TtyOut,
         keys: Handle,
-        /// What came that is no character of an answer: put back at the end.
+        /// What came that is no character of an answer: put back once the line is shared.
         others: Vec<INPUT_RECORD>,
+        shared: bool,
     }
+
+    // SAFETY: the records are plain values, and a console handle belongs to no thread
+    unsafe impl Send for Tty {}
 
     impl Tty {
         pub fn open() -> io::Result<Tty> {
-            Ok(
-                Tty {
-                    out: TtyOut::open()?,
-                    keys: Handle::current_in_handle()?,
-                    others: Vec::new(),
-                },
-            )
+            Ok(Tty {
+                out: TtyOut::open()?,
+                keys: Handle::current_in_handle()?,
+                others: Vec::new(),
+                shared: false,
+            })
+        }
+
+        /// The records that wait, at most `RECORDS`: taken out, or only looked at.
+        fn records(&self, look: bool) -> io::Result<Vec<INPUT_RECORD>> {
+            let read = if look {
+                PeekConsoleInputW
+            } else {
+                ReadConsoleInputW
+            };
+            // SAFETY: all of an INPUT_RECORD may be zero, there is room for `RECORDS` of them, and
+            // the handle is open as long as `self`
+            unsafe {
+                let mut records: [INPUT_RECORD; RECORDS] = std::mem::zeroed();
+                let mut got = 0;
+                if read(*self.keys, records.as_mut_ptr(), RECORDS as u32, &mut got) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(records[..got as usize].to_vec())
+            }
         }
     }
 
@@ -140,32 +183,49 @@ mod windows {
             self.out.flush()
         }
 
-        fn hear(&mut self, within: Duration) -> io::Result<Option<Vec<u8>>> {
+        fn hear(&mut self, within: Duration) -> io::Result<Heard> {
             // SAFETY: the handle is open as long as `self`
             if unsafe { WaitForSingleObject(*self.keys, within.as_millis() as u32) } == WAIT_TIMEOUT
             {
-                return Ok(None);
+                return Ok(Heard::Nothing);
             }
-            // SAFETY: all of an INPUT_RECORD may be zero, and there is room for 128 of them
-            let (records, read) = unsafe {
-                let mut records: [INPUT_RECORD; 128] = std::mem::zeroed();
-                let mut read = 0;
-                if ReadConsoleInputW(*self.keys, records.as_mut_ptr(), 128, &mut read) == 0 {
-                    return Err(io::Error::last_os_error());
+            if self.shared {
+                let waits = self.records(true)?;
+                let has = |what: fn(&Record) -> bool| waits.iter().map(known).any(|r| what(&r));
+                if has(|r| matches!(r, Record::Other)) && !has(|r| matches!(r, Record::Byte(_))) {
+                    return Ok(Heard::Other);
                 }
-                (records, read as usize)
-            };
+            }
             let mut heard = Vec::new();
-            for record in &records[..read] {
-                match known(record) {
+            for record in self.records(false)? {
+                match known(&record) {
                     Record::Byte(byte) => heard.push(byte),
                     Record::Nothing => {}
-                    Record::Other => self.others.push(*record),
+                    Record::Other => self.others.push(record),
                 }
             }
-            Ok(Some(heard))
+            if self.shared {
+                // who reads the keys may go on to the next one: no answer stands among them
+                self.put_back()?;
+            }
+            Ok(Heard::Bytes(heard))
         }
 
+        fn place(&mut self) -> io::Result<Vec<(u16, u16)>> {
+            let before = position()?;
+            self.say("\x1b7─".as_bytes())?;
+            let behind = position();
+            self.say(b"\x1b8\x1b[K")?;
+            Ok(vec![before, behind?])
+        }
+
+        fn share(&mut self) -> io::Result<()> {
+            self.shared = true;
+            self.put_back()
+        }
+    }
+
+    impl Tty {
         fn put_back(&mut self) -> io::Result<()> {
             let (count, mut written) = (self.others.len() as u32, 0);
             // SAFETY: `others` holds `count` records

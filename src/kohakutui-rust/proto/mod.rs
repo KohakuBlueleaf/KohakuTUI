@@ -258,6 +258,8 @@ pub enum Event {
     Focus {
         gained: bool,
     },
+    /// The terminal said more of what it can do, after the app was shown.
+    Terminal,
     /// Opt-in (`report_keys`): keys go to another node now (None: to none).
     Keys {
         id: Option<NodeId>,

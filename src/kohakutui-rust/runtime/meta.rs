@@ -113,8 +113,15 @@ fn read(rest: &str) -> Rest {
     }
 
     let mut numbers = inner[..inner.len() - 1].split(';');
-    let first = numbers.next().unwrap_or_default();
-    let code = match (last, first) {
+    match named(last, numbers.next().unwrap_or_default()) {
+        Some(code) => Rest::Key(code, held(numbers.next()) | KeyModifiers::ALT),
+        None => Rest::None,
+    }
+}
+
+/// The key whose sequence ends with `last` and has `first` as its first number.
+pub(super) fn named(last: char, first: &str) -> Option<KeyCode> {
+    Some(match (last, first) {
         ('A', _) => KeyCode::Up,
         ('B', _) => KeyCode::Down,
         ('C', _) => KeyCode::Right,
@@ -125,17 +132,20 @@ fn read(rest: &str) -> Rest {
         ('~', "3") => KeyCode::Delete,
         ('~', "5") => KeyCode::PageUp,
         ('~', "6") => KeyCode::PageDown,
-        _ => return Rest::None,
-    };
+        _ => return None,
+    })
+}
 
-    // one more than the sum of 1 for shift, 2 for alt and 4 for ctrl
-    let held = numbers
-        .next()
+/// What is held with a key: its second number is one more than the sum of 1 for shift, 2 for alt
+/// and 4 for ctrl.
+pub(super) fn held(number: Option<&str>) -> KeyModifiers {
+    let sum = number
         .and_then(|n| n.parse::<u8>().ok())
         .unwrap_or(1)
         .saturating_sub(1);
-    let mut mods = KeyModifiers::ALT;
-    mods.set(KeyModifiers::SHIFT, held & 1 != 0);
-    mods.set(KeyModifiers::CONTROL, held & 4 != 0);
-    Rest::Key(code, mods)
+    let mut mods = KeyModifiers::NONE;
+    mods.set(KeyModifiers::SHIFT, sum & 1 != 0);
+    mods.set(KeyModifiers::ALT, sum & 2 != 0);
+    mods.set(KeyModifiers::CONTROL, sum & 4 != 0);
+    mods
 }

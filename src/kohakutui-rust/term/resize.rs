@@ -87,6 +87,7 @@ impl Term {
         if !self.fullscreen && self.moved.is_none() {
             self.moved = self.shown();
         }
+        self.adrift = None;
         self.cols = cols.max(8);
         self.rows = rows.max(3);
         self.vt = self.vt.min(self.rows.saturating_sub(1));
@@ -136,7 +137,9 @@ impl Term {
             return Ok(Some(screen.cursor().0));
         }
         // crossterm asks through stdout on Unix: only safe when stdout is the terminal
-        if !self.answers || !(cfg!(windows) || io::stdout().is_terminal()) {
+        // and while the terminal is being asked, whoever listens would hear the answer
+        let deaf = !self.answers || self.asking.is_some();
+        if deaf || !(cfg!(windows) || io::stdout().is_terminal()) {
             return Ok(None);
         }
         let row = crossterm::cursor::position().ok().map(|(_, row)| row);

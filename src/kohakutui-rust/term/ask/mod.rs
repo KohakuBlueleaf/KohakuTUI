@@ -1,21 +1,18 @@
 //! What the terminal can do, asked once when the engine takes it.
 //!
 //! Every question goes out in one piece and ends with one that every terminal answers (its
-//! device attributes), so one round trip tells what is there and what is not. Whoever does not
-//! even answer that is given up after `PATIENCE`. What the user typed meanwhile is kept.
+//! device attributes), so one round trip tells what is there and what is not. The start waits
+//! `AT_ONCE` for it; answers that take longer are heard while the app is shown already, up to
+//! `PATIENCE`. What the user types meanwhile is kept.
 
 mod line;
 mod replies;
+mod round;
 #[cfg(test)]
 mod tests;
 
-use std::io;
-use std::time::{Duration, Instant};
-
-pub(super) use line::{Line, Tty};
-
-/// How long a terminal may take, also one at the far end of ssh.
-const PATIENCE: Duration = Duration::from_millis(1000);
+pub use line::Tty;
+pub use round::{Round, AT_ONCE};
 
 /// Where the cursor is, a line character, where it is then, and all of it undone.
 const PLACE: &str = "\x1b7\x1b[6n─\x1b[6n\x1b8\x1b[K";
@@ -26,6 +23,9 @@ const NAME: &str = "\x1b[>0q";
 const CELL: &str = "\x1b[16t";
 /// The device attributes, which end the round.
 const LAST: &str = "\x1b[c";
+
+/// Where the cursor is.
+const CURSOR: &str = "\x1b[6n";
 
 /// How a terminal is shown real pictures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ impl Terminal {
 
 /// What the environment says about the terminal.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Around {
+pub struct Around {
     /// `TERM` and `TERM_PROGRAM`.
     term: String,
     program: String,
@@ -106,6 +106,8 @@ pub(super) struct Around {
     /// Inside tmux: what it says of the terminal around it and of its keys.
     tmux: Option<String>,
     windows: bool,
+    /// Nothing is asked but the place of the cursor (`KOHAKUTUI_ASK=never`).
+    never: bool,
 }
 
 impl Around {
@@ -120,18 +122,30 @@ impl Around {
             screen: set("STY") && !set("TMUX"),
             tmux: set("TMUX").then(tmux_says),
             windows: cfg!(windows),
+            never: get("KOHAKUTUI_ASK") == "never",
         }
     }
 
-    /// Whether it would print the questions instead of answering them.
-    fn is_mute(&self) -> bool {
-        !self.windows && matches!(self.term.as_str(), "" | "dumb" | "linux")
+    /// Whether it is asked for the cursor alone: the others it would print, or may not hear.
+    fn is_short(&self) -> bool {
+        self.never || (!self.windows && matches!(self.term.as_str(), "" | "dumb" | "linux"))
     }
 
     fn questions(&self) -> String {
+        if !self.windows && matches!(self.term.as_str(), "" | "dumb") {
+            return String::new();
+        }
         if self.windows {
-            // an older console garbles the answer about the name on its way to the program
-            return [PLACE, BACKGROUND, CELL, LAST].concat();
+            // the console says itself where the cursor is, and takes a terminal's answer to that
+            // for the key F3; an older one garbles the answer about the name
+            return if self.never {
+                String::new()
+            } else {
+                [BACKGROUND, CELL, LAST].concat()
+            };
+        }
+        if self.is_short() {
+            return CURSOR.to_owned();
         }
         [PLACE, BACKGROUND, KEYBOARD, NAME, CELL, LAST].concat()
     }
@@ -148,52 +162,6 @@ fn tmux_says() -> String {
         .unwrap_or_default()
 }
 
-/// One round of questions and answers.
-#[derive(Debug, Default, PartialEq)]
-pub(super) struct Asked {
-    pub terminal: Terminal,
-    /// The column and row of the cursor.
-    pub cursor: Option<(u16, u16)>,
-    /// What the user typed meanwhile.
-    pub typed: String,
-    /// It did not end the round: answers may still come.
-    pub late: bool,
-}
-
-/// Asks the terminal behind `line`, which is in raw mode.
-pub(super) fn ask(line: &mut impl Line, around: &Around) -> io::Result<Asked> {
-    if around.is_mute() {
-        return Ok(Asked {
-            terminal: Terminal { light_by_env: around.light, ..Terminal::default() },
-            ..Asked::default()
-        });
-    }
-    line.say(around.questions().as_bytes())?;
-
-    let until = Instant::now() + PATIENCE;
-    let mut heard = Vec::new();
-    let said = loop {
-        let said = replies::read(&heard);
-        // GNU screen ends the round by itself, before the terminal around it named its colour
-        let whole = said.attributes.is_some() && (!around.screen || said.background.is_some());
-        let left = until.saturating_duration_since(Instant::now());
-        if whole || left.is_zero() {
-            break said;
-        }
-        match line.hear(left)? {
-            Some(more) => heard.extend(more),
-            None => break said,
-        }
-    };
-    line.put_back()?;
-    Ok(Asked {
-        cursor: said.cursor.first().copied(),
-        late: said.attributes.is_none(),
-        typed: replies::text(&said.rest),
-        terminal: known(said, around),
-    })
-}
-
 /// Whether a kitty places pictures with characters, which it does from 0.28 on. The name is
 /// `kitty(0.35.2)`; one that gives none is taken for a new one.
 fn places(name: &str) -> bool {
@@ -205,15 +173,15 @@ fn places(name: &str) -> bool {
     }
 }
 
-fn known(said: replies::Said, around: &Around) -> Terminal {
-    let name = said.name.unwrap_or_default();
+fn known(said: &replies::Said, around: &Around) -> Terminal {
+    let name = said.name.clone().unwrap_or_default();
     let is = |what: &str| {
         name.to_lowercase().starts_with(what)
             || around.program.to_lowercase().starts_with(what)
             || (around.tmux.is_none() && around.term.contains(what))
     };
     let tmux = around.tmux.as_deref().map(str::trim);
-    let sixel = said.attributes.is_some_and(|all| all.contains(&4));
+    let sixel = said.attributes.as_ref().is_some_and(|all| all.contains(&4));
     let pictures = match tmux {
         // tmux keeps pictures its own way: it blackens what is clear and draws them cut off
         Some(_) => None,

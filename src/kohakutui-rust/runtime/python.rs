@@ -14,8 +14,8 @@ use pyo3::types::{PyDict, PyList};
 
 use super::{Config, InputEv, Interrupt, RuntimeError, Session};
 use crate::proto::python::{to_py, to_value};
-use crate::proto::Mode;
-use crate::term::{reset_terminal, Backend, Keyboard, Pictures, Terminal, TestScreen};
+use crate::proto::{Event, Mode};
+use crate::term::{reset_terminal, Answers, Backend, Keyboard, Pictures, Terminal, TestScreen};
 use crate::text::theme::rgb;
 use crate::view::{sequence, Chord, Now, When, OWN};
 use crate::widgets::Input;
@@ -26,11 +26,16 @@ impl From<RuntimeError> for PyErr {
     }
 }
 
-/// Whether the terminal of this process shows real pictures: nobody knows before a start.
+/// Whether the terminal of this process shows real pictures: nobody knows before it answered.
 static PICTURES: AtomicU8 = AtomicU8::new(UNKNOWN);
 const UNKNOWN: u8 = 0;
 const BLOCKS: u8 = 1;
 const SHOWS: u8 = 2;
+
+fn know_pictures(session: &Session) {
+    let shows = session.terminal().pictures.is_some();
+    PICTURES.store(if shows { SHOWS } else { BLOCKS }, Ordering::SeqCst);
+}
 
 /// What a test says its terminal can do.
 fn told(said: &Bound<'_, PyDict>) -> PyResult<Terminal> {
@@ -66,6 +71,8 @@ pub struct PySession {
     cfg: Mutex<Option<Config>>,
     session: Mutex<Option<Arc<Session>>>,
     screen: Option<TestScreen>,
+    /// What the terminal said, also after the session ended.
+    terminal: Mutex<Option<Terminal>>,
 }
 
 impl PySession {
@@ -75,6 +82,11 @@ impl PySession {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or_else(|| PyRuntimeError::new_err("the UI is not running"))
+    }
+
+    fn learn(&self, session: &Session) {
+        let mut known = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        *known = Some(session.terminal());
     }
 
     fn test_screen(&self) -> PyResult<&TestScreen> {
@@ -116,7 +128,7 @@ impl PySession {
                 "only a backend=\"test\" session is told `terminal`",
             ));
         }
-        let told = terminal.map(told).transpose()?.unwrap_or_default();
+        let told = terminal.map(told).transpose()?;
         if Chord::parse(answer_key).is_none() {
             return Err(PyValueError::new_err(format!("unknown key {answer_key:?}")));
         }
@@ -157,7 +169,12 @@ impl PySession {
             pictures,
             told,
         };
-        Ok(PySession { cfg: Mutex::new(Some(cfg)), session: Mutex::new(None), screen })
+        Ok(PySession {
+            cfg: Mutex::new(Some(cfg)),
+            session: Mutex::new(None),
+            screen,
+            terminal: Mutex::new(None),
+        })
     }
 
     /// Opens the terminal and starts the engine thread. A session starts once.
@@ -169,19 +186,24 @@ impl PySession {
             .take()
             .ok_or_else(|| PyRuntimeError::new_err("the session was already started"))?;
         let session = py.detach(move || Session::start(cfg))?;
-        let shows = session.terminal().pictures.is_some();
-        PICTURES.store(if shows { SHOWS } else { BLOCKS }, Ordering::SeqCst);
+        PICTURES.store(UNKNOWN, Ordering::SeqCst);
+        self.learn(&session);
+        if !session.began_asking() {
+            know_pictures(&session);
+        }
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(session));
         Ok(())
     }
 
-    /// What the terminal said of itself when the session started: `name`, `background`
+    /// What the terminal said of itself so far: `name`, `background`
     /// (`#rrggbb` or None), `light`, `keyboard` (keys such as shift+enter are told apart),
     /// `pictures` (`kitty`, `iterm2`, `sixel` or None), `cell` (its width and height in pixels
     /// or None) and `wide_lines`.
     fn terminal(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
-        let session = self.running()?;
-        let t = session.terminal();
+        let known = self.terminal.lock().unwrap_or_else(|e| e.into_inner());
+        let t = known
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("the UI was not started"))?;
         let out = PyDict::new(py);
         out.set_item("name", &t.name)?;
         let hex = |(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}");
@@ -209,7 +231,11 @@ impl PySession {
     fn poll(&self, py: Python<'_>, timeout: Option<f64>, max: usize) -> PyResult<Vec<Py<PyAny>>> {
         let session = self.running()?;
         let timeout = timeout.map(|t| Duration::from_secs_f64(t.max(0.0)));
-        let events = py.detach(move || session.poll(timeout, max));
+        let events = py.detach(|| session.poll(timeout, max));
+        if events.contains(&Event::Terminal) {
+            self.learn(&session);
+            know_pictures(&session);
+        }
         events.iter().map(|e| to_py(py, &e.to_value())).collect()
     }
 
@@ -332,6 +358,13 @@ fn parse_inject(ev: &Bound<'_, PyDict>) -> PyResult<Vec<InputEv>> {
     }
     if let Some(t) = ev.get_item("paste")? {
         return Ok(vec![InputEv::Input(Input::Paste(t.extract()?))]);
+    }
+    if let Some(t) = ev.get_item("told")? {
+        let terminal = told(&t.extract()?)?;
+        return Ok(vec![InputEv::Answers(Box::new(Answers {
+            terminal,
+            cursor: None,
+        }))]);
     }
     if let Some(r) = ev.get_item("resize")? {
         let (cols, rows): (u16, u16) = r.extract()?;

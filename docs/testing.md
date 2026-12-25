@@ -45,6 +45,7 @@ look (an error is red, a selection is highlighted) or to paint screenshots.
 | `{"drag": (from_col, row, to_col)}` | a drag along a row; a fourth number is the row it ends on (full screen) |
 | `{"scroll": n}` | mouse-wheel steps, positive is up (full screen) |
 | `{"resize": (cols, rows)}` | a terminal resize |
+| `{"told": Terminal(...)}` | what the terminal answers after the start |
 
 ## Waiting
 

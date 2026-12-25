@@ -113,6 +113,7 @@ attributes or `ev.data`:
 | `keys` | keys go to another node now (with `App(report_keys=True)`) | `id` (None: to none) |
 | `link` | a link clicked in full screen (opened in the browser unless `open_links=False`) | `url` |
 | `area` | an area of the [layout](layout.md) has another size | `name`, `columns`, `rows`, `shown`, `folded`, `by_user` |
+| `terminal` | the terminal said after the start what it can do (`app.terminal`; see [Terminals](terminals.md)) | |
 | `keys_changed` | the user gave a command another key | `keys` |
 | `resize`, `ready`, `stopped`, `error` | the engine | |
 

@@ -12,7 +12,7 @@ pub(super) struct Said {
     pub cell: Option<(u16, u16)>,
     /// The device attributes, which come last.
     pub attributes: Option<Vec<u16>>,
-    /// What is no answer.
+    /// What is no answer, in whole sequences.
     pub rest: Vec<u8>,
 }
 
@@ -25,39 +25,55 @@ enum Piece<'a> {
     Other,
 }
 
-pub(super) fn read(mut heard: &[u8]) -> Said {
-    let mut said = Said::default();
-    while !heard.is_empty() {
-        let (piece, len) = next(heard);
-        if !said.take(&piece) {
-            said.rest.extend(&heard[..len]);
-        }
-        heard = &heard[len..];
-    }
-    said
-}
-
-fn next(heard: &[u8]) -> (Piece<'_>, usize) {
+/// The first piece of what was heard; None while its end is missing.
+fn next(heard: &[u8]) -> Option<(Piece<'_>, usize)> {
     let until_end = |piece: fn(&[u8]) -> Piece<'_>| {
         let body = &heard[2..];
-        let end = (0..body.len()).find(|&i| body[i] == 7 || body[i..].starts_with(b"\x1b\\"));
-        match end {
-            Some(i) => (piece(&body[..i]), 2 + i + if body[i] == 7 { 1 } else { 2 }),
-            None => (Piece::Other, heard.len()),
-        }
+        let end = (0..body.len()).find(|&i| body[i] == 7 || body[i..].starts_with(b"\x1b\\"))?;
+        Some((piece(&body[..end]), 2 + end + if body[end] == 7 { 1 } else { 2 }))
     };
     match heard {
-        [0x1b, b'[', body @ ..] => match body.iter().position(|b| (0x40..=0x7e).contains(b)) {
-            Some(i) => (Piece::Csi(&body[..i], body[i]), 3 + i),
-            None => (Piece::Other, heard.len()),
-        },
+        [0x1b] => None,
+        [0x1b, b'[', body @ ..] => {
+            let end = body.iter().position(|b| (0x40..=0x7e).contains(b))?;
+            Some((Piece::Csi(&body[..end], body[end]), 3 + end))
+        }
         [0x1b, b']', ..] => until_end(|b| Piece::Osc(b)),
         [0x1b, b'P', ..] => until_end(|b| Piece::Dcs(b)),
-        _ => (Piece::Other, 1),
+        [0x1b, b'O', key, ..] if key.is_ascii_alphabetic() => Some((Piece::Other, 3)),
+        [0x1b, b'O'] => None,
+        // Alt and a key come as Esc and that key
+        [0x1b, key, ..] if *key != 0x1b => Some((Piece::Other, 2)),
+        _ => Some((Piece::Other, 1)),
     }
+}
+
+/// Whether the end that is missing is that of an answer, and not of a key.
+pub(super) fn is_awaited(tail: &[u8]) -> bool {
+    let begins = |with: &[u8]| tail.starts_with(with) || with.starts_with(tail);
+    tail.len() > 2 && (begins(b"\x1b]11;") || begins(b"\x1bP>|") || tail.starts_with(b"\x1b["))
 }
 
 impl Said {
+    /// Takes what is whole out of `heard`. What is left when no more of it comes (`all`) is a
+    /// key, or an answer that broke off and is dropped.
+    pub fn read(&mut self, heard: &mut Vec<u8>, all: bool) {
+        let mut at = 0;
+        while let Some((piece, len)) = next(&heard[at..]).filter(|_| at < heard.len()) {
+            if !self.take(&piece) {
+                self.rest.extend(&heard[at..at + len]);
+            }
+            at += len;
+        }
+        heard.drain(..at);
+        if all {
+            let tail = std::mem::take(heard);
+            if tail.len() <= 2 {
+                self.rest.extend(tail);
+            }
+        }
+    }
+
     /// Keeps an answer; false for what is none.
     fn take(&mut self, piece: &Piece<'_>) -> bool {
         match piece {
@@ -109,20 +125,4 @@ fn colour(value: &[u8]) -> Option<(u8, u8, u8)> {
         Some((n * 255 / most) as u8)
     });
     Some((part.next()??, part.next()??, part.next()??))
-}
-
-/// The text that was typed, without the keys that write none.
-pub(super) fn text(rest: &[u8]) -> String {
-    let mut out = Vec::new();
-    let mut at = rest;
-    while !at.is_empty() {
-        let (piece, len) = next(at);
-        match (piece, at[0]) {
-            (Piece::Other, b' '..=b'~' | 0x80..) => out.push(at[0]),
-            (Piece::Other, b'\r') => out.push(b'\n'),
-            _ => {}
-        }
-        at = &at[len..];
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }

@@ -80,6 +80,7 @@ impl Term {
             write_line(&mut self.out, line, self.terminal.pictures)?;
         }
         write!(self.out, "\x1b[r")?;
+        self.scrolled(rest.len() as u16);
         if let Some(last) = rest.last() {
             self.paint_line(last, self.vt - 1)?;
         }
@@ -92,7 +93,11 @@ impl Term {
         for line in lines {
             write_line(&mut self.out, line, self.terminal.pictures)?;
             write!(self.out, "\r\n")?;
-            row = (row + 1).min(self.rows.saturating_sub(1));
+            if row + 1 < self.rows {
+                row += 1;
+            } else {
+                self.scrolled(1);
+            }
             self.paint_line(line, row.saturating_sub(1))?;
             queue!(self.out, MoveTo(0, row))?;
         }

@@ -1,7 +1,7 @@
 //! Opening the terminal, sizing the inline viewport, drawing frames and switching modes.
 
 use std::collections::HashSet;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
@@ -12,12 +12,11 @@ use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
-use super::ask::{self, Around};
 use super::clipboard::{self, Clipboard};
 use super::guard::{keys_off, keys_on, mark_active, mark_fullscreen, mark_keys, restore_bytes};
 use super::out::TtyOut;
 use super::pictures::write_mark;
-use super::{resize, Backend, History, Out, Pictures, Term, TermError, Terminal};
+use super::{answers, resize, Backend, History, Out, Pictures, Term, TermError, Terminal};
 use crate::picture;
 use crate::text::{display_width, link, narrow, source, theme};
 
@@ -176,8 +175,11 @@ impl Term {
             mouse: false,
             terminal: Terminal::default(),
             sent: Default::default(),
-            typed: String::new(),
-            late: false,
+            chosen: None,
+            round: None,
+            asking: None,
+            adrift: None,
+            main_lacks_keys: false,
         }
     }
 
@@ -204,76 +206,18 @@ impl Term {
             write!(term.out, "\x1b[?2004h\x1b[?1004h")?;
         }
 
-        let pos = match term.ask() {
-            Some(cursor) => cursor,
-            None => position(),
-        };
-        let (col, row) = pos.unwrap_or((0, rows.saturating_sub(1)));
-        term.anchor(row, col)?;
+        match term.ask() {
+            Some((col, row)) => term.anchor(row, col)?,
+            None => term.unplaced(),
+        }
         mark_keys(term.terminal.keyboard);
         term.keys(true)?;
         Ok(term)
     }
 
-    /// Asks the terminal what it can do. Where the cursor is, if it was asked: a terminal is
-    /// not where `KOHAKUTUI_ASK` is `never`.
-    fn ask(&mut self) -> Option<Option<(u16, u16)>> {
-        if std::env::var("KOHAKUTUI_ASK").is_ok_and(|v| v == "never") {
-            return None;
-        }
-        self.out.flush().ok()?;
-        let asked = ask::Tty::open()
-            .and_then(|mut line| ask::ask(&mut line, &Around::detect()))
-            .ok()?;
-        self.terminal = asked.terminal;
-        self.typed = asked.typed;
-        self.late = asked.late;
-        self.answers = asked.cursor.is_some();
-        Some(asked.cursor)
-    }
-
-    /// Takes the word of a test for the terminal's, and of the app for how pictures are shown.
-    /// `KOHAKUTUI_PICTURES` says it where the app does not.
-    pub fn told(&mut self, told: &Terminal, pictures: Option<Option<Pictures>>) {
-        if matches!(self.out, Out::Test(..)) {
-            self.terminal = told.clone();
-        }
-        let chosen = std::env::var("KOHAKUTUI_PICTURES").ok();
-        let chosen = chosen.and_then(|name| match name.as_str() {
-            "blocks" => Some(None),
-            name => Pictures::parse(name).map(Some),
-        });
-        if let Some(pictures) = pictures.or(chosen.filter(|_| self.is_tty())) {
-            self.terminal.pictures = pictures;
-        }
-        if self.terminal.pictures.is_some() && self.terminal.cell.is_none() && self.is_tty() {
-            let size = terminal::window_size().ok();
-            self.terminal.cell = size
-                .filter(|s| s.width > 0 && s.height > 0 && s.columns > 0 && s.rows > 0)
-                .map(|s| (s.width / s.columns, s.height / s.rows));
-        }
-        picture::set_shown(self.picture_cell());
-        narrow::set_lines_are_wide(self.terminal.wide_lines);
-    }
-
-    /// What the terminal says it can do.
-    pub fn terminal(&self) -> &Terminal {
-        &self.terminal
-    }
-
-    /// What the user typed while the terminal was asked.
-    pub fn typed(&mut self) -> String {
-        std::mem::take(&mut self.typed)
-    }
-
-    /// Whether answers of the terminal may still come.
-    pub fn is_late(&self) -> bool {
-        self.late
-    }
-
     /// Has the terminal tell keys apart that are one key without it, on the screen it shows now:
     /// the main screen and the alternate one each keep that for themselves.
-    fn keys(&mut self, on: bool) -> io::Result<()> {
+    pub(super) fn keys(&mut self, on: bool) -> io::Result<()> {
         if !self.raw {
             return Ok(());
         }
@@ -350,6 +294,7 @@ impl Term {
                 self.out.write_all(b"\n")?;
             }
             self.vt -= over;
+            self.scrolled(over);
             moved = true;
         }
         if moved || h != self.vh || self.prev.is_none() {
@@ -367,6 +312,7 @@ impl Term {
         if self.vt > last {
             queue!(self.out, MoveTo(0, last))?;
             self.out.write_all(b"\n")?;
+            self.scrolled(1);
             self.vt = last;
         }
         queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))
@@ -428,6 +374,9 @@ impl Term {
         write!(self.out, "\x1b[?1049l")?;
         self.fullscreen = false;
         mark_fullscreen(false);
+        if std::mem::take(&mut self.main_lacks_keys) {
+            self.keys(true)?;
+        }
         self.vt = self.saved_vt.min(self.rows.saturating_sub(1));
         self.vh = 0;
         self.prev = None;
@@ -510,6 +459,7 @@ impl Term {
             write!(self.out, "\x1b[?1049l")?;
         } else {
             // the live rows go; the program starts on a clean line where they were
+            self.adrift = None;
             self.settle()?;
             queue!(self.out, MoveTo(0, self.vt), Clear(ClearType::FromCursorDown))?;
         }
@@ -537,13 +487,14 @@ impl Term {
             write!(self.out, "\x1b[?2004h\x1b[?1004h")?;
         }
         self.keys(true)?;
+        self.main_lacks_keys = false;
         if was_full {
             write!(self.out, "\x1b[?1049h")?;
             self.keys(true)?;
             queue!(self.out, MoveTo(0, 0), Clear(ClearType::All))?;
         } else if self.is_tty() {
             // the program may have written below the old viewport: start again at the cursor
-            if let Some((col, row)) = position() {
+            if let Some((col, row)) = answers::position() {
                 self.anchor(row, col)?;
             }
         }
@@ -597,16 +548,6 @@ impl Term {
             super::signals::uninstall();
         }
         Ok(())
-    }
-}
-
-/// Where the cursor is, (column, row). crossterm asks through stdout on Unix, which is only safe
-/// when that is the terminal.
-fn position() -> Option<(u16, u16)> {
-    if cfg!(windows) || io::stdout().is_terminal() {
-        crossterm::cursor::position().ok()
-    } else {
-        None
     }
 }
 

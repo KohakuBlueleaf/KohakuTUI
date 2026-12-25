@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from kohakutui.app.core import open_link
 from kohakutui.app.events import Event
+from kohakutui.app.terminal import said
 from kohakutui.ui.components import Cell, Text
 
 if TYPE_CHECKING:
@@ -250,5 +251,7 @@ class ControlMixin:
         screen), ``{"drag": (from_col, row, to_col)}`` (a fourth number is the row it
         ends on), ``{"middle": (col, row)}``,
         ``{"scroll": n}`` (wheel steps, positive is up; ``"at": (col, row)`` places the
-        pointer)."""
-        self._session.inject(list(events))
+        pointer), ``{"told": Terminal(...)}`` (answers that come after the start)."""
+        self._session.inject(
+            [{**ev, "told": said(ev["told"])} if "told" in ev else ev for ev in events]
+        )

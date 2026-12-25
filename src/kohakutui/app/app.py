@@ -1,7 +1,6 @@
 """``App``: one terminal UI session, assembled from one mixin per concern."""
 
 import os
-from dataclasses import fields
 
 from kohakutui import _rs
 from kohakutui.app.areas import AreasMixin
@@ -11,7 +10,7 @@ from kohakutui.app.control import ControlMixin
 from kohakutui.app.core import CoreMixin
 from kohakutui.app.dialogs import DialogsMixin
 from kohakutui.app.drawing import DrawingMixin
-from kohakutui.app.terminal import Terminal
+from kohakutui.app.terminal import Terminal, said
 from kohakutui.ui.components import Document
 from kohakutui.ui.node import Node
 
@@ -27,14 +26,6 @@ THEMES = (
     "solarized-light",
     "tokyo-night",
 )
-
-
-def _said(told: Terminal) -> dict[str, object]:
-    """``told`` as the engine takes it: what follows from the rest is left out."""
-    said = {f.name: getattr(told, f.name) for f in fields(told) if f.name != "light"}
-    if told.background is None and told.light:
-        said["background"] = "#ffffff"
-    return {name: value for name, value in said.items() if value is not None}
 
 
 class App(
@@ -104,7 +95,7 @@ class App(
             backlog=backlog,
             backlog_note=backlog_note,
             pictures=pictures,
-            terminal=_said(told) if told is not None else None,
+            terminal=said(told) if told is not None else None,
         )
         self._init_core_state(
             session, raise_on_interrupt=interrupt == "raise", open_links=open_links
@@ -129,8 +120,12 @@ class App(
 
     @property
     def terminal(self) -> Terminal | None:
-        """What the terminal says it can do; None before the start."""
+        """What the terminal says it can do; None before the start. A ``terminal`` event tells
+        that a slow one said more."""
         return self._terminal
+
+    def _learn_terminal(self) -> None:
+        self._terminal = Terminal(**self._session.terminal())
 
     def add_document(self) -> Node:
         """A further transcript (one per conversation): add cells to it like to
@@ -157,8 +152,8 @@ class App(
         """Takes the terminal, starts the engine and the pump, and applies the theme and the words."""
         started = self.running
         super().start()
-        if not started and self._terminal is None and self.running:
-            self._terminal = Terminal(**self._session.terminal())
+        if not started and self.running:
+            self._learn_terminal()
         if not started and self._theme:
             self.set_theme(self._theme)
         if not started and self._words_at_start is not None:

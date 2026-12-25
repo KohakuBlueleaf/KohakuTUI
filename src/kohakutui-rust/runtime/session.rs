@@ -1,7 +1,7 @@
 //! `Session`: the handle that starts the engine thread, sends it ops and reads its events.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,10 @@ pub struct Session {
     /// Set once the engine thread has ended; a poll then never blocks.
     done: AtomicBool,
     screen: Option<TestScreen>,
-    terminal: Terminal,
+    /// Written by the engine, also when answers come late.
+    terminal: Arc<Mutex<Terminal>>,
+    /// Whether answers were still missing at the start.
+    asking: bool,
 }
 
 impl Session {
@@ -34,12 +37,14 @@ impl Session {
             _ => None,
         };
         let wake = out_tx.clone();
+        let terminal = Arc::new(Mutex::new(Terminal::default()));
+        let said = terminal.clone();
 
         let join = thread::Builder::new()
             .name("kohakutui-engine".into())
-            .spawn(move || engine::run(cfg, in_rx, out_tx, opened_tx))?;
+            .spawn(move || engine::run(cfg, in_rx, out_tx, opened_tx, said))?;
         match opened_rx.recv() {
-            Ok(Ok(terminal)) => Ok(Session {
+            Ok(Ok(asking)) => Ok(Session {
                 tx,
                 rx,
                 wake,
@@ -47,6 +52,7 @@ impl Session {
                 done: AtomicBool::new(false),
                 screen,
                 terminal,
+                asking,
             }),
             Ok(Err(msg)) => {
                 let _ = join.join();
@@ -116,9 +122,17 @@ impl Session {
             .is_some_and(|h| !h.is_finished())
     }
 
-    /// What the terminal says it can do.
-    pub fn terminal(&self) -> &Terminal {
-        &self.terminal
+    /// What the terminal says it can do; an `Event::Terminal` tells of more.
+    pub fn terminal(&self) -> Terminal {
+        self.terminal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Whether answers of the terminal were missing when the session started.
+    pub fn began_asking(&self) -> bool {
+        self.asking
     }
 
     /// The emulated screen of a test session.

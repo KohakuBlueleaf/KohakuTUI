@@ -142,6 +142,8 @@ class CoreMixin:
                         _thread.interrupt_main()
                     case "link" if self._open_links:
                         open_link(ev.data.get("url", ""))
+                    case "terminal":
+                        self._learn_terminal()
                     case "area":
                         self._name_area(ev)
                     case "stopped":

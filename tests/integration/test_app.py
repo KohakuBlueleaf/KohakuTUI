@@ -4,6 +4,7 @@ Each method is one complete workflow, driven through the public API and read bac
 emulated terminal.
 """
 
+import re
 import sys
 import time
 import zlib
@@ -580,6 +581,47 @@ class TestApp:
         assert any("▀" * 10 in line for line in blocks)
         assert blocks.index("  red") == real.index("  red")
         assert shown(theme="auto", told=light, pictures="blocks")[2] == blocks
+
+    @pytest.mark.parametrize("mode", ["fullscreen", "inline"])
+    def test_a_slow_terminal_shows_what_a_fast_one_does_once_it_answered(
+        self, tmp_path, mode
+    ):
+        (tmp_path / "red.png").write_bytes(png(80, 40))
+        light = Terminal(
+            background="#fafafa", pictures="sixel", cell=(10, 20), wide_lines=True
+        )
+
+        def shown(**options) -> tuple[App, list[str]]:
+            app = App(
+                backend="test", size=(40, 16), mode=mode, theme="auto", **options
+            ).start()
+            said = []
+            app.on("terminal")(lambda ev: said.append(app.terminal))
+            app.bottom.add(Composer(boxed=True)).focus()
+            source = tmp_path / "red.png"
+            app.live.add(Image.from_file(source, width=10, alt="red", caption=True))
+            app.sync()
+            return app, said
+
+        def look(app: App) -> list:
+            # the cells of a picture carry its number, and every picture has its own
+            mark = re.compile("\U0010eeee[\u0300-\u036f\u0483-\u0487]+")
+            rows = app.screen_cells()
+            return [[(mark.sub("P", run[0]), *run[1:]) for run in r] for r in rows]
+
+        fast, _ = shown(told=light)
+        slow, said = shown()
+        assert slow.terminal == Terminal()
+        assert look(slow) != look(fast), "drawn before it answered"
+        slow.inject({"told": light}, {"text": "hi"})
+        fast.inject({"text": "hi"})
+        until(slow, lambda: said)
+        fast.sync()
+        assert said == [fast.terminal] and slow.terminal == fast.terminal
+        assert look(slow) == look(fast)
+        assert any("P" * 10 in run[0] for row in look(slow) for run in row)
+        slow.stop()
+        fast.stop()
 
     def test_screen_cells_carry_the_look_of_every_run(self, app: App):
         app.transcript.add(Cell(role="error", children=[Text("broken")])).seal()

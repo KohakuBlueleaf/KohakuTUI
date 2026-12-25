@@ -4,7 +4,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::text::Line;
 
-use super::{Backend, History, Term, TestScreen};
+use super::{Answers, Backend, History, Term, Terminal, TestScreen};
 
 /// A terminal of `cols`×`rows` with the cursor at `start_row`, using `history`.
 fn term(cols: u16, rows: u16, start_row: u16, history: History) -> (Term, TestScreen) {
@@ -67,6 +67,68 @@ fn region_history_lands_in_scrollback_once_and_in_order() {
     assert_history_then_viewport(&all, &screen, 0);
     let visible = screen.screen();
     assert_eq!(visible[6..], ["› typing", "footer"], "viewport pinned to the bottom");
+}
+
+/// A terminal that is slow to say where its cursor is: the app begins at the bottom, and no empty
+/// rows are left above it once that is known.
+#[test]
+fn the_app_moves_up_to_where_the_cursor_was_when_that_is_heard_late() {
+    let cases = [
+        // rows of the shell, lines written before the answer, column of the cursor
+        (0, 0, 0),
+        (3, 0, 0),
+        (3, 1, 0),
+        (3, 4, 0),
+        (3, 9, 0),
+        (7, 3, 0),
+        (3, 2, 5),
+    ];
+    for (shell, lines, col) in cases {
+        for history in [History::Region, History::Reprint] {
+            let what = format!("{shell} rows, {lines} lines, column {col}, {history:?}");
+            let (mut t, screen) = term(30, 8, shell, history);
+            t.unplaced();
+            frame(&mut t, &["› typing", "footer"]);
+            let first: Vec<_> = (0..lines).map(|i| format!("history {i}")).collect();
+            insert(&mut t, &first);
+            frame(&mut t, &["› typing", "footer"]);
+
+            let terminal = Terminal::default();
+            t.answered(Answers { terminal, cursor: Some((col, shell)) }, false)
+                .unwrap();
+            frame(&mut t, &["› typing", "footer"]);
+            insert(&mut t, &["history last".to_owned()]);
+            frame(&mut t, &["› typing", "footer"]);
+
+            let mut expected = vec!["shell".to_owned(); shell.into()];
+            expected.extend((col > 0).then(String::new));
+            // empty rows that left the screen before the answer stay in the scrollback
+            let row = shell + u16::from(col > 0);
+            let gone = (1 + lines as u16).saturating_sub(row).min(7 - row);
+            expected.extend(vec![String::new(); gone.into()]);
+            expected.extend(first);
+            expected.extend(["history last", "› typing", "footer"].map(str::to_owned));
+            let shown = screen.history();
+            assert_eq!(shown, expected, "{what}");
+        }
+    }
+}
+
+/// In full screen nothing is moved, and the main screen goes on below the shell.
+#[test]
+fn full_screen_opened_before_the_cursor_is_known_is_left_below_the_shell() {
+    let (mut t, screen) = term(30, 8, 3, History::Region);
+    t.unplaced();
+    t.enter_fullscreen().unwrap();
+    frame(&mut t, &["page"]);
+    let terminal = Terminal::default();
+    t.answered(Answers { terminal, cursor: Some((0, 3)) }, false)
+        .unwrap();
+    assert_eq!(screen.screen()[0], "page");
+    t.leave_fullscreen().unwrap();
+    insert(&mut t, &["written".to_owned()]);
+    t.close().unwrap();
+    assert_eq!(screen.screen()[..4], ["shell", "shell", "shell", "written"]);
 }
 
 #[test]
@@ -371,7 +433,7 @@ impl Painted {
 /// frame that changes nothing of it paints nothing.
 #[test]
 fn a_painted_picture_is_where_its_marks_are_and_nowhere_else() {
-    use super::{Pictures, Terminal};
+    use super::Pictures;
     use crate::picture::{at, Picture};
 
     // three colours a row, none twice in the picture, so that a strip has no runs
@@ -439,7 +501,6 @@ fn a_painted_picture_is_where_its_marks_are_and_nowhere_else() {
 /// A terminal that draws lines two columns wide moves everything behind them.
 #[test]
 fn where_lines_are_wide_everything_stays_in_its_column() {
-    use super::Terminal;
     use crate::text::narrow;
     let (mut t, screen) = term(30, 4, 0, History::Region);
     t.told(&Terminal { wide_lines: true, ..Terminal::default() }, None);

@@ -4,6 +4,7 @@
 //! Ops arrive on a channel and are applied in order; frames are coalesced to `max_fps`; events go
 //! out on one queue. No engine thread ever touches Python.
 
+mod bytes;
 mod engine;
 mod input;
 mod late;
@@ -24,7 +25,7 @@ use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use thiserror::Error;
 
 use crate::proto::{Event, Mode, Value};
-use crate::term::{Backend, Pictures, TermError, Terminal};
+use crate::term::{Answers, Backend, Pictures, TermError, Terminal};
 use crate::widgets::Input;
 
 pub use session::Session;
@@ -61,8 +62,8 @@ pub struct Config {
     pub backlog_note: String,
     /// How pictures are shown, whatever the terminal says (`Some(None)`: with blocks).
     pub pictures: Option<Option<Pictures>>,
-    /// What the emulated terminal of a test says it can do.
-    pub told: Terminal,
+    /// What the emulated terminal of a test says it can do (None: nothing yet).
+    pub told: Option<Terminal>,
 }
 
 impl Default for Config {
@@ -78,7 +79,7 @@ impl Default for Config {
             backlog: None,
             backlog_note: "⋯ {n} earlier entries are not shown here".into(),
             pictures: None,
-            told: Terminal::default(),
+            told: None,
         }
     }
 }
@@ -103,6 +104,8 @@ pub enum InputEv {
         col: u16,
         row: u16,
     },
+    /// What the terminal answered after the app was shown.
+    Answers(Box<Answers>),
 }
 
 /// Messages to the engine thread.

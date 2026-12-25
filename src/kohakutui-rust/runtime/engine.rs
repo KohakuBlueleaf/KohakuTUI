@@ -2,7 +2,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{never, select, unbounded, Receiver, Sender};
@@ -14,7 +14,7 @@ use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
 use crate::model::{Model, OVERLAYS, TRANSCRIPT};
 use crate::proto::value::get;
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
-use crate::term::{install_panic_hook, Clipboard, Keyboard, Term, Terminal};
+use crate::term::{install_panic_hook, Answers, Backend, Clipboard, Keyboard, Term, Terminal};
 use crate::text::clip;
 use crate::text::words::fill;
 use crate::view::{self, Backlog, Chord, Command, Layouts, Outcome, Own, Toast, ViewState};
@@ -24,6 +24,9 @@ use crate::widgets::{Ctx, Input};
 const TICK: Duration = Duration::from_millis(80);
 /// How often a drag held at an edge scrolls the text under it.
 const EDGE: Duration = Duration::from_millis(50);
+/// How long after it was asked a terminal is still waited for before another program gets it: its
+/// answers would be typed there.
+const ANSWER_GRACE: Duration = Duration::from_millis(500);
 /// How long the end of the app waits for a copy still going on.
 const COPY_GRACE: Duration = Duration::from_secs(6);
 /// Presses this close together count as one ctrl+c sequence.
@@ -36,7 +39,8 @@ pub(crate) fn run(
     cfg: Config,
     rx: Receiver<Inbound>,
     tx: Sender<Outbound>,
-    opened: Sender<Result<Terminal, String>>,
+    opened: Sender<Result<bool, String>>,
+    terminal: Arc<Mutex<Terminal>>,
 ) {
     let mut term = match Term::open(&cfg.backend) {
         Ok(t) => t,
@@ -46,24 +50,28 @@ pub(crate) fn run(
         }
     };
     install_panic_hook();
-    term.told(&cfg.told, cfg.pictures);
+    term.told(&cfg.told.clone().unwrap_or_default(), cfg.pictures);
+    let silent = matches!(cfg.backend, Backend::Test(_)) && cfg.told.is_none();
 
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
     let (input_rx, input_thread) = if term.is_tty() {
-        input::spawn(term.typed(), term.is_late(), stop.clone(), paused.clone())
+        input::spawn(term.round(), term.size(), stop.clone(), paused.clone())
     } else {
         (never(), None)
     };
 
-    let _ = opened.send(Ok(term.terminal().clone()));
+    *terminal.lock().unwrap_or_else(|e| e.into_inner()) = term.terminal().clone();
+    let _ = opened.send(Ok(silent || term.asking().is_some()));
     let mut eng = Engine::new(cfg, term, tx.clone());
     eng.paused = paused;
+    eng.terminal = terminal;
+    eng.input_rx = input_rx;
 
     // a panic still restores the terminal (Term's Drop) and still ends with Stopped
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         eng.start();
-        eng.run(&rx, input_rx);
+        eng.run(&rx);
         eng.shutdown();
     }));
     drop(eng);
@@ -90,6 +98,11 @@ struct Copied {
 struct Engine {
     cfg: Config,
     term: Term,
+    /// What the session is told of the terminal.
+    terminal: Arc<Mutex<Terminal>>,
+    input_rx: Receiver<InputEv>,
+    /// The theme that follows the background of the terminal, while it is that one.
+    follows: Option<Op>,
     model: Model,
     vs: ViewState,
     tx: Sender<Outbound>,
@@ -140,6 +153,9 @@ impl Engine {
             frame: Duration::from_secs(1) / fps,
             cfg,
             term,
+            terminal: Arc::default(),
+            input_rx: never(),
+            follows: None,
             model: Model::new(),
             notes: Vec::new(),
             catching_up: false,
@@ -221,11 +237,11 @@ impl Engine {
         self.emit(Event::Ready { cols, rows, tty: !self.term.is_plain() });
     }
 
-    fn run(&mut self, rx: &Receiver<Inbound>, mut input_rx: Receiver<InputEv>) {
+    fn run(&mut self, rx: &Receiver<Inbound>) {
         loop {
             let wait = self.wait_time();
             let mut running = true;
-            let copied_rx = self.copied_rx.clone();
+            let (copied_rx, input_rx) = (self.copied_rx.clone(), self.input_rx.clone());
             select! {
                 recv(copied_rx) -> done => if let Ok(done) = done {
                     self.copied(done);
@@ -236,7 +252,7 @@ impl Engine {
                 },
                 recv(input_rx) -> ev => match ev {
                     Ok(ev) => self.input(ev),
-                    Err(_) => input_rx = never(),
+                    Err(_) => self.input_rx = never(),
                 },
                 default(wait) => {}
             }
@@ -400,6 +416,7 @@ impl Engine {
                 self.after(outcome.unwrap_or(Outcome::Nothing));
             }
             Op::Suspend if self.suspended.is_none() => {
+                self.hear_out();
                 self.paused.store(true, Ordering::SeqCst);
                 match self.term.suspend() {
                     Ok(was_full) => self.suspended = Some(was_full),
@@ -448,6 +465,12 @@ impl Engine {
                 self.copy(text, false);
             }
             Op::SetTheme { scheme, overrides, truecolor } => {
+                let (again, by) = (scheme.clone(), overrides.clone());
+                self.follows = (scheme == "auto").then_some(Op::SetTheme {
+                    scheme: again,
+                    overrides: by,
+                    truecolor,
+                });
                 let scheme = match scheme.as_str() {
                     "auto" if self.term.terminal().light() => "kohaku-light".to_owned(),
                     "auto" => "kohaku-dark".to_owned(),
@@ -537,7 +560,7 @@ impl Engine {
     fn input(&mut self, ev: InputEv) {
         let input = match ev {
             InputEv::Resize(cols, rows) => {
-                if let crate::term::Backend::Test(screen) = &self.cfg.backend {
+                if let Backend::Test(screen) = &self.cfg.backend {
                     screen.set_size(cols, rows);
                 }
                 if let Err(e) = self.term.resize(cols, rows) {
@@ -549,6 +572,10 @@ impl Engine {
             }
             InputEv::Focus(gained) => {
                 self.emit(Event::Focus { gained });
+                return;
+            }
+            InputEv::Answers(said) => {
+                self.answered(*said);
                 return;
             }
             InputEv::Typed { code, mods, .. } => Input::Key { code, mods, pasted: false },
@@ -573,6 +600,39 @@ impl Engine {
         // the keys that can follow are shown
         self.dirty |= self.vs.commands.waiting();
         self.after(outcome);
+    }
+
+    /// Takes what the terminal answered after the app was shown, and shows it by that.
+    fn answered(&mut self, said: Answers) {
+        let was_light = self.term.terminal().light();
+        match self.term.answered(said, self.suspended.is_some()) {
+            Ok(true) => self.vs.restyle(),
+            Ok(false) => {}
+            Err(e) => self.report(None, e),
+        }
+        let terminal = self.term.terminal().clone();
+        let light = terminal.light();
+        *self.terminal.lock().unwrap_or_else(|e| e.into_inner()) = terminal;
+        if let Some(theme) = self.follows.clone().filter(|_| light != was_light) {
+            self.op(theme);
+        }
+        self.dirty = true;
+        self.emit(Event::Terminal);
+    }
+
+    /// Waits for the answers of a terminal that was asked just now: they would come as keys to
+    /// whoever has it next.
+    fn hear_out(&mut self) {
+        while let Some(begun) = self.term.asking() {
+            let input_rx = self.input_rx.clone();
+            match input_rx.recv_deadline(begun + ANSWER_GRACE) {
+                Ok(InputEv::Answers(said)) => self.answered(*said),
+                // what was typed before the end is the app's
+                Ok(ev) if self.suspended.is_none() => self.input(ev),
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
     }
 
     /// Does what a key or a command asks of the engine.
@@ -642,6 +702,7 @@ impl Engine {
         if self.suspended.is_some() || !self.term.is_tty() {
             return;
         }
+        self.hear_out();
         self.paused.store(true, Ordering::SeqCst);
         let resumed = self.term.suspend().and_then(|was_full| {
             stop_job();
@@ -841,6 +902,7 @@ impl Engine {
 
     /// Writes the remaining transcript lines to scrollback and restores the terminal.
     fn shutdown(&mut self) {
+        self.hear_out();
         let ctx = Ctx::new(Instant::now(), self.epoch);
         let (cols, _) = self.term.size();
         let _ = self.term.leave_fullscreen();

@@ -5,6 +5,7 @@
 //! terminal device itself (`/dev/tty`, `CONOUT$`), never to fd 1, so redirected or captured
 //! stdout cannot touch the UI.
 
+mod answers;
 mod ask;
 mod base64;
 mod clipboard;
@@ -19,10 +20,13 @@ mod signals;
 #[cfg(test)]
 mod tests;
 
+use std::time::Instant;
+
 use ratatui::buffer::Buffer;
 use thiserror::Error;
 
-pub use ask::{Keyboard, Pictures, Terminal};
+pub use answers::Answers;
+pub use ask::{Keyboard, Pictures, Round, Terminal, Tty};
 pub use clipboard::Clipboard;
 pub use guard::{install_panic_hook, reset_terminal};
 pub use out::{Out, TestScreen};
@@ -96,10 +100,17 @@ pub struct Term {
     terminal: Terminal,
     /// The pictures it has, if it keeps them.
     sent: pictures::Sent,
-    /// What was typed while it was asked.
-    typed: String,
-    /// It has not answered: what comes later is no key.
-    late: bool,
+    /// How pictures are shown, whatever it says.
+    chosen: Option<Option<Pictures>>,
+    /// The questions it was asked at the start.
+    round: Option<Round<Tty>>,
+    /// When that began, until its end is heard.
+    asking: Option<Instant>,
+    /// Drawn from the bottom on, since nobody knew where the cursor was: the row the first line
+    /// is on now, above the screen where it is negative.
+    adrift: Option<i32>,
+    /// The main screen was not asked for keys that are told apart, as full screen was on.
+    main_lacks_keys: bool,
 }
 
 /// The terminal cannot be used.

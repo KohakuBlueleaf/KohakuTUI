@@ -19,9 +19,30 @@ print(app.terminal)
 | `wide_lines` | line characters take two columns, as with some East Asian settings | lines, dots and arrows are written with characters one column wide |
 | `name` | what the terminal calls itself | |
 
-A question that is not answered means "no": the app starts after one second at most, with half
-blocks and the dark theme. An answer that comes later than that does not reach the input. Nothing is
-asked where `TERM` is empty, `dumb` or `linux`.
+A question that is not answered means "no": half blocks, the dark theme, enter for shift+enter.
+Where `TERM` is `linux` only the place of the cursor is asked, and nothing where it is empty or
+`dumb`.
+
+## What the start waits for
+
+The first frame waits for the answers, but 100 ms at most: a terminal on the same computer has
+answered within a few. Behind a slow line the app is drawn with what is known, and once the answers
+are there the theme, the pictures, the characters of lines and the keys follow them. They are waited
+for two seconds; what comes later does not reach the input.
+
+A `terminal` event tells an app that `app.terminal` has changed after the start:
+
+```python
+@app.on("terminal")
+def known(ev):
+    app.notify(f"this is {app.terminal.name or 'a terminal without a name'}")
+```
+
+- Inline, lines that are in the scrollback already keep the colours they were written with.
+- Inline, an app that does not know the place of the cursor begins at the bottom of the screen, and
+  moves up to it once that is known. Empty rows that left the screen before stay in the scrollback.
+- An app that ends within half a second of its start waits that long for the answers, so that they
+  are not typed into the shell.
 
 ## What is known of which terminal
 
@@ -51,7 +72,7 @@ set -s extended-keys-format csi-u
 | ------- | ------ |
 | `App(pictures="blocks")` | half blocks everywhere; `"kitty"`, `"iterm2"` and `"sixel"` ask for one way |
 | `KOHAKUTUI_PICTURES` | the same by the user, for an app that leaves `pictures` at `"auto"` |
-| `KOHAKUTUI_ASK=never` | the terminal is asked nothing |
+| `KOHAKUTUI_ASK=never` | the terminal is asked for nothing but the place of the cursor |
 
 ## In tests
 
@@ -64,3 +85,5 @@ app = ktui.App(
     told=ktui.Terminal(background="#ffffff", pictures="sixel", cell=(10, 20)),
 )
 ```
+
+`app.inject({"told": ktui.Terminal(...)})` is a terminal that answers after the start.

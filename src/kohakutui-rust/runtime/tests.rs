@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 
+use super::bytes::Bytes;
 use super::late::Late;
 use super::meta::Meta;
 use super::pasting::{Injected, Reader, Source};
@@ -588,6 +589,94 @@ fn an_arrow_with_an_esc_in_front_is_one_with_alt() {
     slow[1] =
         InputEv::Typed { code: KeyCode::Char('['), mods: none, gap: Duration::from_millis(80) };
     assert_eq!(read(slow)[0], (KeyCode::Esc, none));
+}
+
+/// While a slow terminal answers, the engine reads the keys itself: they are what crossterm makes
+/// of them.
+#[test]
+fn keys_that_come_among_the_answers_are_the_keys_that_were_pressed() {
+    let (none, shift, alt, ctrl) = (
+        KeyModifiers::NONE,
+        KeyModifiers::SHIFT,
+        KeyModifiers::ALT,
+        KeyModifiers::CONTROL,
+    );
+    let cases = [
+        (
+            "aB珠é",
+            vec![
+                (KeyCode::Char('a'), none),
+                (KeyCode::Char('B'), shift),
+                (KeyCode::Char('珠'), none),
+                (KeyCode::Char('é'), none),
+            ],
+        ),
+        (
+            "\r\t\x7f\x03\x00\x1b",
+            vec![
+                (KeyCode::Enter, none),
+                (KeyCode::Tab, none),
+                (KeyCode::Backspace, none),
+                (KeyCode::Char('c'), ctrl),
+                (KeyCode::Char(' '), ctrl),
+                (KeyCode::Esc, none),
+            ],
+        ),
+        (
+            "\x1b\r\x1b珠\x1b[A\x1bOB\x1b[1;5C\x1b[Z",
+            vec![
+                (KeyCode::Enter, alt),
+                (KeyCode::Char('珠'), alt),
+                (KeyCode::Up, none),
+                (KeyCode::Down, none),
+                (KeyCode::Right, ctrl),
+                (KeyCode::BackTab, shift),
+            ],
+        ),
+        (
+            "\x1b[3~\x1b[5;3~\x1bOP\x1b[15~\x1b[24~\x1b[<0;3;4M\x1b[?6q",
+            vec![
+                (KeyCode::Delete, none),
+                (KeyCode::PageUp, alt),
+                (KeyCode::F(1), none),
+                (KeyCode::F(5), none),
+                (KeyCode::F(12), none),
+            ],
+        ),
+    ];
+    for (sent, expected) in cases {
+        let mut keys = Default::default();
+        Bytes::default().read(sent.as_bytes(), &mut keys);
+        let came: Vec<_> = keys
+            .into_iter()
+            .map(|ev| match ev {
+                InputEv::Input(Input::Key { code, mods, .. }) => (code, mods),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(came, expected, "{sent:?}");
+    }
+
+    // a paste and a character that come in two pieces
+    let (mut bytes, mut keys) = (Bytes::default(), Default::default());
+    let sent = "\x1b[I\x1b[200~one\ntwo\x1b[201~珠".as_bytes();
+    for piece in [
+        &sent[..9],
+        &sent[9..14],
+        &sent[14..sent.len() - 1],
+        &sent[sent.len() - 1..],
+    ] {
+        bytes.read(piece, &mut keys);
+    }
+    let came: Vec<_> = keys.into_iter().collect();
+    assert!(
+        matches!(&came[..], [
+            InputEv::Focus(true),
+            InputEv::Input(Input::Paste(text)),
+            InputEv::Input(Input::Key { code: KeyCode::Char('珠'), .. }),
+        ] if text == "one\ntwo"),
+        "{came:?}"
+    );
 }
 
 /// Answers that come after the start would stand in the input box as text.

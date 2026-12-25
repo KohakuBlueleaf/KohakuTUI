@@ -163,6 +163,7 @@ impl Event {
             Event::Focus { gained } => {
                 map(vec![("ev", "focus".into()), ("gained", (*gained).into())])
             }
+            Event::Terminal => map(vec![("ev", "terminal".into())]),
             Event::Keys { id } => map(vec![
                 ("ev", "keys".into()),
                 ("id", id.map_or(Value::Nil, Value::from)),
