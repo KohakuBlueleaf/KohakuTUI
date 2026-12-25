@@ -35,16 +35,30 @@ impl Command {
         let written: Vec<&str> = list("keys").filter_map(Value::as_str).collect();
         let keys = written.iter().map(|k| sequence(k));
         let keys: Result<Vec<_>, _> = keys.collect();
-        let when = When::parse(str_of(row, "when").unwrap_or_default());
+        let when = |text: &str| When::parse(text).map_err(|e| invalid("when", e));
+        // a word, or [[condition, word], …]
+        let hint = match str_of(row, "hint") {
+            Some(word) => vec![(When::Always, word.to_owned())],
+            None => list("hint")
+                .filter_map(|pair| {
+                    let [on, word] = pair.as_array()?.as_slice() else {
+                        return None;
+                    };
+                    Some((on.as_str()?, word.as_str()?))
+                })
+                .map(|(on, word)| Ok((when(on)?, word.to_owned())))
+                .collect::<Result<_, ProtoError>>()?,
+        };
+        let label = str_of(row, "label").or(written.first().copied());
         Ok(Command {
             name: name.to_owned(),
             keys: keys.map_err(|e| invalid("keys", e))?,
-            shown: written.first().copied().unwrap_or_default().to_owned(),
+            shown: label.unwrap_or_default().to_owned(),
             places: list("where")
                 .filter_map(Value::as_u64)
                 .collect::<Vec<NodeId>>(),
-            when: when.map_err(|e| invalid("when", e))?,
-            hint: str_of(row, "hint").map(str::to_owned),
+            when: when(str_of(row, "when").unwrap_or_default())?,
+            hint,
             changed: bool_of(row, "changed").unwrap_or(false),
         })
     }

@@ -341,7 +341,13 @@ One status line: `left` and `right` text.
 ### `Hints`
 
 One line of the keys that work now, each with its word, from the table of
-[commands](commands.md); as many as fit, whole. `right=True` puts them at the right end.
+[commands](commands.md); as many as fit, whole.
+
+| Prop | Meaning |
+| ---- | ------- |
+| `right` | the names of the commands that stand at the right end, which has a third of the line and up to half where there is room; `True`: all of them |
+| `keep` | the names of those that go last when there is too little room |
+| `look` | `"plain"` writes the keys as their words, not bold |
 
 ## Full-screen chrome
 
@@ -377,17 +383,20 @@ while the strip has the keys.
 
 ### `Tree`
 
-An outline: `items` as `[{"label", "value", "detail", "icon", "tone", "open", "children"}]`.
+An outline: `items` as `[{"label", "value", "detail", "note", "icon", "tone", "open", "children"}]`.
 ↑↓ move, → opens, ← closes or steps out, enter or a click selects (`select` with the value),
 a click on ▸ toggles. `children: True` (no list) can open and sends `change` with
 `{"expand": value}` so the app can fill it in. `height` keeps that many rows; `selected`
-moves the cursor to a value. When `items` change, the cursor stays on its item.
+moves the cursor to a value. When `items` change, the cursor stays on its item. `detail` follows
+the label, `note` stands at the right end of the row. `node.reveal()` scrolls to the row the cursor
+is on.
 
 | Prop | Meaning |
 | ---- | ------- |
 | `report_cursor` | `change` with `{"cursor": value}` when the user moves to another item, at most once per frame, so a detail beside the tree can follow |
 | `keys` | `{"s": "stop"}`: pressing the character sends `change` with `{"key": "stop", "value": value}` |
 | `detail_align` | `"right"` puts the details at the right edge; a label without room for it is cut |
+| `label_min` | rows are cut to their width with "…": the detail first, then the note; this many cells of a label stay (10 when an item has a note) |
 | `cursor_mark` | a glyph (`"›"`) before the item the cursor is on, also while the tree does not have the keys |
 | `icon_tone` (on an item) | colours the icon alone; `tone` colours icon and label |
 

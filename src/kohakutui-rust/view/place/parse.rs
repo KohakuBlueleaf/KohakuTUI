@@ -35,7 +35,9 @@ fn item(v: &Value) -> Result<Item, ProtoError> {
     let shape = if let Some(id) = get(v, "area").and_then(Value::as_u64) {
         let title = str_of(v, "title").map(str::to_owned);
         let gap = get(v, "gap").and_then(cells).unwrap_or(0);
-        Shape::Area(Leaf { id, title, follow: bool_of(v, "follow"), gap: gap.into() })
+        let aside = bool_of(v, "aside").unwrap_or(false);
+        let follow = bool_of(v, "follow");
+        Shape::Area(Leaf { id, title, follow, gap: gap.into(), aside })
     } else if let Some(list) = kids("row") {
         Shape::Row(list?, divider(v)?)
     } else if let Some(list) = kids("column") {

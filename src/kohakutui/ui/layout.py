@@ -100,7 +100,8 @@ class Area(Part):
 
     ``title`` stands in the line above it, or on its first row. ``follow`` keeps it at its end
     while content is added; left out, a conversation does so and nothing else. ``gap`` is how
-    many blank rows are between its children.
+    many blank rows are between its children. ``aside`` is for one that stands beside what is
+    read, such as a list: pgup, find and the like go to that, also while this one has the keys.
     """
 
     def __init__(
@@ -110,6 +111,7 @@ class Area(Part):
         title: str | None = None,
         follow: bool | None = None,
         gap: int = 0,
+        aside: bool = False,
         **size: Any,
     ):
         super().__init__(**size)
@@ -119,6 +121,7 @@ class Area(Part):
         self.title = title
         self.follow = follow
         self.gap = gap
+        self.aside = aside
 
     def __repr__(self) -> str:
         return f"Area({self.name!r})"
@@ -131,6 +134,8 @@ class Area(Part):
             out["follow"] = self.follow
         if self.gap:
             out["gap"] = self.gap
+        if self.aside:
+            out["aside"] = True
         return out
 
     def names(self) -> list[str]:

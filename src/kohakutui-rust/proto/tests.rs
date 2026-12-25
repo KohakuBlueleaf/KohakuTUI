@@ -37,6 +37,8 @@ fn all_ops() -> Vec<Op> {
         Op::ShowDoc { id: 40, note: None, top: false, area: None },
         Op::ShowDoc { id: 40, note: None, top: false, area: Some(9) },
         Op::Scroll { top: true, area: Some(9) },
+        Op::Fold { area: 9, closed: false },
+        Op::Reveal { id: 7 },
         Op::Layout { layouts: Value::Nil },
         Op::Commands { rows: Value::Array(vec![]) },
         Op::Flags { flags: vec![("busy".into(), true)] },

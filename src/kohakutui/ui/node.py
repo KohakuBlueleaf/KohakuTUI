@@ -89,3 +89,8 @@ class Node:
     def focus(self) -> None:
         """Sends keys to this node (it must be an input)."""
         self.app.send([{"op": "focus", "id": self.id}])
+
+    def reveal(self) -> None:
+        """Scrolls it into view in full screen, and of a list the row its cursor is on; what has
+        the keys keeps them."""
+        self.app.send([{"op": "reveal", "id": self.id}])

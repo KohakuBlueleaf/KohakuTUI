@@ -140,3 +140,16 @@ def test_a_wrong_tree_names_the_key_and_draws_nothing():
         app.live.draw(None or [])
         app.sync()
         assert not any(line.strip() for line in app.screen())
+
+
+def test_the_node_with_a_key_is_found_as_long_as_it_is_there():
+    with headless() as app:
+        fields = [
+            Field(key=n, label=n, control="text", value="") for n in ("one", "two")
+        ]
+        app.live.draw(Stack(children=fields))
+        app.node("two").focus()
+        app.inject({"text": "typed"})
+        until(app, lambda: any("two" in r and "typed" in r for r in app.screen()))
+        app.live.draw(Stack(children=fields[:1]))
+        assert app.node("two") is None and app.node("one") is not None

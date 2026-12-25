@@ -35,11 +35,9 @@ fn runs(name: &str) -> Press {
     Press::Runs(name.to_owned())
 }
 
-fn names(hints: Vec<(String, String)>) -> Vec<String> {
-    hints
-        .into_iter()
-        .map(|(key, word)| format!("{key} {word}"))
-        .collect()
+fn names(hints: Vec<Hint>) -> Vec<String> {
+    let said = |h: Hint| format!("{} {}", h.key, h.word);
+    hints.into_iter().map(said).collect()
 }
 
 #[test]

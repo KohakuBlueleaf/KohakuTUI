@@ -168,3 +168,69 @@ def test_a_layout_that_cannot_be_is_an_error(app: App):
         Row()
     with pytest.raises(ValueError, match="app.panels"):
         app.area("panels")
+
+
+def test_an_area_is_folded_from_code_and_says_the_size_it_would_have(app: App):
+    told = {}
+    app.on("area")(lambda ev: told.update({ev.name: ev.data}))
+    app.area("side").add(Text("beside"))
+    app.area("main").add(Text("middle"))
+    app.layout = Row(Area("side", width=20, min=10, folds=True), Area("main"))
+    until(app, lambda: told.get("side", {}).get("width") == 20)
+    app.area("side").fold()
+    until(app, lambda: told["side"]["folded"])
+    assert column(app, "beside") == -1 and not told["side"]["by_user"]
+    app.area("main").fold()
+    app.sync()
+    assert column(app, "middle") != -1, "one that does not fold stays"
+    app.area("side").fold(False)
+    until(app, lambda: column(app, "beside") != -1)
+    # as a layout takes it, to be given to the next one
+    app.inject({"drag": (20, 5, 40)})
+    until(app, lambda: told["side"]["by_user"])
+    width = told["side"]["width"]
+    middle = column(app, "middle")
+    app.layout = Row(Area("side", width=width, folds=True), Area("main"))
+    app.sync()
+    assert column(app, "middle") == middle and width > 20
+
+
+def test_what_is_read_is_scrolled_while_a_list_beside_it_has_the_keys(app: App):
+    rows = [{"label": f"row {n}", "value": str(n)} for n in range(60)]
+    tree = app.area("list").add(Tree(items=rows))
+    for n in range(200):
+        app.area("text").add(Text(f"line {n}"))
+    app.layout = Row(Area("list", width=20, aside=True), Area("text"))
+    app.area("list").focus()
+    until(app, lambda: column(app, "line 0") != -1)
+    app.inject({"key": "ctrl+end"})
+    until(app, lambda: column(app, "line 199") != -1)
+    assert column(app, "row 0") != -1, "the list stays"
+
+    # a row is brought into view, the keys stay where they are
+    tree.update(selected="50")
+    tree.reveal()
+    until(app, lambda: column(app, "row 50") != -1)
+    app.inject({"key": "ctrl+home"})
+    until(app, lambda: column(app, "line 0") != -1)
+
+
+def test_the_line_beside_several_areas_has_their_layer(app: App):
+    for name in ("above", "list", "text"):
+        app.area(name).add(Text(name))
+    app.area("above").update(background="#102030")
+    app.area("list").update(background="#102030")
+    inside = Column(Area("above", height=2), Area("list"), divider=None, width=20)
+    app.layout = Row(inside, Area("text"))
+    until(app, lambda: column(app, "text") != -1)
+
+    def behind(x: int) -> set:
+        found = set()
+        for row in app.screen_cells():
+            cells = [bg for text, _, bg, _ in row for _ in text]
+            found.add(cells[x] if x < len(cells) else None)
+        return found
+
+    assert behind(20) == behind(5) == {"#102030"} and behind(22) == {None}
+    app.area("above").update(background="#405060")
+    until(app, lambda: behind(20) == {"#102030", "#405060"})

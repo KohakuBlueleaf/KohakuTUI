@@ -77,12 +77,26 @@ pub(crate) fn takes_keys(m: &Model, id: NodeId) -> bool {
         && !m.hidden(id)
 }
 
+/// The areas on the screen of an application's layout, in the order the keys go through them:
+/// the conversation first and the input last, the others between them as they stand.
+fn in_turn(vs: &ViewState) -> Vec<NodeId> {
+    let shown = vs.placed.areas.iter().filter(|p| !p.strip);
+    let mut ids: Vec<NodeId> = shown.map(|p| p.leaf.id).collect();
+    ids.sort_by_key(|id| match *id {
+        TRANSCRIPT => 0,
+        LIVE => 1,
+        BOTTOM => 3,
+        _ => 2,
+    });
+    ids
+}
+
 /// The areas in the order the keys go through them, each with the node its inputs are under.
 fn order(m: &Model, vs: &ViewState) -> Vec<NodeId> {
     let full = vs.mode == Mode::Fullscreen;
     if full && vs.layout.is_some() {
-        let shown = vs.placed.areas.iter().filter(|p| !p.strip);
-        return shown.map(|p| m.shown_in(p.leaf.id)).collect();
+        let shown = in_turn(vs).into_iter();
+        return shown.map(|id| m.shown_in(id)).collect();
     }
     let mut out = vec![m.doc(), LIVE];
     if full {
@@ -128,15 +142,14 @@ pub(crate) fn in_tab_order(m: &Model, vs: &ViewState) -> Vec<NodeId> {
     found
 }
 
-/// Moves the keys to the next area (the document, the head row, each open pane, the input, the
-/// ones of the application's layout in its order): its first focusable node, or a named area
+/// Moves the keys to the next area (the document, the head row, each open pane or area, the
+/// input): its first focusable node, or a named area
 /// itself when it has none and shows only a part of what is in it.
 pub(crate) fn cycle_area(m: &Model, vs: &mut ViewState, back: bool) {
     let inputs = in_tab_order(m, vs);
     let own = vs.layout.is_some();
     let areas: Vec<NodeId> = if own {
-        let shown = vs.placed.areas.iter().filter(|p| !p.strip);
-        shown.map(|p| p.leaf.id).collect()
+        in_turn(vs)
     } else {
         let shown = vs.placed.areas.iter().filter(|p| !p.strip);
         let panes = shown

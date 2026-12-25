@@ -47,7 +47,7 @@ pub(crate) fn chat(m: &Model, columns: u16) -> Item {
 /// A pane, at most half the window wide.
 fn pane(id: NodeId, p: &Pane, columns: u16) -> Item {
     let most = (columns / 2).max(p.min as u16);
-    let leaf = Leaf { id, title: p.title.clone(), follow: None, gap: 0 };
+    let leaf = Leaf { title: p.title.clone(), aside: true, ..Leaf::new(id) };
     Item {
         size: Size::Cells((p.width as u16).min(most)),
         folds: true,

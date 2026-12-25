@@ -144,6 +144,12 @@ impl ViewState {
         self.focus_on(area);
     }
 
+    /// Closes what folds with `area` in every layout, or opens it.
+    pub(crate) fn fold(&mut self, area: NodeId, closed: bool) {
+        let keys = self.layout.as_ref().map(|l| l.folding(area));
+        self.changed.fold(area, &keys.unwrap_or_default(), closed);
+    }
+
     /// The keys that work now, for the lines that show them.
     pub(crate) fn show_hints(&self, m: &mut Model) {
         let ids: Vec<NodeId> = m.hints().collect();
@@ -182,7 +188,10 @@ impl ViewState {
                 let size = self.told.get(&id).copied();
                 let (columns, rows, folded) = size.unwrap_or_default();
                 let shown = size.is_some() && !folded;
-                Event::Area { id, columns, rows, shown, folded, by_user: by_user.contains(&id) }
+                let all = self.placed.area(id).map(|p| p.all).filter(|_| shown);
+                let (width, height) = all.map_or((0, 0), |r| (r.width, r.height));
+                let by_user = by_user.contains(&id);
+                Event::Area { id, columns, rows, width, height, shown, folded, by_user }
             })
             .collect()
     }
@@ -217,19 +226,22 @@ impl ViewState {
     }
 
     /// The area that keys act on which no control uses: the named one that has the keys, else
-    /// the transcript, else the one that had them last.
+    /// the transcript, else the one that had them last. One that stands beside them comes last.
     pub(crate) fn active(&self, m: &Model) -> NodeId {
         let keys = keys::input_target(m, self).and_then(|t| m.area_of(t));
         let named = |a: &NodeId| m.is_area(*a) && self.placed.shows(*a);
-        if let Some(area) = keys.filter(named) {
+        let aside = |a: NodeId| self.placed.area(a).is_some_and(|p| p.leaf.aside);
+        let main = |a: &NodeId| named(a) && !aside(*a);
+        if let Some(area) = keys.filter(main) {
             return area;
         }
         if self.shows(TRANSCRIPT) {
             return TRANSCRIPT;
         }
-        let last = self.recent.iter().copied().find(named);
-        let first = || self.placed.areas.iter().map(|p| p.leaf.id).find(named);
-        last.or_else(first).unwrap_or(TRANSCRIPT)
+        let last = self.recent.iter().copied().find(main);
+        let drawn = || self.placed.areas.iter().map(|p| p.leaf.id);
+        let first = last.or_else(|| drawn().find(main));
+        first.or(keys.filter(named)).unwrap_or(TRANSCRIPT)
     }
 
     /// The view those keys scroll.
@@ -306,6 +318,8 @@ pub struct ViewState {
     pub(crate) shown_focus: Option<NodeId>,
     /// A key was given to the focused node: the row it acts on comes into view.
     pub(crate) follow_keys: bool,
+    /// The node the application wants to be seen on the next frame.
+    pub(crate) revealing: Option<NodeId>,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
     /// The application's layouts of the full screen; None: the one of a chat.
@@ -394,6 +408,7 @@ impl ViewState {
             overlay_hit: None,
             shown_focus: None,
             follow_keys: false,
+            revealing: None,
             seen_top: None,
             layout: None,
             changed: place::Changed::default(),

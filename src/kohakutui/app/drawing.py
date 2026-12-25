@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from kohakutui.app.events import Event
 from kohakutui.ui.components import Component
 from kohakutui.ui.draw import Drawing, Drawn
+from kohakutui.ui.node import Node
 
 if TYPE_CHECKING:
     from kohakutui.ui.widget import Widget
@@ -44,6 +45,11 @@ class DrawingMixin:
             if owner is not None:
                 self.own([d.id for d in drawing.made], owner)
             self.send(drawing.ops)
+
+    def node(self, key: Any) -> Node | None:
+        """The node with this ``key``, None while there is none."""
+        found = next((i for i, k in list(self._keys.items()) if k == key), None)
+        return None if found is None else Node(self, found, "")
 
     def know_keys(self, spec: Component, ops: list[dict[str, Any]]) -> None:
         """Notes the keys of what was just made of ``spec``."""

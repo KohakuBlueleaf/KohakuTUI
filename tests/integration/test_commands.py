@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from kohakutui import WORDS, App, Area, Command, Composer, Hints, Row, Text, Tree
+from kohakutui import WORDS, App, Area, Cell, Command, Composer, Hints, Row, Text, Tree
 from tests.conftest import until
 
 
@@ -17,6 +17,8 @@ def app() -> Iterator[App]:
     a.area("main").add(Hints())
     with a:
         yield a
+        # the words are those of the process
+        a.set_words({})
 
 
 def shows(app: App, *texts: str) -> bool:
@@ -154,6 +156,20 @@ def test_what_the_user_chose_holds_for_the_engine_too(app: App):
     sees(app, "find:")
 
 
+def test_a_key_the_user_chose_is_that_of_its_app_alone():
+    def folded(**changed: str) -> App:
+        app = App(backend="test", size=(60, 12), interrupt="event").start()
+        app.commands.rebind(changed)
+        tool = Cell(role="tool", title="grep", collapsed=True, summary="3 matches")
+        app.transcript.add(tool).seal()
+        return app
+
+    with folded(**{"ui.expand": "ctrl+e"}) as app:
+        until(app, lambda: any("ctrl+e to expand" in row for row in app.history()))
+    with folded() as app:
+        until(app, lambda: any("ctrl+o to expand" in row for row in app.history()))
+
+
 def test_the_list_of_commands_holds_the_valid_ones_and_runs_one(app: App):
     app.flags["busy"] = False
     app.commands.add(
@@ -198,3 +214,67 @@ def test_the_application_decides_on_both_pages_and_their_words(app: App):
     misses(app, "FIND IN THE TEXT")
     app.area("main").add(Text("still here"))
     sees(app, "still here")
+
+
+def last(app: App) -> str:
+    rows = (row.rpartition("│")[2].strip() for row in reversed(app.screen()))
+    return next(row for row in rows if row)
+
+
+def test_the_last_line_says_by_condition_what_a_key_does_now(app: App):
+    app.area("main").add(Hints(right=["back", "help"], keep=["send", "back"]))
+    app.flags.update(busy=False, long=False)
+    app.commands.add(
+        Command("back", keys="esc", hint={"busy": "stop", "empty": "leave"}),
+        Command("help", label="F1", hint="keys"),
+        Command("send", label="enter", hint={"busy": "queue", "not empty": "send"}),
+        Command("pick", label="↑↓", when="long", hint="pick a line"),
+        Command("new", keys="alt+enter", hint={"not empty": "new line"}),
+    )
+    app.area("main").focus()
+    until(app, lambda: last(app).startswith("esc leave") and last(app).endswith("keys"))
+    app.inject({"text": "x"})
+    until(app, lambda: last(app).startswith("enter send   alt+enter new line  "))
+    assert last(app).endswith("  F1 keys"), "esc does nothing there that has a word"
+    app.flags.update(busy=True, long=True)
+    until(app, lambda: last(app).startswith("enter queue   ↑↓ pick a line"))
+    assert last(app).endswith("  esc stop   F1 keys")
+
+    # short of room the ones that are kept go last
+    app.inject({"resize": (66, 40)})
+    until(app, lambda: "F1 keys" not in last(app))
+    assert "enter queue" in last(app) and "esc stop" in last(app)
+    app.commands.add(Command("end", keys="f24"))
+    assert Done(app).after("up", "f1") == [], "a label is no key"
+
+
+def test_a_table_is_set_whole_and_a_wrong_one_changes_nothing(app: App):
+    app.flags["busy"] = False
+    end = Command("end", keys="f24")
+    app.commands.set(Command("a", keys="f2", hint="one"), end)
+    done = Done(app)
+    app.commands.rebind({"a": "f4"})
+    app.commands.set(Command("b", keys="f3"), Command("a", keys="f2", hint="two"), end)
+    sees(app, "f4 two")
+    assert [c.name for c in app.commands] == ["b", "a", "end"]
+    assert done.after("f2", "f3", "f4") == ["b", "a"], "what the user chose stays"
+    with pytest.raises(ValueError, match="'c' and 'b' have the key f3"):
+        app.commands.set(Command("b", keys="f3"), Command("c", keys="f3"))
+    with pytest.raises(ValueError, match="there is no flag 'late'"):
+        app.commands.set(Command("b", keys="f3", hint={"late": "x"}))
+    assert done.after("f3", "f4") == ["b", "a"]
+
+
+def test_what_a_control_does_is_on_the_help_page_and_not_among_the_commands(app: App):
+    app.commands.add(
+        Command("end", keys="f24"),
+        Command("pick", "Pick a row", label="↑↓", hint="pick"),
+        Command("save", "Save the file", "ctrl+s"),
+    )
+    app.inject({"key": "f1"})
+    sees(app, "Pick a row  ↑↓", "Save the file  ctrl+s")
+    app.inject({"key": "esc"})
+    misses(app, "Save the file")
+    app.inject({"key": "ctrl+k"})
+    sees(app, "Save the file")
+    assert not shows(app, "Pick a row")

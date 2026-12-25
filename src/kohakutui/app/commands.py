@@ -37,8 +37,10 @@ class Command:
     (or areas) that must have the keys, ``when`` a condition over ``App.flags`` with ``and``,
     ``or``, ``not``: ``"busy and empty"``. The engine's own flags are ``writing``, ``empty``
     (nothing is written there), ``dialog``, ``selection`` and ``fullscreen``. With ``hint`` it
-    is in ``Hints`` while it is valid. ``run`` is called without arguments, on the pump thread
-    as every callback; the event ``action`` with the name comes in any case.
+    is in ``Hints`` while it is valid; a dict gives the word by condition, the first that holds.
+    ``label`` is how its key is written there; with a label and no ``keys`` it stands for what
+    a control does by itself. ``run`` is called without arguments, on the pump thread as every
+    callback; the event ``action`` with the name comes in any case.
     """
 
     name: str
@@ -46,8 +48,9 @@ class Command:
     keys: Keys = None
     where: str | tuple[str, ...] | list[str] | None = None
     when: str = ""
-    hint: str | None = None
+    hint: str | Mapping[str, str] | None = None
     run: Callable[[], Any] | None = None
+    label: str = ""
 
     @property
     def place(self) -> frozenset[str]:
@@ -56,6 +59,15 @@ class Command:
     @property
     def condition(self) -> str:
         return " ".join(self.when.replace("(", " ( ").replace(")", " ) ").split())
+
+    @property
+    def words(self) -> list[tuple[str, str]]:
+        """The hint as (condition, word)."""
+        if self.hint is None:
+            return []
+        if isinstance(self.hint, str):
+            return [("", self.hint)]
+        return list(self.hint.items())
 
 
 class Flags(Mapping[str, bool]):
@@ -151,6 +163,19 @@ class Commands:
             self._list = table
             self._send()
 
+    def set(self, *commands: Command) -> None:
+        """Makes these the whole table, in this order; what the user chose stays. The same
+        table again costs nothing, and a ValueError changes nothing, as with ``add``."""
+        with self._lock:
+            if list(commands) == list(self._list.values()):
+                return
+            table: dict[str, Command] = {}
+            for c in commands:
+                self._check(c, table)
+                table[c.name] = c
+            self._list = table
+            self._send()
+
     def remove(self, *names: str) -> None:
         """Takes commands out; names that are not there are left out."""
         with self._lock:
@@ -163,7 +188,8 @@ class Commands:
             raise ValueError(f"there is a command {c.name!r} already")
         if not c.name:
             raise ValueError("a command has a name")
-        for flag in _rs.check_when(c.when):
+        conditions = [c.when, *(when for when, _ in c.words)]
+        for flag in (f for when in conditions for f in _rs.check_when(when)):
             if flag not in ENGINE_FLAGS and flag not in self._app.flags:
                 known = ", ".join(sorted({*self._app.flags, *ENGINE_FLAGS}))
                 raise ValueError(
@@ -233,6 +259,11 @@ class Commands:
         ]
         return [n for n in names if keys & {k.lower() for k in self.keys_of(n)}]
 
+    def can_run(self, name: str) -> bool:
+        """Whether it is more than a label for what a control does."""
+        c = self._list.get(name)
+        return c is None or bool(c.run or not c.label or self.keys_of(name))
+
     def run(self, name: str) -> None:
         """Does what a command does, as if its key were pressed."""
         if name in self._own:
@@ -251,7 +282,11 @@ class Commands:
                 "when": c.when,
                 "changed": c.name in self._changed,
             }
-            rows.append(row if c.hint is None else {**row, "hint": c.hint})
+            if c.words:
+                row["hint"] = c.words
+            if c.label:
+                row["label"] = c.label
+            rows.append(row)
         for name in self.own():
             there = name in (HELP, PALETTE) and self._list
             if there or name in self._changed:

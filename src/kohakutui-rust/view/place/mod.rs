@@ -54,6 +54,15 @@ pub(crate) struct Leaf {
     pub follow: Option<bool>,
     /// Blank lines between its children.
     pub gap: usize,
+    /// It stands beside what is read: pages, find and the like go to that, also while this one
+    /// has the keys.
+    pub aside: bool,
+}
+
+impl Leaf {
+    pub fn new(id: NodeId) -> Self {
+        Leaf { id, title: None, follow: None, gap: 0, aside: false }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +104,7 @@ impl Item {
     }
 
     pub fn area(id: NodeId) -> Self {
-        Item::new(Shape::Area(Leaf { id, title: None, follow: None, gap: 0 }))
+        Item::new(Shape::Area(Leaf::new(id)))
     }
 
     pub fn sized(self, size: Size) -> Self {
@@ -115,6 +124,34 @@ impl Item {
 
     pub fn has(&self, id: NodeId) -> bool {
         self.leaves().contains(&id)
+    }
+
+    /// The parts that fold and have area `id` in them, under the keys they fold under.
+    fn folding(&self, id: NodeId) -> Vec<Key> {
+        let mut out = Vec::new();
+        if self.folds && self.has(id) {
+            out.push(self.key());
+        }
+        if let Shape::Row(kids, _) | Shape::Column(kids, _) | Shape::OneOf(kids) = &self.shape {
+            out.extend(kids.iter().flat_map(|k| k.folding(id)));
+        }
+        out
+    }
+
+    /// What its size and whether it is closed are kept under.
+    fn key(&self) -> Key {
+        let first = self.leaves().first().copied().unwrap_or(0);
+        Key { first, depth: self.depth(), size: self.size }
+    }
+
+    /// How many rows and columns there are around its first area.
+    fn depth(&self) -> usize {
+        match &self.shape {
+            Shape::Row(kids, _) | Shape::Column(kids, _) | Shape::OneOf(kids) => {
+                1 + kids.first().map_or(0, Item::depth)
+            }
+            _ => 0,
+        }
     }
 
     /// Itself with every `Chat` in it replaced by `chat`.
@@ -160,6 +197,14 @@ impl Layouts {
         let fitting = self.0.iter().rev().find(|(from, _)| *from <= columns);
         fitting.or(self.0.first()).map(|(_, item)| item)
     }
+
+    /// The parts that close with area `id`, in every one of them.
+    pub fn folding(&self, id: NodeId) -> Vec<Key> {
+        self.0
+            .iter()
+            .flat_map(|(_, item)| item.folding(id))
+            .collect()
+    }
 }
 
 /// A part whose size the user can change: its first area and how many rows and columns around
@@ -186,6 +231,15 @@ impl Changed {
     pub fn get(&self, key: &Key) -> Held {
         let own = self.0.iter().find(|(k, _)| k == key);
         own.map_or_else(Held::default, |(_, held)| *held)
+    }
+
+    /// Closes or opens `keys`, and what else is kept of area `id`.
+    pub fn fold(&mut self, id: NodeId, keys: &[Key], closed: bool) {
+        for key in keys {
+            self.change(key, |held| held.folded = Some(closed));
+        }
+        let own = self.0.iter_mut().filter(|(k, _)| k.first == id);
+        own.for_each(|(_, held)| held.folded = Some(closed));
     }
 
     pub fn change(&mut self, key: &Key, change: impl FnOnce(&mut Held)) {

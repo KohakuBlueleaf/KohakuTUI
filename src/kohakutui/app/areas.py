@@ -51,6 +51,10 @@ class AreaNode(Node):
             op["top"] = True
         self.app.send([op])
 
+    def fold(self, closed: bool = True) -> None:
+        """Closes it to a strip, or opens it, where the layout lets it fold."""
+        self.app.send([{"op": "fold", "area": self.id, "closed": closed}])
+
     def scroll_to(self, top: bool = True) -> None:
         """Scrolls it to its beginning (or, ``top=False``, its end)."""
         self.app.send([{"op": "scroll", "top": top, "area": self.id}])

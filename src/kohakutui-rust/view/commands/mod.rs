@@ -16,6 +16,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use super::{select, Chord, ViewState};
 use crate::model::Model;
 use crate::proto::{Mode, NodeId};
+use crate::widgets::Hint;
 pub(crate) use own::{Own, OWN};
 #[cfg(feature = "python")]
 pub(crate) use parse::sequence;
@@ -28,14 +29,16 @@ const WAITS: Duration = Duration::from_millis(1500);
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Command {
     pub name: String,
-    /// Each a sequence of one or more keys, and how the first is written.
+    /// Each a sequence of one or more keys. Without any it is what a control does by itself, and
+    /// only shown.
     pub keys: Vec<Vec<Chord>>,
+    /// How its key is written.
     pub shown: String,
     /// The areas it is valid in; none: everywhere.
     pub places: Vec<NodeId>,
     pub when: When,
-    /// The word for it in the last line.
-    pub hint: Option<String>,
+    /// The word for it in the last line: the first one whose condition holds.
+    pub hint: Vec<(When, String)>,
     /// The user chose the keys.
     pub changed: bool,
 }
@@ -139,15 +142,18 @@ impl Commands {
         keys.into_iter().any(|k| k.matches(code, mods))
     }
 
+    fn holds(&self, when: &When, now: &Now) -> bool {
+        let flags = now.flags();
+        when.holds(&|name| {
+            let own = flags.iter().find(|(n, _)| *n == name).map(|(_, on)| *on);
+            own.unwrap_or_else(|| self.flags.get(name).copied().unwrap_or(false))
+        })
+    }
+
     fn valid(&self, c: &Command, now: &Now) -> bool {
         let here = c.places.is_empty() || now.area.is_some_and(|a| c.places.contains(&a));
         let own = Own::named(&c.name).is_none_or(|own| now.fullscreen || !own.full());
-        let flags = now.flags();
-        let flag = |name: &str| {
-            let own = flags.iter().find(|(n, _)| *n == name).map(|(_, on)| *on);
-            own.unwrap_or_else(|| self.flags.get(name).copied().unwrap_or(false))
-        };
-        here && own && c.when.holds(&flag)
+        here && own && self.holds(&c.when, now)
     }
 
     /// The valid commands, the one that wins a key first: the user's own choice, then a command
@@ -249,9 +255,9 @@ impl Commands {
         found.map(|c| c.name.clone())
     }
 
-    /// The keys the last line shows now, each with its word. While a sequence waits, what can
-    /// follow.
-    pub fn hints(&self, now: &Now) -> Vec<(String, String)> {
+    /// The keys the last line shows now, each with its word: those of the area with the keys
+    /// first, then in the order of the table. While a sequence waits, what can follow.
+    pub fn hints(&self, now: &Now) -> Vec<Hint> {
         let typed = self.typed();
         let mut ranked = self.ranked(now);
         ranked.retain(|c| !now.dialog || c.when.names("dialog"));
@@ -261,11 +267,20 @@ impl Commands {
                 .find(|other| other.keys.iter().any(|k| k == keys));
             first.is_some_and(|w| w.name == c.name)
         };
-        let mut place_first: Vec<&&Command> = ranked.iter().collect();
+        let mut place_first: Vec<&Command> =
+            self.list.iter().filter(|c| self.valid(c, now)).collect();
         place_first.sort_by_key(|c| c.places.is_empty());
         let mut out = Vec::new();
         for c in place_first {
-            let (Some(hint), Some(keys)) = (&c.hint, c.keys.first()) else {
+            let word = c.hint.iter().find(|(when, _)| self.holds(when, now));
+            let Some((_, word)) = word.filter(|_| !c.shown.is_empty()) else {
+                continue;
+            };
+            let hint = |key: String| Hint { name: c.name.clone(), key, word: word.clone() };
+            let Some(keys) = c.keys.first() else {
+                if typed.is_empty() {
+                    out.push(hint(c.shown.clone()));
+                }
                 continue;
             };
             let written = now.writing && plain(keys[0].parts());
@@ -280,7 +295,7 @@ impl Commands {
                 let rest: Vec<&str> = c.shown.split(' ').skip(typed.len()).collect();
                 shown = rest.join(" ");
             }
-            out.push((shown, hint.clone()));
+            out.push(hint(shown));
         }
         out
     }

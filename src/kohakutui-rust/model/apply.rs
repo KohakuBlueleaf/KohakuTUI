@@ -130,6 +130,8 @@ impl Model {
             Op::Title { .. } | Op::Alert { .. } => Err(ModelError::NotTreeOp("title")),
             Op::Suspend | Op::Resume => Err(ModelError::NotTreeOp("suspend")),
             Op::Scroll { .. } => Err(ModelError::NotTreeOp("scroll")),
+            Op::Fold { .. } => Err(ModelError::NotTreeOp("fold")),
+            Op::Reveal { .. } => Err(ModelError::NotTreeOp("reveal")),
             Op::Bell => Err(ModelError::NotTreeOp("bell")),
             Op::Settle { .. } => Err(ModelError::NotTreeOp("settle")),
             Op::Copy { .. } => Err(ModelError::NotTreeOp("copy")),

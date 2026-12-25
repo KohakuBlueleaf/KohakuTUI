@@ -76,6 +76,11 @@ impl Op {
                 area: opt_id(v, "area")?,
             },
             "layout" => Op::Layout { layouts: get(v, "layouts").cloned().unwrap_or(Value::Nil) },
+            "fold" => Op::Fold {
+                area: req_id(v, "area")?,
+                closed: get(v, "closed").and_then(Value::as_bool).unwrap_or(true),
+            },
+            "reveal" => Op::Reveal { id: req_id(v, "id")? },
             "commands" => Op::Commands { rows: get(v, "rows").cloned().unwrap_or(Value::Nil) },
             "flags" => Op::Flags { flags: flags(v, "flags")? },
             "take_key" => Op::TakeKey,

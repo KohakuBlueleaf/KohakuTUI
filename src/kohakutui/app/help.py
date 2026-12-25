@@ -40,7 +40,9 @@ class HelpPages:
                 self._open.release()
 
     def _keys(self, name: str) -> str:
-        return ", ".join(self._commands.keys_of(name))
+        commands = self._commands
+        label = commands[name].label if name in commands else ""
+        return ", ".join(commands.keys_of(name)) or label
 
     def _group(self, name: str) -> str:
         """The part of the help page a command is in: the places it is valid at."""
@@ -80,7 +82,8 @@ class HelpPages:
             at = app.run_dialog(Picker(items=rows, title=title, max_visible=20))
             if at is None or not commands.changeable:
                 return
-            self._change(at)
+            if commands.keys_of(at) or not self._keys(at):
+                self._change(at)
 
     def _group_first(self, names: list[str]) -> Any:
         groups = list(dict.fromkeys(map(self._group, names)))
@@ -122,7 +125,7 @@ class HelpPages:
 
     def _list(self, valid: list[str]) -> None:
         app, commands = self._app, self._commands
-        names = [n for n in valid if n != "ui.commands"]
+        names = [n for n in valid if n != "ui.commands" and commands.can_run(n)]
         rows = [
             {"label": commands.title_of(n), "value": n, "detail": self._keys(n)}
             for n in names

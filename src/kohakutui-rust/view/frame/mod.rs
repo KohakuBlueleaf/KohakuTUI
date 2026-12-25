@@ -102,9 +102,13 @@ pub fn fullscreen(
     lines::bars(m, buf, &placed, keys);
     vs.placed = placed;
     let reveal = vs.reveal(target);
+    let (bring, reveal) = match vs.revealing.take() {
+        Some(id) => (Some(id), Reveal::Row),
+        None => (target, reveal),
+    };
     vs.drawn.clear();
     (vs.head_area, vs.bottom_area) = (Rect::default(), Rect::default());
-    let mut frame = Frame { m, buf, ctx, target, reveal, cursor: None };
+    let mut frame = Frame { m, buf, ctx, bring, reveal, cursor: None };
     for place in vs.placed.areas.clone() {
         if place.strip {
             lines::strip(frame.buf, &vs.placed, &place);
@@ -180,7 +184,7 @@ struct Frame<'a> {
     m: &'a Model,
     buf: &'a mut Buffer,
     ctx: &'a Ctx,
-    target: Option<NodeId>,
+    bring: Option<NodeId>,
     reveal: Reveal,
     cursor: Option<(u16, u16)>,
 }
@@ -224,7 +228,7 @@ impl Frame<'_> {
                     main,
                     manner: manner(m, &place.leaf),
                     ctx: self.ctx,
-                    target: self.target,
+                    bring: self.bring,
                     reveal: self.reveal,
                 };
                 let caret = doc::draw(m, vs, self.buf, asked);

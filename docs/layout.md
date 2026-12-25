@@ -32,7 +32,7 @@ every other name is an area of your own. Whole programs are in [`../examples/`](
 | `Row(…)` | its parts side by side |
 | `Column(…)` | its parts one above the other |
 | `OneOf(…)` | one of its parts, which fills it: the one that had the keys last, at first the first. `app.area(name).focus()` turns to another |
-| `Area(name)` | an area. `title` stands in the line above it, or on its first row; `follow=True` keeps it at its end while content is added (left out, only the transcript does); `gap` is the blank rows between its children |
+| `Area(name)` | an area. `title` stands in the line above it, or on its first row; `follow=True` keeps it at its end while content is added (left out, only the transcript does); `gap` is the blank rows between its children; `aside=True` is for one beside what is read, such as a list |
 | `CHAT` | the screen there is without a layout; it may be a part of another |
 
 They go into each other. The size of a part is along the row or column it is in:
@@ -69,8 +69,8 @@ user dragged stays until a layout says another one for that name. An area that i
 taking content and is shown when it is in one again.
 
 An area costs what is on screen of it, however much it holds, as the transcript does. F6, shift+F6
-and a click move the keys from area to area; ctrl+f, ctrl+home and ctrl+end act on the one that has
-them.
+and a click move the keys from area to area; ctrl+f, ctrl+home, ctrl+end and pgup act on the one that
+has them. With the keys in an area that is `aside`, they act on what it stands beside.
 
 ## Areas from code
 
@@ -80,12 +80,13 @@ detail.draw(what_it_shows_now())    # or add(), as on every node
 detail.focus()                      # the keys; it opens when it is folded
 detail.show(document)               # a document in it; None: its own content again
 detail.scroll_to(top=True)
+detail.fold()                       # closes it; fold(False) opens it
 detail.columns, detail.rows, detail.shown, detail.folded
 ```
 
 When an area gets another size, or comes, goes or folds, the event `area` says so, with `name`,
 `columns`, `rows`, `shown`, `folded` and `by_user` (it was dragged or folded by hand). Text wraps by
 itself; the event is for what a program computes from the size, and for keeping what the user
-chose.
+chose: `width` and `height` are the size as a layout takes it, 0 while it is folded or not shown.
 
 Inline there are no areas: `transcript`, `live` and `bottom` are shown as without a layout.

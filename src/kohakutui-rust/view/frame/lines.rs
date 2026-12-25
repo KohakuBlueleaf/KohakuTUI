@@ -11,16 +11,33 @@ use crate::proto::NodeId;
 use crate::text::{clip, display_width, theme};
 use crate::view::place::{Bar, Place, Placed};
 
-/// The layer of every area that has one, with the line that changes its size.
+/// The layer of every area that has one, with the line that changes its size, or that of the
+/// part it is in.
 pub(super) fn backgrounds(m: &Model, buf: &mut Buffer, placed: &Placed) {
+    let named = |id| m.node(id).and_then(|n| n.background.as_deref());
     for place in &placed.areas {
-        let Some(name) = m.node(place.leaf.id).and_then(|n| n.background.as_deref()) else {
-            continue;
-        };
-        let layer = theme::inked(theme::layer(name));
-        buf.set_style(place.all.intersection(buf.area), layer);
-        if let Some(bar) = place.bar.map(|i| &placed.bars[i]) {
-            buf.set_style(bar.at.intersection(buf.area), layer);
+        if let Some(name) = named(place.leaf.id) {
+            let layer = theme::inked(theme::layer(name));
+            buf.set_style(place.all.intersection(buf.area), layer);
+        }
+    }
+    for bar in &placed.bars {
+        let Some(owner) = &bar.owner else { continue };
+        let own = placed
+            .areas
+            .iter()
+            .filter(|p| owner.leaves.contains(&p.leaf.id));
+        let own: Vec<_> = own.map(|p| (p.all, named(p.leaf.id))).collect();
+        let alike = own.windows(2).all(|two| two[0].1 == two[1].1);
+        for (all, name) in own {
+            let Some(name) = name else { continue };
+            let beside = match (alike, bar.flat) {
+                (true, _) => bar.at,
+                (false, true) => Rect { x: all.x, width: all.width, ..bar.at },
+                (false, false) => Rect { y: all.y, height: all.height, ..bar.at },
+            };
+            let layer = theme::inked(theme::layer(name));
+            buf.set_style(beside.intersection(bar.at).intersection(buf.area), layer);
         }
     }
 }

@@ -239,11 +239,16 @@ class Footer(Component):
 class Hints(Component):
     """One line of the keys that work now, each with its word: the commands of
     ``App.commands`` that have a ``hint`` and are valid where the keys are, as many as fit.
-    ``right=True`` puts it at the right end.
+
+    ``right`` names the commands that stand at the right end (``True``: all of them), ``keep``
+    those that stay longest when there is too little room. ``look="plain"`` writes the keys as
+    their words, not bold.
     """
 
     kind: ClassVar[str] = "hints"
-    right: bool | None = None
+    right: bool | list[str] | tuple[str, ...] | None = None
+    keep: list[str] | tuple[str, ...] | None = None
+    look: str | None = None
 
 
 @dataclass
@@ -646,17 +651,19 @@ class TabStrip(Component):
 
 @dataclass
 class Tree(Component):
-    """An outline: ``items`` as ``[{"label", "value", "detail", "icon", "tone", "open",
-    "children"}]``. ↑↓ move, → opens, ← closes or steps out, enter or a click selects
-    (``select`` with the value), a click on ▸ toggles. ``children: True`` (no list) can open
-    and sends ``change`` with ``{"expand": value}`` so the app can fill it in. ``height`` keeps
-    that many rows, scrolling with the cursor; ``selected`` moves the cursor to a value. When
-    ``items`` change, the cursor stays on its item. An item's ``icon_tone`` colours the icon alone.
+    """An outline: ``items`` as ``[{"label", "value", "detail", "note", "icon", "tone", "open",
+    "children"}]``. ``note`` is a word at the right end of the row. ↑↓ move, → opens, ← closes
+    or steps out, enter or a click selects (``select`` with the value), a click on ▸ toggles.
+    ``children: True`` (no list) can open and sends ``change`` with ``{"expand": value}`` so the
+    app can fill it in. ``height`` keeps that many rows, scrolling with the cursor; ``selected``
+    moves the cursor to a value. When ``items`` change, the cursor stays on its item. An item's
+    ``icon_tone`` colours the icon alone.
 
     Opt-in: ``report_cursor`` sends ``change`` with ``{"cursor": value}`` when the user moves to
     another item (at most once per frame); ``keys`` (``{"s": "stop"}``) sends ``{"key": "stop",
     "value": value}``; ``detail_align="right"`` puts the details at the right edge;
-    ``cursor_mark`` (``"›"``) marks the item the cursor is on, focused or not.
+    ``cursor_mark`` (``"›"``) marks the item the cursor is on, focused or not; ``label_min``
+    cuts rows to fit with "…": that many cells of a label stay, the detail is cut first.
     """
 
     kind: ClassVar[str] = "tree"
@@ -667,6 +674,7 @@ class Tree(Component):
     keys: dict[str, str] | None = None
     detail_align: str | None = None
     cursor_mark: str | None = None
+    label_min: int | None = None
 
 
 @dataclass

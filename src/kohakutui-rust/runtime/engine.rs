@@ -230,6 +230,8 @@ impl Engine {
     fn start(&mut self) {
         // plain output cannot be clicked: links are written as "text (url)" there
         crate::text::link::set_osc8(self.cfg.links && !self.term.is_plain());
+        // the keys of another app of this process
+        crate::text::words::set_keys(Vec::new());
         if self.cfg.mode == Mode::Fullscreen {
             self.set_mode(Mode::Fullscreen);
         }
@@ -401,6 +403,8 @@ impl Engine {
                 }
                 Err(e) => self.report(None, e),
             },
+            Op::Fold { area, closed } => self.vs.fold(area, closed),
+            Op::Reveal { id } => self.vs.revealing = Some(id),
             Op::Commands { rows } => match Command::parse_all(&rows) {
                 Ok(list) => self.set_commands(list),
                 Err(e) => self.report(None, e),

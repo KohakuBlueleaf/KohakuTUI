@@ -32,8 +32,8 @@ pub(crate) struct Asked<'a> {
     pub main: Rect,
     pub manner: Manner,
     pub ctx: &'a Ctx,
-    /// The node that has the keys.
-    pub target: Option<NodeId>,
+    /// The node that comes into view, as far as `reveal` says.
+    pub bring: Option<NodeId>,
     pub reveal: Reveal,
 }
 
@@ -139,7 +139,7 @@ impl Frame<'_> {
     /// whatever is measured from here on.
     fn aim(&mut self, held: Option<usize>) -> Option<usize> {
         let (m, follows) = (self.m, self.follows());
-        let (target, reveal) = (self.asked.target, self.asked.reveal);
+        let (target, reveal) = (self.asked.bring, self.asked.reveal);
         let h = usize::from(self.main.height);
         let mut pin = held;
         // follow: scrolled up, the line at the top of the view stays there whatever changes

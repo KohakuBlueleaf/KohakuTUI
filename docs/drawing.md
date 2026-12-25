@@ -48,7 +48,8 @@ app.area("file").draw(ktui.Stack(key=path.name, children=[
 
 `@app.on("change", key="tags")` gets the events of the node with that key, whichever node that is
 at the time. Every event of a node with a key carries it as `ev.key`. A key may be anything that
-can be compared and hashed; it works with `add` too.
+can be compared and hashed; it works with `add` too. `app.node("tags")` is the node with that key,
+None while there is none.
 
 ## Text that grows
 

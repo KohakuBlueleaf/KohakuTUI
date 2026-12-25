@@ -19,6 +19,7 @@ struct Row {
     depth: usize,
     label: String,
     detail: Option<String>,
+    note: Option<String>,
     icon: Option<String>,
     value: String,
     /// None: a leaf; Some(open).
@@ -27,14 +28,16 @@ struct Row {
     icon_tone: Option<String>,
 }
 
-/// An outline: items `[{label, value, detail?, icon?, tone?, icon_tone?, children?, open?}]`.
+/// An outline: items `[{label, value, detail?, note?, icon?, tone?, icon_tone?, children?,
+/// open?}]`. A `note` stands at the right end of its row.
 /// ↑↓ move, → opens (or steps in), ← closes (or steps out), enter selects (`select` with the
 /// value); a click selects, a click on ▸/▾ toggles. The cursor stays on its item when the items
 /// change. An item with `children: true` (no list) can open and reports `change` with `{"expand": value}` so the app can load its children.
 ///
 /// Opt-in: `report_cursor` (`change` `{"cursor": value}` when the user moves to another item),
 /// `keys` (`{"s": "stop"}`: that character is `change` `{"key": "stop", "value": value}`),
-/// `detail_align: "right"`, and `cursor_mark` (a glyph before the item the cursor is on).
+/// `detail_align: "right"`, `cursor_mark` (a glyph before the item the cursor is on), and
+/// `label_min` (rows are cut to fit: this much of a label stays, the detail goes first).
 #[derive(Debug)]
 pub struct Tree {
     items: Value,
@@ -49,7 +52,11 @@ pub struct Tree {
     keys: Vec<(char, String)>,
     detail_right: bool,
     cursor_mark: Option<String>,
+    label_min: Option<usize>,
 }
+
+/// What of a label stays beside a note.
+const LABEL_MIN: usize = 10;
 
 impl Default for Tree {
     fn default() -> Self {
@@ -64,6 +71,7 @@ impl Default for Tree {
             keys: Vec::new(),
             detail_right: false,
             cursor_mark: None,
+            label_min: None,
         }
     }
 }
@@ -86,6 +94,7 @@ impl Tree {
                     depth,
                     label,
                     detail: text("detail"),
+                    note: text("note").filter(|n| !n.is_empty()),
                     icon: text("icon"),
                     value,
                     open,
@@ -155,6 +164,13 @@ impl Tree {
 
         let detail = r.detail.as_deref().filter(|d| !d.is_empty());
         let muted = on(theme::muted());
+        if r.note.is_some() || self.label_min.is_some() {
+            let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
+            let (label, rest) = self.fitted(r, width.saturating_sub(used));
+            spans.push(Span::styled(label, tone));
+            spans.push(Span::styled(rest, muted));
+            return clip(Line::from(spans), width);
+        }
         match detail {
             Some(d) if self.detail_right => {
                 // short of room the detail keeps up to half of it, and the label the rest
@@ -177,6 +193,41 @@ impl Tree {
             None => spans.push(Span::styled(r.label.clone(), tone)),
         }
         clip(Line::from(spans), width)
+    }
+
+    /// The label and what follows it, cut to `room`: the detail first, then the note.
+    fn fitted(&self, r: &Row, room: usize) -> (String, String) {
+        const GAP: usize = 2;
+        let cut = |text: &str, cells: usize| match cells {
+            _ if display_width(text) <= cells => text.to_owned(),
+            0..=3 => String::new(),
+            _ => {
+                let short = truncate(text, cells);
+                format!("{}…", short.trim_end_matches('…').trim_end())
+            }
+        };
+        let note = r.note.as_deref().unwrap_or_default();
+        let least = self.label_min.unwrap_or(LABEL_MIN);
+        let label = cut(
+            &r.label,
+            least
+                .max(room.saturating_sub(display_width(note) + GAP))
+                .min(room),
+        );
+        let room = room.saturating_sub(display_width(&label) + GAP);
+        let note = cut(note, room);
+        let note_w = display_width(&note);
+        let beside = if note.is_empty() { 0 } else { note_w + GAP };
+        let detail = r.detail.as_deref().unwrap_or_default();
+        let detail = cut(detail, room.saturating_sub(beside));
+        if note.is_empty() && detail.is_empty() {
+            return (label, String::new());
+        }
+        let gap = match note.is_empty() {
+            true => 0,
+            false => room - note_w - display_width(&detail),
+        };
+        (label, format!("{}{detail}{}{note}", " ".repeat(GAP), " ".repeat(gap)))
     }
 
     fn select(&mut self, rows: &[Row], out: &mut Vec<Emit>) {
@@ -213,6 +264,9 @@ impl Component for Tree {
             self.detail_right = v.as_str() == Some("right");
         }
         upd_usize(p, "height", &mut self.height, 0);
+        if let Some(v) = get(p, "label_min") {
+            self.label_min = v.as_u64().map(|n| n as usize);
+        }
         if let Some(v) = get(p, "selected").filter(|v| !v.is_nil()) {
             let want = display(v);
             if let Some(i) = self.rows().iter().position(|r| r.value == want) {

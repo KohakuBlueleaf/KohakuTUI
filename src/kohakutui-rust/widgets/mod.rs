@@ -40,7 +40,7 @@ use thiserror::Error;
 
 use crate::proto::Value;
 
-pub use area::{Area, Hints};
+pub use area::{Area, Hint, Hints};
 pub use bars::Bars;
 pub use button::Button;
 pub use cell::{fold_marker, Cell, Role};

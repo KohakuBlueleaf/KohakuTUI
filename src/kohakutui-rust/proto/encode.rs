@@ -95,6 +95,12 @@ impl Op {
             Op::Layout { layouts } => {
                 map(vec![("op", "layout".into()), ("layouts", layouts.clone())])
             }
+            Op::Fold { area, closed } => map(vec![
+                ("op", "fold".into()),
+                ("area", (*area).into()),
+                ("closed", (*closed).into()),
+            ]),
+            Op::Reveal { id } => map(vec![("op", "reveal".into()), ("id", (*id).into())]),
             Op::Commands { rows } => map(vec![("op", "commands".into()), ("rows", rows.clone())]),
             Op::Flags { flags } => {
                 let on = flags
@@ -211,11 +217,13 @@ impl Event {
                 ("ev", "key_taken".into()),
                 ("key", key.as_deref().map_or(Value::Nil, Value::from)),
             ]),
-            Event::Area { id, columns, rows, shown, folded, by_user } => map(vec![
+            Event::Area { id, columns, rows, width, height, shown, folded, by_user } => map(vec![
                 ("ev", "area".into()),
                 ("id", (*id).into()),
                 ("columns", (*columns).into()),
                 ("rows", (*rows).into()),
+                ("width", (*width).into()),
+                ("height", (*height).into()),
                 ("shown", (*shown).into()),
                 ("folded", (*folded).into()),
                 ("by_user", (*by_user).into()),

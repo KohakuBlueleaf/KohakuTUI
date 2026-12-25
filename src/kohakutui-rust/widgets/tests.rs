@@ -2329,3 +2329,40 @@ fn a_suggested_message_gives_way_to_the_first_letter() {
     keys(c.as_mut(), &chars(" Please"));
     assert!(sent(c.as_mut()).contains(&Emit::Submit("What is here? Please".into())));
 }
+
+#[test]
+fn a_row_of_a_tree_that_is_too_long_loses_its_detail_first_and_its_label_last() {
+    let row = |label: &str, detail: &str, note: &str, least: Option<i64>| {
+        let item = map(vec![
+            ("label", label.into()),
+            ("detail", detail.into()),
+            ("note", note.into()),
+        ]);
+        let mut props = vec![("items", Value::Array(vec![item]))];
+        if let Some(least) = least {
+            props.push(("label_min", least.into()));
+        }
+        build("tree", &map(props)).unwrap()
+    };
+    let one = |tree: &dyn Component, width: u16| {
+        let line = texts(tree, width).remove(0);
+        assert!(display_width(&line) <= usize::from(width), "{width}: {line:?}");
+        line.trim_start().to_owned()
+    };
+    let tree = row("reviewer", "reads what the others changed", "creature", None);
+    for width in 24..90 {
+        let line = one(&*tree, width);
+        assert!(line.starts_with("reviewer") && line.ends_with("  creature"), "{line:?}");
+        assert_eq!(line.contains("changed"), !line.contains('…') && width > 50, "{line:?}");
+    }
+    // then the note, and the label only down to its least
+    assert!(one(&*tree, 16).starts_with("reviewer"));
+    let long = row("a name of twenty cells", "", "a long note as well", Some(12));
+    assert!(one(&*long, 40).ends_with("  a long note as well"));
+    let line = one(&*long, 24);
+    assert!(line.starts_with("a name of t…") && line.ends_with("  a long…"), "{line:?}");
+    // no blank before the sign where the text is cut
+    let wide = row("name", "送審的修改 每一個", "", Some(4));
+    let cut = one(&*wide, 20);
+    assert!(cut.ends_with("修改…"), "{cut:?}");
+}

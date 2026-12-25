@@ -22,7 +22,8 @@ app.bottom.add(Hints())
 | `keys` | a chord (`"ctrl+s"`), a sequence (`"esc esc"`), or several of them in a tuple |
 | `where` | the [area](layout.md) that must have the keys, or several |
 | `when` | a condition over flags |
-| `hint` | the word beside its key in `Hints()`, while it is valid |
+| `hint` | the word beside its key in `Hints()`, while it is valid; or a word for each condition, the first that holds: `{"busy": "queue", "not empty": "send"}` |
+| `label` | how its key is written, when not as in `keys`. With a `label` and no `keys` a command stands for what a control does by itself: `Command("pick", "Pick a row", label="↑↓", hint="pick")` is in the last line and on the help page |
 | `run` | called without arguments on the event pump thread; the event `action` with the `name` comes in any case |
 
 `run` must not wait for the user: a dialog that is asked from it goes on a thread of its own, or
@@ -76,6 +77,7 @@ When the user takes a key that another command has, theirs wins, and the page ma
 | `app.commands.palette = False` | no list; ctrl+k is free |
 | `app.commands.changeable = False` | the page only shows the keys |
 | `app.commands.run(name)` | does it as if its key were pressed, also the engine's (`"ui.find"`) |
+| `app.commands.set(*commands)` | these are the whole table now, in this order; the same table again costs nothing, so it can be made anew whenever something in it may have changed, such as the language |
 | `app.commands.keys_of(name)`, `.changed`, `.remove(name)` | |
 
 The engine's commands are `ui.find`, `ui.beginning`, `ui.end`, `ui.pick`, `ui.expand`, `ui.next_area`,

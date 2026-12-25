@@ -128,6 +128,15 @@ pub enum Op {
     Layout {
         layouts: Value,
     },
+    /// Closes the part of the layout that folds with `area`, or opens it.
+    Fold {
+        area: NodeId,
+        closed: bool,
+    },
+    /// Full screen: brings node `id` into view, of a list the row its cursor is on.
+    Reveal {
+        id: NodeId,
+    },
     /// The whole table of commands.
     Commands {
         rows: Value,
@@ -234,11 +243,14 @@ pub enum Event {
     KeyTaken {
         key: Option<String>,
     },
-    /// A named area or the transcript has another size, or came, went or was folded.
+    /// A named area or the transcript has another size, or came, went or was folded: what there
+    /// is for its content, and its `width` and `height` as a layout gives them.
     Area {
         id: NodeId,
         columns: u16,
         rows: u16,
+        width: u16,
+        height: u16,
         shown: bool,
         folded: bool,
         by_user: bool,

@@ -68,16 +68,6 @@ fn plain(id: NodeId) -> bool {
     [TRANSCRIPT, LIVE, BOTTOM, HEAD, LOOSE].contains(&id)
 }
 
-/// How many rows and columns there are around the first area of `item`.
-fn depth(item: &Item) -> usize {
-    match &item.shape {
-        Shape::Row(kids, _) | Shape::Column(kids, _) | Shape::OneOf(kids) => {
-            1 + kids.first().map_or(0, depth)
-        }
-        _ => 0,
-    }
-}
-
 fn title(item: &Item) -> Option<(&String, NodeId)> {
     match &item.shape {
         Shape::Area(leaf) => leaf.title.as_ref().map(|t| (t, leaf.id)),
@@ -288,8 +278,7 @@ impl Solver<'_> {
         beside: Beside,
         flat: bool,
     ) -> Kid<'i> {
-        let first = item.leaves().first().copied().unwrap_or(0);
-        let key = Key { first, depth: depth(item), size: item.size };
+        let key = item.key();
         let held = match item.size {
             Size::Cells(_) | Size::Part(_) => self.window.changed.get(&key),
             _ if item.folds => Held { size: None, ..self.window.changed.get(&key) },
@@ -556,7 +545,7 @@ impl Solver<'_> {
                 continue;
             }
             for id in kid.item.leaves() {
-                let leaf = Leaf { id, title: None, follow: None, gap: 0 };
+                let leaf = Leaf::new(id);
                 let inner = Rect::new(rect.x, rect.y, 0, 0);
                 let folds = folds.clone();
                 let strip = Place { leaf, all: rect, inner, title: None, strip: true, bar, folds };
