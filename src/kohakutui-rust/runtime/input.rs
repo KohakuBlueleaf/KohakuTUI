@@ -1,6 +1,8 @@
 //! The input thread: reads terminal events and forwards keys, pastes, resizes, clicks and wheel
 //! steps.
 
+#[cfg(windows)]
+use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,11 +14,33 @@ use crossterm::event::{self, Event as TermEvent, KeyEventKind, MouseButton, Mous
 
 use super::meta::Meta;
 use super::pasting::{Reader, Source};
+#[cfg(windows)]
+use super::waiting::{Came, Waiting};
 use super::InputEv;
 use crate::widgets::Input;
 
+/// The shortest time that is waited; crossterm looks at what it has read only while there is time.
+const MOMENT: Duration = Duration::from_millis(1);
+
 /// The terminal, as crossterm reads it.
-struct Terminal;
+struct Terminal {
+    /// Text keys that were taken out at once.
+    #[cfg(windows)]
+    ahead: VecDeque<InputEv>,
+    #[cfg(windows)]
+    waiting: Waiting,
+}
+
+impl Terminal {
+    fn new() -> Self {
+        Terminal {
+            #[cfg(windows)]
+            ahead: VecDeque::new(),
+            #[cfg(windows)]
+            waiting: Waiting::new(),
+        }
+    }
+}
 
 impl Source for Terminal {
     fn now(&self) -> Instant {
@@ -26,14 +50,27 @@ impl Source for Terminal {
     fn next(&mut self, within: Duration) -> io::Result<Option<InputEv>> {
         let until = Instant::now() + within;
         loop {
-            // crossterm looks at what it has read only while there is time left
-            let left = until.saturating_duration_since(Instant::now());
-            if !event::poll(left.max(Duration::from_millis(1)))? {
-                return Ok(None);
-            }
+            // what comes in one piece may take a moment to be there whole
+            let left = until.saturating_duration_since(Instant::now()).max(MOMENT);
+            #[cfg(windows)]
+            let left = {
+                if let Some(ev) = self.ahead.pop_front() {
+                    return Ok(Some(ev));
+                }
+                match self.waiting.look(left, &mut self.ahead) {
+                    Came::Text => continue,
+                    Came::Nothing => return Ok(None),
+                    // only what stands in front: the text behind it is read above
+                    Came::Other => MOMENT,
+                }
+            };
             // what nothing is done with, such as the release of a key, hides nothing behind it
-            if let Some(ev) = known(event::read()?) {
-                return Ok(Some(ev));
+            if event::poll(left)? {
+                if let Some(ev) = known(event::read()?) {
+                    return Ok(Some(ev));
+                }
+            } else if Instant::now() >= until {
+                return Ok(None);
             }
         }
     }
@@ -78,7 +115,7 @@ pub(crate) fn spawn(
     let handle = thread::Builder::new()
         .name("kohakutui-input".into())
         .spawn(move || {
-            let mut reader = Reader::new(Meta::new(Terminal));
+            let mut reader = Reader::new(Meta::new(Terminal::new()));
             while !stop.load(Ordering::SeqCst) {
                 if paused.load(Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(30));

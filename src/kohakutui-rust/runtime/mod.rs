@@ -13,6 +13,8 @@ pub(crate) mod python;
 mod session;
 #[cfg(test)]
 mod tests;
+#[cfg(windows)]
+mod waiting;
 
 use std::time::Duration;
 

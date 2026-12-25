@@ -1,6 +1,6 @@
 [package]
 name = "kohakutui"
-version = "0.3.16"
+version = "0.3.17"
 edition = "2021"
 description = "Terminal UI engine (kohakutui._rs) driven by a Python SDK"
 license = "Apache-2.0"
@@ -38,8 +38,10 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 # WriteConsoleW to CONOUT$, so text reaches the console as UTF-16 whatever the code page
 crossterm_winapi = "0.9"
-# the system clipboard
-winapi = { version = "0.3", features = ["winbase", "winuser"] }
+# the system clipboard, and the keys of a paste
+winapi = { version = "0.3", features = [
+    "consoleapi", "synchapi", "winbase", "wincon", "wincontypes", "winerror", "winnt", "winuser",
+] }
 
 [dev-dependencies]
 proptest = "1"
