@@ -106,7 +106,7 @@ impl<'a> Fixed<'a> {
         // not move the transcript: with nothing live it is the blank gap above the input
         if !under_line && self.get(LIVE, width, false).lines.is_empty() {
             keep_gap_above(&mut out.lines, &mut out.cursor);
-            out.gap = docked.is_none();
+            out.gap = !out.lines.is_empty();
         }
         out.lines.truncate(cap);
         // a caret cut off with its rows is not shown

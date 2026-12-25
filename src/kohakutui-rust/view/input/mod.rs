@@ -62,6 +62,12 @@ pub fn handle_input(
     }
     let target = input_target(m, vs);
 
+    if let (Input::Paste(text), Some(find), None) = (&input, &mut vs.find, top) {
+        if vs.mode == Mode::Fullscreen {
+            find.pasted(text);
+            return Outcome::Redraw;
+        }
+    }
     if let Input::Key { code, mods, .. } = &input {
         let (code, mods) = (*code, *mods);
         if std::mem::take(&mut vs.commands.taking) {
@@ -451,9 +457,7 @@ fn find_key(vs: &mut ViewState, code: KeyCode, mods: KeyModifiers) -> Option<Out
             find.jump = true;
         }
         KeyCode::Char(c) if !ctrl => {
-            find.query.push(c);
-            find.current = 0;
-            find.jump = true;
+            find.looks_for(c);
         }
         _ => return None,
     }

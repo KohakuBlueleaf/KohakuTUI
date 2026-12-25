@@ -108,7 +108,7 @@ pub fn fullscreen(
     };
     vs.drawn.clear();
     (vs.head_area, vs.bottom_area) = (Rect::default(), Rect::default());
-    let mut frame = Frame { m, buf, ctx, bring, reveal, cursor: None };
+    let mut frame = Frame { m, buf, ctx, bring, reveal, cursor: None, inside: Rect::default() };
     for place in vs.placed.areas.clone() {
         if place.strip {
             lines::strip(frame.buf, &vs.placed, &place);
@@ -121,19 +121,12 @@ pub fn fullscreen(
         frame.floating(vs, &mut fixed, area);
     }
 
-    let mut cursor = frame.cursor;
+    let (mut cursor, inside) = (frame.cursor, frame.inside);
     vs.overlay_hit = None;
     if let Some(top) = m.top_overlay() {
         let focused = target == Some(top);
         if docked_overlay(m) == Some(top) && vs.placed.shows(BOTTOM) {
-            let b = vs.bottom_area;
-            let rows = fixed
-                .get(BOTTOM, b.width, false)
-                .lines
-                .len()
-                .saturating_sub(3) as u16;
-            let width = b.width.saturating_sub(4);
-            vs.overlay_hit = Some((top, b.y as i32 + 2, b.x + 2, width, rows));
+            vs.overlay_hit = Some((top, inside.y as i32, inside.x, inside.width, inside.height));
         } else {
             let (modal_cursor, inner) = modal(m, vs, top, buf, ctx, focused);
             vs.overlay_hit = Some((top, inner.y as i32, inner.x, inner.width, inner.height));
@@ -187,6 +180,8 @@ struct Frame<'a> {
     bring: Option<NodeId>,
     reveal: Reveal,
     cursor: Option<(u16, u16)>,
+    /// What is in the frame of a docked dialog.
+    inside: Rect,
 }
 
 impl Frame<'_> {
@@ -256,6 +251,13 @@ impl Frame<'_> {
         let room = bottom.lines.len().saturating_sub(usize::from(skip));
         vs.bottom_rows = rows::visible_rows(&bottom.rows, 0, room, area.y + skip);
         vs.bottom_area = area;
+        let (top, rows) = (u16::from(bottom.gap) + 1, bottom.lines.len() as u16);
+        self.inside = Rect::new(
+            area.x + 2,
+            area.y + top,
+            area.width.saturating_sub(4),
+            rows.saturating_sub(top + 1),
+        );
         if let Some((r, c)) = bottom.cursor {
             self.cursor = Some((area.x + c, area.y + r));
         }

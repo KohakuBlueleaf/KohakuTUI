@@ -1,6 +1,7 @@
 """Integration: ``App.layout`` and its areas, by keys, mouse and the size of the window."""
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -13,6 +14,7 @@ from kohakutui import (
     Composer,
     OneOf,
     Pane,
+    Picker,
     Row,
     Text,
     Tree,
@@ -236,3 +238,40 @@ def test_the_line_beside_several_areas_has_their_layer(app: App):
     app.area("above").update(background="#405060")
     until(app, lambda: len(behind(5)) == 2)
     assert layer in behind(5) and behind(20) == behind(5)
+
+
+@pytest.mark.parametrize("layout", [None, "areas", "line"])
+@pytest.mark.parametrize("live", [False, True])
+def test_a_click_in_a_docked_dialog_is_on_the_row_it_is_on(app: App, layout, live):
+    """With something live above it, under a line, and with neither."""
+    app.transcript.add(Text("said"))
+    app.bottom.add(Composer(placeholder="write"))
+    if live:
+        app.live.add(Text("working"))
+    if layout:
+        parts = [
+            Area(n, height="content") if n != "transcript" else Area(n)
+            for n in ("transcript", "live", "bottom")
+        ]
+        talk = Column(*parts, divider="line" if layout == "line" else None)
+        app.layout = Row(Area("side", width=20), talk)
+    picker = Picker(dock="input", title="Which?", items=["one", "two", "three"])
+    with ThreadPoolExecutor() as pool:
+        for wanted in ("three", "one", "two"):
+            chosen = pool.submit(app.run_dialog, picker)
+            until(app, lambda: column(app, "three") != -1)
+            row = next(y for y, line in enumerate(app.screen()) if wanted in line)
+            app.inject({"click": (column(app, wanted), row)})
+            assert chosen.result(10) == wanted
+            until(app, lambda: column(app, "three") == -1)
+
+
+def test_a_paste_while_find_is_open_is_what_is_looked_for(app: App):
+    for n in range(200):
+        app.transcript.add(Text(f"line {n} of it"))
+    app.bottom.add(Composer(placeholder="write"))
+    until(app, lambda: column(app, "line 199") != -1)
+    app.inject({"key": "ctrl+f"}, {"paste": "\nline 20 of\nand more"})
+    until(app, lambda: column(app, "line 20 of") != -1 and column(app, "1/1") != -1)
+    app.inject({"key": "esc"}, {"paste": "for the input"})
+    until(app, lambda: column(app, "for the input") != -1)

@@ -392,6 +392,22 @@ pub(crate) struct Find {
     pub total: usize,
 }
 
+impl Find {
+    /// Another character of what is looked for.
+    pub fn looks_for(&mut self, c: char) {
+        self.query.push(c);
+        (self.current, self.jump) = (0, true);
+    }
+
+    /// A paste goes into it as its first line with something in it.
+    pub fn pasted(&mut self, text: &str) {
+        let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+        for c in line.unwrap_or_default().chars() {
+            self.looks_for(if c.is_control() { ' ' } else { c });
+        }
+    }
+}
+
 impl ViewState {
     pub fn new(mode: Mode) -> Self {
         ViewState {
