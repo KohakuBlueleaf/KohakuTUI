@@ -20,8 +20,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install ruff black
-      - run: ruff check src/ tests/ scripts/
-      - run: black --check src/ tests/ scripts/
+      - run: ruff check src/ tests/ scripts/ examples/
+      - run: black --check src/ tests/ scripts/ examples/
 
   rust:
     name: Rust (fmt, clippy, stage tests)

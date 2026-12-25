@@ -146,6 +146,9 @@ answer = app.run_dialog(ktui.Scroll(
 
 ## Built-in keys
 
+Once an app has [commands](commands.md), f1 shows all keys and ctrl+k all commands, and the user can
+change those of the engine too.
+
 | Key | Does |
 | --- | ---- |
 | f2 (`answer_key`) | opens the oldest dialog that arrived unasked |
@@ -162,8 +165,8 @@ answer = app.run_dialog(ktui.Scroll(
 | `ctrl+c` / `esc` with text selected (full screen) | copies it once more and ends the selection / only ends it |
 | F6 / shift+F6 (full screen) | move the keys to the next / previous area: document, head row, panes, bottom |
 | esc / click on the input (full screen) | with the keys in the head row or a pane, gives them back to the input |
-| alt+←/→ (full screen, keys in a pane) | move that pane's divider |
-| pane divider (full screen) | drag resizes, double-click collapses, a click on a collapsed strip opens it |
+| alt+←/→ (full screen, keys in a pane or an area) | move its divider |
+| divider of a pane or an area (full screen) | drag resizes, double-click collapses, a click on a collapsed strip opens it |
 
 `app.bind("ctrl+b", "jobs")` turns a chord into an `action` event named `jobs`;
 `app.unbind(chord)` removes it.

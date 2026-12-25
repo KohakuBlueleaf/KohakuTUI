@@ -11,14 +11,18 @@ symbol font for the glyphs it lacks; pass ``--font`` / ``--symbols`` to override
 """
 
 import argparse
+import runpy
+import sys
 import threading
 import time
 import unicodedata
 from pathlib import Path
+from unittest.mock import patch
 
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
 
+import kohakutui
 from kohakutui import App
 from kohakutui.demo.agent import AgentDemo
 from kohakutui.demo.dashboard import Dashboard
@@ -28,6 +32,7 @@ from kohakutui.ui import Cell, Composer, Footer, Markdown, Picker, Text
 THEME = "kohaku-dark"
 # scenes shown side by side in the README share one terminal size, so their images match
 PAIR = (100, 26)
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 BACKGROUND = "#15121F"
 FOREGROUND = "#E4DFEE"
 WINDOW = "#0C0A12"
@@ -181,12 +186,50 @@ def scene_dashboard() -> list:
     return cells
 
 
+def play_example(name: str, *steps: tuple[str, dict]) -> list:
+    """Runs a file of ``examples/``; each step waits for a text and then does something."""
+    app = new_app(*PAIR, "fullscreen")
+    path = str(EXAMPLES / name)
+    with patch.object(kohakutui, "App", lambda **kwargs: app):
+        with patch.object(sys, "argv", [name]):
+            kwargs = {"run_name": "__main__"}
+            worker = threading.Thread(
+                target=runpy.run_path, args=(path,), kwargs=kwargs
+            )
+            worker.start()
+            for text, event in steps:
+                until(app, lambda: shown(app, text))
+                app.inject(event)
+            time.sleep(0.4)
+            app.sync()
+            cells = app.screen_cells()
+            app.stop()
+            worker.join(timeout=3)
+    return cells
+
+
+def scene_layout() -> list:
+    """A list and the file the cursor is on, side by side."""
+    down = {"key": "down"}
+    return play_example("files.py", ("README.md", down), ("training monitor", down))
+
+
+def scene_keys() -> list:
+    """The help page over a chat with its list of conversations."""
+    keys = {"text": "a"}, {"key": "f1"}
+    return play_example(
+        "chat.py", ("say something", keys[0]), ("ctrl+q leave", keys[1])
+    )
+
+
 SCENES = {
     "dashboard": scene_dashboard,
     "train": scene_train,
     "picker": scene_picker,
     "approval": scene_approval,
     "agent": scene_agent,
+    "layout": scene_layout,
+    "keys": scene_keys,
 }
 
 

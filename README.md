@@ -122,6 +122,16 @@ esc gives the input back, and the program keeps running behind it.</td>
 <td><b>Chat and assistant front ends.</b> Streamed Markdown, foldable steps (ctrl+o), grouped
 tool calls and background tasks under the input.</td>
 </tr>
+<tr>
+<td><img src="docs/images/layout.png" alt="A list of files beside the one the cursor is on"></td>
+<td><img src="docs/images/keys.png" alt="The help page over a chat with a list of conversations"></td>
+</tr>
+<tr>
+<td><b>Layouts.</b> Rows and columns of areas, another arrangement by the width of the window;
+in a narrow one the file takes the place of the list.</td>
+<td><b>Commands.</b> The line of keys and the help page come from one table; enter gives a
+command another key.</td>
+</tr>
 </table>
 
 ## Features
@@ -137,6 +147,12 @@ tool calls and background tasks under the input.</td>
 - **Full screen**: wheel scrolling, clickable and keyboard-navigable folds, hover, drag, double-
   and triple-click to select and copy source text (while text is selected, ctrl+c copies it
   and ends the selection; the next ctrl+c interrupts), a side panel.
+- **Layout**: rows and columns of areas with sizes, shares and limits, another arrangement by the
+  width of the window, dividers to drag; each area scrolls and has the keys by itself.
+- **Drawing**: `node.draw(tree)` takes the whole content each time and sends what differs; what
+  the user typed, opened or scrolled stays.
+- **Commands**: one table of names, keys and conditions; the line of keys, a help page and a list
+  to search come from it, and the user can change every key.
 - **Themes**: eight schemes (`kohaku-dark`, `kohaku-light`, `tokyo-night`, `solarized-*`,
   `colorblind-*`, `terminal`), truecolor with a 256-colour fallback, switchable at runtime.
 - **Terminals**: real pictures in kitty, Ghostty, iTerm2, WezTerm, Windows Terminal and others
@@ -154,6 +170,9 @@ tool calls and background tasks under the input.</td>
 | [Getting started](docs/getting-started.md) | Install, a first interactive app, modes, events, threads and asyncio |
 | [Concepts](docs/concepts.md) | Regions, nodes, sealing and scrollback, how a frame is made |
 | [Components](docs/components.md) | Every component and its props |
+| [Layout](docs/layout.md) | Full screen: areas in rows and columns, by the width of the window, dividers, folding |
+| [Drawing](docs/drawing.md) | `node.draw`: give the whole content each time, only what differs is sent |
+| [Commands](docs/commands.md) | One table for the keys, the last line, the help page and the list of commands |
 | [Dialogs and input](docs/dialogs.md) | Pickers, prompts, cards, docking, keys |
 | [Themes](docs/themes.md) | Schemes, colour roles, overrides, truecolor |
 | [Testing](docs/testing.md) | The headless backend: inject input, read the screen, screenshots |
@@ -179,13 +198,14 @@ After changing Rust code, run `uv pip install -e ".[dev]"` again (or `maturin de
 pytest tests/ -q                                     # Python: unit, integration, e2e, static
 cargo test --no-default-features                     # Rust: every stage
 cargo fmt --check && cargo clippy --all-targets --features python -- -D warnings
-black --check src/ tests/ scripts/ && ruff check src/ tests/ scripts/
+black --check src/ tests/ scripts/ examples/ && ruff check src/ tests/ scripts/ examples/
 uv run --with pillow --with fonttools python scripts/screenshots.py   # regenerate the images
 ```
 
 ```text
 src/kohakutui-rust/   the engine crate (kohakutui._rs with the `python` feature)
 src/kohakutui/        the Python SDK
+examples/             whole programs, one file each
 tests/                static contracts + e2e / integration / unit (see tests/README.md)
 docs/                 user documentation and the README images
 scripts/              release versioning, screenshots

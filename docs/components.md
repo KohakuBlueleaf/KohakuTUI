@@ -16,6 +16,9 @@ height. Text with a background of its own (a selection, a user message) keeps it
 
 ![Panes, tabs and footer with a rule between them, and on a surface layer](images/components/layers.png)
 
+Every component takes `key`, a name for `node.draw` and for its events, and `feed`, its data piece
+by piece; see [Drawing](drawing.md).
+
 `tone` props take a colour role (`muted`, `faint`, `accent`, `tool`, `agent`, `running`,
 `attention`, `danger`, `ok`, …), a palette name or `#rrggbb`; see [Themes](themes.md).
 
@@ -335,6 +338,11 @@ Typing into a `number` replaces its value; a focused `text` field draws a caret.
 
 One status line: `left` and `right` text.
 
+### `Hints`
+
+One line of the keys that work now, each with its word, from the table of
+[commands](commands.md); as many as fit, whole. `right=True` puts them at the right end.
+
 ## Full-screen chrome
 
 Drawn in full screen only, so an inline app can build them and lose nothing.
@@ -412,7 +420,7 @@ Scrolled up, the full-screen transcript stays where it is while messages arrive 
 the "↓ N new" line counts them (ctrl+end goes back to following). The last user message
 above the view stays on its top row. A control that gets the keys, or the row a key moves to in
 a list, comes into view, in the document and in panes. F6 / shift+F6 move the keys between areas: the
-document, the head row, each open pane and the bottom.
+document, the head row, each open pane and the bottom, or the areas of the [layout](layout.md).
 
 ## Dialogs
 

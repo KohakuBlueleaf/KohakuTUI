@@ -106,12 +106,14 @@ attributes or `ev.data`:
 | `select` | picker, card, button, scroll keys | `value`, `index` |
 | `change` | inputs that report edits | `value` |
 | `close` | a dialog closed without an answer | `reason` (`escape`, `back`, …) |
-| `action` | a bound chord (`app.bind`), or `escape` with no dialog open | `name` |
+| `action` | a [command](commands.md) or a bound chord (`app.bind`), or `escape` with no dialog open | `name` |
 | `interrupt` | ctrl+c with `interrupt="event"` | `count` |
 | `mode_changed` | inline ↔ full screen | `mode` |
 | `copy` | text selected in full screen | `text`, `to` (`clipboard`, `tmux` or `terminal`) |
 | `keys` | keys go to another node now (with `App(report_keys=True)`) | `id` (None: to none) |
 | `link` | a link clicked in full screen (opened in the browser unless `open_links=False`) | `url` |
+| `area` | an area of the [layout](layout.md) has another size | `name`, `columns`, `rows`, `shown`, `folded`, `by_user` |
+| `keys_changed` | the user gave a command another key | `keys` |
 | `resize`, `ready`, `stopped`, `error` | the engine | |
 
 Three ways to receive them:
@@ -119,6 +121,9 @@ Three ways to receive them:
 ```python
 @app.on("submit", composer)         # a callback (runs on the event pump thread)
 def on_submit(ev): ...
+
+@app.on("change", key="tags")       # the node with that key, whichever it is
+def on_tags(ev): ...
 
 for ev in app.events(): ...         # the calling thread; ends after "stopped"
 
@@ -165,3 +170,4 @@ lines like everything else.
 
 - [Concepts](concepts.md): how regions, sealing and frames fit together.
 - [Components](components.md): what you can put on screen.
+- [Layout](layout.md), [Drawing](drawing.md) and [Commands](commands.md): full-screen programs.

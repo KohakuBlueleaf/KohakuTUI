@@ -12,6 +12,7 @@ such as "design §5" in code and READMEs point into it. Read §1–§5 before ch
 ```text
 src/kohakutui-rust/   engine crate; lib.rs holds the `_rs` pymodule (feature `python`)
 src/kohakutui/        Python SDK over kohakutui._rs
+examples/             whole programs, played by tests/e2e/test_examples.py
 tests/                static/, e2e/, integration/, unit/ (Python); Rust tests in <module>/tests.rs
 docs/                 public docs (protocol, sdk), added as they are written
 plans/                local design and working plans (gitignored)
@@ -48,7 +49,7 @@ plans/                local design and working plans (gitignored)
 - Target Python 3.10+ (abi3 wheel). Modern hints: `list`, `dict`, `X | None`.
 - Prefer `match`/`case` over deep `if`/`elif`.
 - No `print()` in library code. CLI entry points (`__main__.py`) may print.
-- black (default width) and `ruff check` over `src/` and `tests/`.
+- black (default width) and `ruff check` over `src/`, `tests/` and `examples/`.
 
 ### Imports
 1. No imports inside functions (except an optional dependency, such as `tqdm`).

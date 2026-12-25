@@ -31,6 +31,9 @@ The screen is a few fixed regions. Every node lives in one of them.
 | `head` | a row across the top, usually a `TabStrip` of pages | hidden | top row, above the panes |
 | `overlays` | dialogs | at the input, or above it | at the input (docked) or a centred box |
 
+In full screen these are the areas of the ready-made layout `CHAT`. `app.layout` puts them, and
+areas of your own, where you want them; see [Layout](layout.md).
+
 ### Documents
 
 `app.transcript` is one document. `app.add_document()` makes another: add cells to it the
@@ -67,6 +70,7 @@ cell.seal()                         # finished; no further changes
 | ---- | ---- |
 | `add(spec, index=None)` | creates a child; a spec's `children` are created with it |
 | `update(**props)` | changes props; a prop set to `None` returns to its default |
+| `draw(tree)` | makes `tree` what is in it and sends only the difference; see [Drawing](drawing.md) |
 | `append(data)` | streams into the node (text, Markdown source, log lines, chart points) |
 | `seal()` | finishes the node and its subtree |
 | `move(parent, index=None)` | re-parents it |

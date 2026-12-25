@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "kohakutui"
-version = "0.3.19"
+version = "0.4.0"
 dependencies = [
  "crossbeam-channel",
  "crossterm",
