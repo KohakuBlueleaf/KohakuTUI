@@ -438,6 +438,14 @@ impl Component for Field {
         vec![clip(Line::from(spans), w)]
     }
 
+    fn written(&self) -> Option<bool> {
+        match self.control {
+            Control::Text | Control::Date => Some(!self.editor.is_empty()),
+            Control::Number => Some(true),
+            _ => None,
+        }
+    }
+
     fn focusable(&self) -> bool {
         !self.disabled
     }

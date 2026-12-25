@@ -3,6 +3,7 @@
 //! A component renders itself as lines at a width and handles the keys sent to it while focused.
 //! Containers (`stack`, `cell`) render only their own header; the view lays out their children.
 
+mod area;
 mod bars;
 mod button;
 mod cell;
@@ -39,6 +40,7 @@ use thiserror::Error;
 
 use crate::proto::Value;
 
+pub use area::{Area, Hints};
 pub use bars::Bars;
 pub use button::Button;
 pub use cell::{fold_marker, Cell, Role};
@@ -198,6 +200,10 @@ pub trait Component: Send + Any {
     }
     fn focusable(&self) -> bool {
         false
+    }
+    /// Whether something is written in it; None when the user does not write in it.
+    fn written(&self) -> Option<bool> {
+        None
     }
     /// Handles input while focused; returns whether it consumed it.
     fn on_input(&mut self, _input: &Input, _out: &mut Vec<Emit>) -> bool {

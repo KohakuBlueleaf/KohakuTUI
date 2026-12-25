@@ -17,7 +17,7 @@ use crate::proto::python::{to_py, to_value};
 use crate::proto::Mode;
 use crate::term::{reset_terminal, Backend, Keyboard, Pictures, Terminal, TestScreen};
 use crate::text::theme::rgb;
-use crate::view::Chord;
+use crate::view::{sequence, Chord, Now, When, OWN};
 use crate::widgets::Input;
 
 impl From<RuntimeError> for PyErr {
@@ -423,9 +423,42 @@ fn py_shows_pictures() -> Option<bool> {
     }
 }
 
+/// Raises a ValueError unless `keys` is a key, or several one after another ("esc esc").
+#[pyfunction(name = "check_keys")]
+fn py_check_keys(keys: &str) -> PyResult<()> {
+    sequence(keys)
+        .map(|_| ())
+        .map_err(|e| PyValueError::new_err(format!("{keys:?}: {e}")))
+}
+
+/// The flags a condition names; a ValueError when it cannot be read.
+#[pyfunction(name = "check_when")]
+fn py_check_when(when: &str) -> PyResult<Vec<String>> {
+    let read = When::parse(when);
+    let read = read.map_err(|e| PyValueError::new_err(format!("{when:?}: {e}")))?;
+    Ok(read.flags().into_iter().map(str::to_owned).collect())
+}
+
+/// The flags the engine sets itself.
+#[pyfunction(name = "engine_flags")]
+fn py_engine_flags() -> Vec<&'static str> {
+    Now::default().flags().map(|(name, _)| name).to_vec()
+}
+
+/// The commands the engine has itself: (name, key, title).
+#[pyfunction(name = "engine_commands")]
+fn py_engine_commands() -> Vec<(&'static str, &'static str, &'static str)> {
+    let there = OWN.iter().filter(|o| o.exists());
+    there.map(|o| (o.name(), o.key(), o.title())).collect()
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySession>()?;
     m.add_function(wrap_pyfunction!(py_reset_terminal, m)?)?;
     m.add_function(wrap_pyfunction!(py_shows_pictures, m)?)?;
+    m.add_function(wrap_pyfunction!(py_check_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(py_check_when, m)?)?;
+    m.add_function(wrap_pyfunction!(py_engine_flags, m)?)?;
+    m.add_function(wrap_pyfunction!(py_engine_commands, m)?)?;
     Ok(())
 }

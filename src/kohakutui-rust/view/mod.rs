@@ -3,25 +3,41 @@
 //! open) never reaches Python.
 
 mod chord;
+mod commands;
 mod doc;
 mod flush;
+mod frame;
+mod inline;
 mod input;
-mod layout;
-mod panes;
+mod keys;
+mod notices;
+mod place;
 mod render;
+mod rows;
 mod select;
 #[cfg(test)]
 mod tests;
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::proto::{Level, Mode, NodeId};
+use ratatui::layout::Rect;
+
+use crate::model::{Model, BOTTOM, LIVE, TRANSCRIPT};
+use crate::proto::{Event, Level, Mode, NodeId};
+use crate::widgets::Hints;
 
 pub use chord::Chord;
+#[cfg(feature = "python")]
+pub(crate) use commands::{sequence, Now, When, OWN};
+pub(crate) use commands::{Command, Commands, Own};
 pub use flush::{flush_all, take_flushable, Backlog};
-pub use input::{handle_input, handle_mouse, Outcome};
-pub use layout::{fullscreen, hover_link, inline, input_target, link_hits, Screen};
+pub use frame::{fullscreen, hover_link, link_hits};
+pub use inline::{inline, Screen};
+pub use input::{handle_input, handle_mouse, run, Outcome};
+pub use keys::input_target;
+pub(crate) use place::Layouts;
 pub use select::{at_edge, autoscroll, settle};
 
 /// A transient notice shown above the bottom region.
@@ -90,16 +106,85 @@ impl ViewState {
         }
     }
 
-    /// The layout of the shown document, once it was drawn in full screen.
-    pub(crate) fn laid(&mut self, m: &crate::model::Model) -> Option<&mut doc::Laid> {
-        self.layouts.get_mut(&m.doc())
+    /// The view of a document, or of an area or pane with its own children.
+    pub(crate) fn view(&mut self, id: NodeId) -> &mut doc::View {
+        self.views.entry(id).or_insert_with(|| doc::View::new(id))
+    }
+
+    /// The views on the last full-screen frame, each with its area or side pane.
+    pub(crate) fn on_screen(&self) -> impl Iterator<Item = (NodeId, &doc::View)> {
+        let kept = |(area, id): &(NodeId, NodeId)| Some((*area, self.views.get(id)?));
+        self.drawn.iter().filter_map(kept)
+    }
+
+    /// The area whose text is at a place of the screen.
+    pub(crate) fn area_at(&self, at: (u16, u16)) -> Option<NodeId> {
+        let mut views = self.on_screen();
+        let under = views.find(|(_, v)| v.area.contains(at.into()));
+        under.map(|(area, _)| area)
     }
 
     /// Nodes are drawn otherwise from now on (another theme, language or kind of links).
     pub(crate) fn restyle(&mut self) {
-        for laid in self.layouts.values_mut() {
-            laid.restyle();
+        for view in self.views.values_mut() {
+            view.laid.restyle();
         }
+    }
+
+    /// Gives `area` the keys, and opens it when it is closed.
+    pub(crate) fn enter(&mut self, area: NodeId) {
+        if let Some(key) = self
+            .placed
+            .area(area)
+            .filter(|p| p.strip)
+            .and_then(|p| p.folds.clone())
+        {
+            self.changed.change(&key, |held| held.folded = Some(false));
+        }
+        self.focus_on(area);
+    }
+
+    /// The keys that work now, for the lines that show them.
+    pub(crate) fn show_hints(&self, m: &mut Model) {
+        let ids: Vec<NodeId> = m.hints().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let entries = self
+            .commands
+            .hints(&commands::Now::new(m, self, input_target(m, self)));
+        for id in ids {
+            let comp = m.node_mut(id).map(|n| &mut *n.comp as &mut dyn Any);
+            let hints = comp.and_then(|c| c.downcast_mut::<Hints>());
+            if hints.is_some_and(|h| h.show(entries.clone())) {
+                m.bump(id);
+            }
+        }
+    }
+
+    /// The areas of an application's layout that have another size than it was told, or came
+    /// or went.
+    pub(crate) fn area_events(&mut self, m: &Model) -> Vec<Event> {
+        if self.layout.is_none() || self.drag.is_some() {
+            return Vec::new();
+        }
+        let ours = |id: &NodeId| *id == TRANSCRIPT || m.is_area(*id);
+        let mut now = self.placed.sizes();
+        now.retain(|id, _| ours(id));
+        let was = std::mem::replace(&mut self.told, now);
+        let by_user = std::mem::take(&mut self.by_user);
+        let mut ids: Vec<NodeId> = was.keys().chain(self.told.keys()).copied().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.retain(|id| m.contains(*id) && was.get(id) != self.told.get(id));
+        ids.into_iter()
+            .map(|id| {
+                let size = self.told.get(&id).copied();
+                let (columns, rows, folded) = size.unwrap_or_default();
+                let shown = size.is_some() && !folded;
+                Event::Area { id, columns, rows, shown, folded, by_user: by_user.contains(&id) }
+            })
+            .collect()
     }
 
     /// Ends a text selection.
@@ -107,32 +192,91 @@ impl ViewState {
         select::clear(self);
     }
 
-    /// Moves the per-document view state to the model's shown document, when it changed: the
-    /// old one keeps its scroll for later, the new one gets its own back; navigation,
-    /// selection, follow and a focus left in the old document end.
-    pub(crate) fn switch_doc(&mut self, m: &crate::model::Model) {
-        let now = m.doc();
-        if now == self.shown {
+    /// The layout for the window as it is, None while the application has none of its own.
+    pub(crate) fn own_layout(&self, m: &Model) -> Option<place::Item> {
+        let item = self.layout.as_ref()?.at(self.screen_width)?;
+        Some(item.with_chat(&place::chat(m, self.screen_width)))
+    }
+
+    /// The areas of that layout, whether shown now or behind another one; None without one: a
+    /// chat has every region.
+    pub(crate) fn areas(&self, m: &Model) -> Option<Vec<NodeId>> {
+        if self.mode == Mode::Inline {
+            return Some(vec![TRANSCRIPT, LIVE, BOTTOM]);
+        }
+        let there = self
+            .own_layout(m)?
+            .there((self.screen_width, self.screen_height));
+        Some(there.map_or(Vec::new(), |t| t.leaves()))
+    }
+
+    /// Whether `area` was on the last frame; without a layout of the application every region
+    /// counts as shown.
+    pub(crate) fn shows(&self, area: NodeId) -> bool {
+        self.layout.is_none() || self.placed.shows(area)
+    }
+
+    /// The area that keys act on which no control uses: the named one that has the keys, else
+    /// the transcript, else the one that had them last.
+    pub(crate) fn active(&self, m: &Model) -> NodeId {
+        let keys = keys::input_target(m, self).and_then(|t| m.area_of(t));
+        let named = |a: &NodeId| m.is_area(*a) && self.placed.shows(*a);
+        if let Some(area) = keys.filter(named) {
+            return area;
+        }
+        if self.shows(TRANSCRIPT) {
+            return TRANSCRIPT;
+        }
+        let last = self.recent.iter().copied().find(named);
+        let first = || self.placed.areas.iter().map(|p| p.leaf.id).find(named);
+        last.or_else(first).unwrap_or(TRANSCRIPT)
+    }
+
+    /// The view those keys scroll.
+    pub(crate) fn active_view(&mut self, m: &Model) -> &mut doc::View {
+        let area = self.active(m);
+        self.view(m.shown_in(area))
+    }
+
+    /// Notes which area has the keys, and where in it, when the user or the application gave
+    /// them to it.
+    pub(crate) fn track_keys(&mut self, m: &Model, target: Option<NodeId>) {
+        let Some(target) = target.filter(|_| self.focus.is_some()) else {
             return;
+        };
+        let Some(area) = m.area_of(target) else {
+            return;
+        };
+        self.recent.retain(|a| *a != area && m.contains(*a));
+        self.recent.insert(0, area);
+        if target != area {
+            self.last_in.retain(|a, _| m.contains(*a));
+            self.last_in.insert(area, target);
         }
-        if m.contains(self.shown) {
-            self.doc_scroll.insert(self.shown, self.scroll);
+    }
+
+    /// Where every area shows another document than on the last frame, the old one keeps how far
+    /// it is scrolled for later; navigation, selection and a focus left in it end.
+    pub(crate) fn follow_docs(&mut self, m: &Model) {
+        let areas: Vec<NodeId> = m.documents().map(|(area, _)| area).collect();
+        let known = self.shown.keys().copied().filter(|a| !areas.contains(a));
+        let gone: Vec<NodeId> = known.collect();
+        for area in areas.into_iter().chain(gone) {
+            let now = m.shown_in(area);
+            let was = self.shown.insert(area, now).unwrap_or(area);
+            if was == now {
+                continue;
+            }
+            if let Some(view) = self.views.get_mut(&was) {
+                view.leave();
+            }
+            let left = |id: &NodeId| m.doc_of(*id).is_some() && m.area_of(*id).is_none();
+            self.nav = None;
+            self.selection = None;
+            self.focus = self.focus.filter(|f| !left(f));
         }
-        self.doc_scroll.retain(|id, _| m.contains(*id));
-        self.scroll = self.doc_scroll.remove(&now).unwrap_or(0);
-        self.shown = now;
-        self.nav = None;
-        self.selection = None;
-        self.hold = None;
-        self.follow_top = None;
-        self.anchor = None;
-        self.unseen = 0;
-        if self
-            .focus
-            .is_some_and(|f| m.doc_of(f).is_some_and(|d| d != now))
-        {
-            self.focus = None;
-        }
+        self.shown.retain(|area, _| m.contains(*area));
+        self.views.retain(|id, _| m.contains(*id));
     }
 }
 
@@ -141,9 +285,9 @@ impl ViewState {
 pub struct ViewState {
     pub mode: Mode,
     pub focus: Option<NodeId>,
-    /// Full-screen transcript scroll, in lines up from the bottom.
-    pub scroll: usize,
     pub bindings: Vec<(Chord, String)>,
+    /// The table of commands, with the flags their conditions name.
+    pub(crate) commands: Commands,
     pub toasts: Vec<Toast>,
     /// Full screen opens every folded cell (ctrl+o).
     pub expand_all: bool,
@@ -164,47 +308,43 @@ pub struct ViewState {
     pub(crate) follow_keys: bool,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
-    /// Foldable headers on the last full-screen frame: (row, width, node).
-    pub(crate) hits: Vec<(u16, u16, NodeId)>,
-    /// Scroll boxes on the last full-screen frame: (first row, height, node).
-    pub(crate) scroll_hits: Vec<(u16, u16, NodeId)>,
+    /// The application's layouts of the full screen; None: the one of a chat.
+    pub(crate) layout: Option<Layouts>,
+    /// What the user made of the sizes in them.
+    pub(crate) changed: place::Changed,
+    /// Where everything was on the last full-screen frame.
+    pub(crate) placed: place::Placed,
+    /// Areas, the one that had the keys last first, and what had them in each.
+    pub(crate) recent: Vec<NodeId>,
+    pub(crate) last_in: HashMap<NodeId, NodeId>,
+    /// Areas the user resized, folded or opened since the last frame, and what the application
+    /// was told of each: (columns, rows, folded).
+    pub(crate) by_user: Vec<NodeId>,
+    pub(crate) told: HashMap<NodeId, (u16, u16, bool)>,
+    /// Every document, area and pane that was drawn, and what each area showed.
+    pub(crate) views: HashMap<NodeId, doc::View>,
+    pub(crate) shown: HashMap<NodeId, NodeId>,
+    /// The views on the last full-screen frame: (area, document or the area itself).
+    pub(crate) drawn: Vec<(NodeId, NodeId)>,
     /// Full screen: where linked cells were drawn, as (row, first col, end col, link id).
     pub(crate) link_hits: Vec<(u16, u16, u16, u32)>,
-    /// Full screen: the scroll of documents not shown now, restored when shown again.
-    pub(crate) doc_scroll: std::collections::HashMap<NodeId, usize>,
-    /// Full screen: panes as laid out on the last frame, and each pane's scroll (rows from top).
-    pub(crate) pane_hits: Vec<panes::PaneHit>,
-    pub(crate) pane_scroll: std::collections::HashMap<NodeId, usize>,
-    /// A divider being dragged, and the last divider press (for double-clicks).
-    pub(crate) drag: Option<panes::Drag>,
-    pub(crate) divider_click: Option<(NodeId, std::time::Instant)>,
+    /// A line between two areas being dragged, and the last press on one (for double-clicks).
+    pub(crate) drag: Option<input::Drag>,
+    pub(crate) divider_click: Option<(NodeId, Instant)>,
     /// The head row's children as drawn: (row, rows, node, first row shown), and its left edge.
     pub(crate) head_rows: Vec<(u16, u16, NodeId, u16)>,
-    pub(crate) head_area: ratatui::layout::Rect,
+    pub(crate) head_area: Rect,
     /// The bottom region as drawn in full screen (clicks focus what is under them).
     pub(crate) bottom_rows: Vec<(u16, u16, NodeId, u16)>,
-    pub(crate) bottom_area: ratatui::layout::Rect,
-    /// The transcript's rect on the last full-screen frame, and the rows of its top-level
-    /// nodes that are not cells (pages: trees, tables), which take clicks like pane content.
-    pub(crate) main_area: ratatui::layout::Rect,
-    pub(crate) doc_rows: Vec<(u16, u16, NodeId, u16)>,
-    /// Input controls inside the transcript's cells and containers.
-    pub(crate) control_rows: Vec<ControlSpot>,
-    /// The document drawn on the last frame: a change (shown, or the shown one removed) resets
-    /// the per-document view state.
-    pub(crate) shown: NodeId,
-    /// Follow: where the top of the view was on the last frame (scrolled up), and messages
-    /// that arrived below the view since the user scrolled up.
-    pub(crate) anchor: Option<Anchor>,
-    pub(crate) unseen: usize,
-    /// The screen width on the last full-screen frame (caps pane widths).
+    pub(crate) bottom_area: Rect,
+    /// The screen size on the last full-screen frame.
     pub(crate) screen_width: u16,
     pub(crate) screen_height: u16,
     /// The header under the mouse pointer (full screen).
     pub(crate) hover: Option<NodeId>,
     /// The link under the pointer (full screen), drawn highlighted.
     pub(crate) link_hover: Option<u32>,
-    /// The header focused in transcript navigation (ctrl+↑ in full screen); keys go to it.
+    /// The header focused in navigation (ctrl+↑ in full screen); keys go to it.
     pub(crate) nav: Option<NodeId>,
     /// Full-screen text selection (see `select`), the areas it can start in as drawn on the
     /// last frame, and the last click.
@@ -213,29 +353,23 @@ pub struct ViewState {
     pub(crate) last_click: Option<select::LastClick>,
     /// The click just given to a node did something there.
     pub(crate) pressed: bool,
-    /// The view follows new lines but is held still for a selection: its scroll meanwhile.
-    pub(crate) hold: Option<usize>,
-    /// Where the top of the view was on the last frame that followed, and the number of
-    /// top-level nodes below that one then.
-    pub(crate) follow_top: Option<(NodeId, usize, usize)>,
     /// Selected text waiting for the engine to put it on the clipboard.
     pub(crate) copied: Option<String>,
-    /// Full screen: the layout of each document that was shown.
-    pub(crate) layouts: HashMap<NodeId, doc::Laid>,
-    /// The next frame lays the whole document out, however long that takes.
+    /// The next frame lays every view out as a whole, however long that takes.
     pub(crate) whole: bool,
     /// The last frame left some of that to the next ones.
     pub(crate) unfinished: bool,
-    /// Full screen: find in the shown document (ctrl+f).
+    /// Full screen: find (ctrl+f).
     pub(crate) find: Option<Find>,
     /// Where the find bar's caret was drawn on the last frame.
     pub(crate) find_caret: Option<(u16, u16)>,
 }
 
-/// Find in the transcript: the query, whether keys go to it, and the match being shown,
+/// Find in what an area shows: the query, whether keys go to it, and the match being shown,
 /// counted from the bottom (0 = the newest), moved to on the next frame when `jump` is set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Find {
+    pub area: NodeId,
     pub query: String,
     pub editing: bool,
     pub current: usize,
@@ -249,8 +383,8 @@ impl ViewState {
         ViewState {
             mode,
             focus: None,
-            scroll: 0,
             bindings: Vec::new(),
+            commands: Commands::default(),
             toasts: Vec::new(),
             expand_all: false,
             overlay_blur: None,
@@ -261,24 +395,23 @@ impl ViewState {
             shown_focus: None,
             follow_keys: false,
             seen_top: None,
-            hits: Vec::new(),
-            scroll_hits: Vec::new(),
+            layout: None,
+            changed: place::Changed::default(),
+            placed: place::Placed::default(),
+            recent: Vec::new(),
+            last_in: HashMap::new(),
+            by_user: Vec::new(),
+            told: HashMap::new(),
+            views: HashMap::new(),
+            shown: HashMap::new(),
+            drawn: Vec::new(),
             link_hits: Vec::new(),
-            doc_scroll: std::collections::HashMap::new(),
-            pane_hits: Vec::new(),
-            pane_scroll: std::collections::HashMap::new(),
             drag: None,
             divider_click: None,
             head_rows: Vec::new(),
-            head_area: ratatui::layout::Rect::default(),
+            head_area: Rect::default(),
             bottom_rows: Vec::new(),
-            bottom_area: ratatui::layout::Rect::default(),
-            main_area: ratatui::layout::Rect::default(),
-            doc_rows: Vec::new(),
-            control_rows: Vec::new(),
-            shown: crate::model::TRANSCRIPT,
-            anchor: None,
-            unseen: 0,
+            bottom_area: Rect::default(),
             screen_width: 80,
             screen_height: 24,
             hover: None,
@@ -288,10 +421,7 @@ impl ViewState {
             surfaces: Vec::new(),
             last_click: None,
             pressed: false,
-            hold: None,
-            follow_top: None,
             copied: None,
-            layouts: HashMap::new(),
             whole: false,
             unfinished: false,
             find: None,
@@ -309,7 +439,7 @@ impl ViewState {
     }
 
     /// Notes which held dialog the frame being drawn at `now` offers.
-    pub(crate) fn track_held(&mut self, m: &crate::model::Model, now: Instant) {
+    pub(crate) fn track_held(&mut self, m: &Model, now: Instant) {
         let next = m.held().next();
         if next != self.offered.map(|(id, _)| id) {
             self.offered = next.map(|id| (id, now));

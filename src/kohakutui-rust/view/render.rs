@@ -514,7 +514,7 @@ pub(crate) fn navigable(m: &Model, id: NodeId) -> bool {
 pub(crate) fn first_control(m: &Model, id: NodeId) -> Option<NodeId> {
     let open = !foldable(m, id) && m.node(id).is_some_and(|n| !n.sealed);
     let mut inside = m.subtree(id).into_iter().filter(|_| open);
-    inside.find(|i| super::input::takes_keys(m, *i))
+    inside.find(|i| super::keys::takes_keys(m, *i))
 }
 
 /// Whether a node folds: a collapsed titled cell, or a batch at its threshold.

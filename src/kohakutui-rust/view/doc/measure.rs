@@ -24,6 +24,8 @@ struct Drawing {
     heads: Vec<(usize, NodeId)>,
     scrolls: Vec<(usize, usize, NodeId)>,
     controls: Controls,
+    own: usize,
+    caret: Option<(u16, u16)>,
 }
 
 fn draw_entry(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> Drawing {
@@ -35,14 +37,15 @@ fn draw_entry(m: &Model, id: NodeId, width: u16, ctx: &Ctx) -> Drawing {
         if navigable(m, id) {
             heads.insert(0, (0, id));
         }
-        return Drawing { lines: parts.all(), heads, scrolls, controls };
+        return Drawing { lines: parts.all(), heads, scrolls, controls, ..Default::default() };
     }
     // a page's own nodes draw the focus too, containers down to the control
-    let mut sink = None;
+    let mut caret = None;
     let (lines, mut controls) =
-        collect_controls(|| node_lines(m, id, width, ctx, ctx.focus, &mut sink));
+        collect_controls(|| node_lines(m, id, width, ctx, ctx.focus, &mut caret));
+    let own = controls.iter().find(|d| d.id == id).map_or(0, |d| d.rows);
     controls.retain(|d| d.id != id);
-    Drawing { lines, controls, ..Default::default() }
+    Drawing { lines, controls, own, caret, ..Default::default() }
 }
 
 /// How much time a frame has for entries the view does not show.
@@ -84,8 +87,11 @@ impl Laid {
             e.height = d.lines.len();
             self.moved = self.moved.min(i);
         }
-        e.heads = d.heads.into();
-        e.scrolls = d.scrolls.into();
+        (e.heads, e.scrolls) = match look.folds {
+            true => (d.heads.into(), d.scrolls.into()),
+            false => Default::default(),
+        };
+        (e.own, e.caret) = (d.own, d.caret);
         e.controls = d.controls.into();
         e.lines = Some(d.lines);
         self.kept.insert(e.id);

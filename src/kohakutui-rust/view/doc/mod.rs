@@ -1,4 +1,7 @@
-//! The shown document in full screen: where each line of it is, and the lines near the view.
+//! What scrolls in full screen: a document, an area or a side pane, laid out child by child.
+//!
+//! `View` is how far it is scrolled and where its parts were drawn, `Laid` where each line of it
+//! is, with the lines near the view.
 //!
 //! Every child of the document has an entry: its height, and the headers, boxes and controls
 //! in it. Lines are kept only of what is near the view; the rest is drawn again when the view,
@@ -17,13 +20,145 @@ mod walk;
 
 use std::collections::{HashMap, HashSet};
 
+use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use super::render::Drawn;
+use super::{Anchor, ControlSpot};
+use crate::model::Model;
 use crate::proto::NodeId;
 use crate::widgets::Ctx;
 
-pub(crate) use draw::draw;
+pub(crate) use draw::{draw, Asked};
+
+/// What stays where it is while the content changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Keep {
+    /// The end, until the user scrolls up; then the line at the top.
+    #[default]
+    End,
+    /// The line at the top; the beginning while that is in view.
+    Place,
+    /// The number of the line at the top.
+    Number,
+}
+
+/// How a view is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Manner {
+    /// Blank lines between its children.
+    pub gap: usize,
+    /// Cells open and close in it, and the wheel turns the boxes in it.
+    pub folds: bool,
+    pub keep: Keep,
+    /// The question above stays on the first row and how much is below is said on the last one;
+    /// otherwise two marks at the right show that there is more.
+    pub notes: bool,
+}
+
+impl Default for Manner {
+    fn default() -> Self {
+        Manner { gap: 1, folds: true, keep: Keep::End, notes: true }
+    }
+}
+
+/// How far a document, an area or a pane is scrolled, and what of it was drawn where.
+#[derive(Debug)]
+pub(crate) struct View {
+    /// Lines up from the end.
+    pub scroll: usize,
+    /// The first line in view on the last frame; what stays with `Keep::Number`.
+    pub top: usize,
+    /// With `Keep::Place`: the beginning is in view and stays there.
+    pub at_top: bool,
+    /// Where the top of the view was on the last frame (not at an end that is followed), and
+    /// messages that arrived below the view since the user scrolled up.
+    pub anchor: Option<Anchor>,
+    pub unseen: usize,
+    /// It follows new lines but is held still for a selection: its scroll meanwhile.
+    pub hold: Option<usize>,
+    /// Where the top of the view was on the last frame that followed, and the number of
+    /// children below that one then.
+    pub follow_top: Option<(NodeId, usize, usize)>,
+    /// It was on the screen before, and another one took its place.
+    pub seen: bool,
+    pub manner: Manner,
+    pub laid: Laid,
+    /// Where it was drawn on the last frame it was on.
+    pub area: Rect,
+    /// Its children that take clicks themselves (pages: trees, tables): (row, rows, node, first
+    /// row shown).
+    pub rows: Vec<(u16, u16, NodeId, u16)>,
+    /// The input controls inside its cells and containers.
+    pub controls: Vec<ControlSpot>,
+    /// Foldable headers: (row, width, node).
+    pub heads: Vec<(u16, u16, NodeId)>,
+    /// Scroll boxes: (first row, height, node).
+    pub boxes: Vec<(u16, u16, NodeId)>,
+}
+
+impl View {
+    pub fn new(id: NodeId) -> Self {
+        View {
+            scroll: 0,
+            top: 0,
+            at_top: true,
+            anchor: None,
+            unseen: 0,
+            hold: None,
+            follow_top: None,
+            seen: false,
+            manner: Manner::default(),
+            laid: Laid::new(id),
+            area: Rect::default(),
+            rows: Vec::new(),
+            controls: Vec::new(),
+            heads: Vec::new(),
+            boxes: Vec::new(),
+        }
+    }
+
+    /// The user scrolls it by `lines`.
+    pub fn by(&mut self, up: bool, lines: usize) {
+        if self.manner.keep == Keep::Number {
+            self.top = match up {
+                true => self.top.saturating_sub(lines),
+                false => self.top + lines,
+            };
+            return;
+        }
+        self.at_top &= up;
+        self.scroll = match up {
+            true => self.scroll + lines,
+            false => self.scroll.saturating_sub(lines),
+        };
+    }
+
+    /// Scrolls it to its beginning or its end.
+    pub fn to(&mut self, beginning: bool) {
+        // the next frame brings a scroll past the beginning back to it
+        const FAR: usize = usize::MAX / 2;
+        self.at_top = beginning;
+        self.scroll = if beginning { FAR } else { 0 };
+        self.top = if beginning { 0 } else { FAR };
+        self.anchor = None;
+    }
+
+    /// Another view took its place: it keeps only how far it is scrolled.
+    pub fn leave(&mut self) {
+        self.seen = true;
+        (self.hold, self.follow_top, self.anchor) = (None, None, None);
+        self.unseen = 0;
+    }
+
+    /// Lets it follow new lines again after a selection, unless the user scrolled.
+    pub fn let_go(&mut self) {
+        if self.hold.take() == Some(self.scroll) {
+            self.scroll = 0;
+            self.anchor = None;
+        }
+    }
+}
 
 /// One child of the document.
 #[derive(Debug)]
@@ -31,10 +166,12 @@ struct Entry {
     id: NodeId,
     /// The node's version when the entry was made.
     version: u64,
-    /// The first line, the blank one above it included, and how many are shown above it.
+    /// The first line, the blank ones above it included, and how many are shown above it.
     start: usize,
     nth: usize,
-    /// Its own lines, without the blank one.
+    /// How many blank lines are above its own.
+    lead: usize,
+    /// Its own lines.
     height: usize,
     /// The height is of an earlier state, or a guess.
     stale: bool,
@@ -44,6 +181,10 @@ struct Entry {
     input: bool,
     /// Kept while it is near the view.
     lines: Option<Vec<Line<'static>>>,
+    /// The lines of itself as a control (of a container its header).
+    own: usize,
+    /// The caret, when a node in it that has the keys shows one: (line, column).
+    caret: Option<(u16, u16)>,
     /// Foldable headers: (line in the entry, node).
     heads: Box<[(usize, NodeId)]>,
     /// Scroll boxes: (first line in the entry, lines, node).
@@ -58,7 +199,7 @@ struct Entry {
 impl Entry {
     /// The first line that is its own.
     fn base(&self) -> usize {
-        self.start + usize::from(self.nth > 0)
+        self.start + self.lead
     }
 
     fn end(&self) -> usize {
@@ -70,6 +211,7 @@ impl Entry {
 #[derive(Debug, Clone, Copy)]
 struct Look {
     width: u16,
+    folds: bool,
     expand_all: bool,
     ctx: Ctx,
 }
@@ -78,6 +220,8 @@ struct Look {
 #[derive(Debug, Default)]
 pub(crate) struct Laid {
     doc: NodeId,
+    /// Blank lines between two entries.
+    gap: usize,
     /// The model's changes up to here are in the entries.
     seen: Option<u64>,
     look: Option<Look>,
@@ -105,6 +249,26 @@ pub(crate) struct Laid {
 impl Laid {
     pub fn new(doc: NodeId) -> Self {
         Laid { doc, ..Default::default() }
+    }
+
+    /// Every line there is, as far as it is measured.
+    pub fn lines_in_all(&self) -> usize {
+        self.total
+    }
+
+    /// The lines it takes at `width`.
+    pub fn height(
+        &mut self,
+        m: &Model,
+        manner: Manner,
+        width: u16,
+        expand_all: bool,
+        ctx: &Ctx,
+    ) -> usize {
+        self.follow(m, manner, width, expand_all, ctx);
+        self.measure_on(m, &mut measure::Budget::new(true));
+        self.place();
+        self.total
     }
 
     /// Whether a further frame has something left to measure or to search.

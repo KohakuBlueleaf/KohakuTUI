@@ -99,9 +99,11 @@ pub enum Op {
     /// as an editor, and stops drawing and reading keys; `Resume` takes it again and redraws.
     Suspend,
     Resume,
-    /// Full screen: scrolls the shown document to its top (true) or its end (false).
+    /// Full screen: scrolls what `area` shows (None: the transcript) to its top (true) or its
+    /// end (false).
     Scroll {
         top: bool,
+        area: Option<NodeId>,
     },
     /// Puts text on the system clipboard (OSC 52) with a "copied" notice.
     Copy {
@@ -117,6 +119,28 @@ pub enum Op {
         /// Full screen: the first time it is shown, start at its top (a page) rather than
         /// following its end (a conversation).
         top: bool,
+        /// A named area that shows it instead of the transcript; the area itself as `id` gives
+        /// it back to its own children.
+        area: Option<NodeId>,
+    },
+    /// Full screen: where every area is, by the least columns of the window; nil is the layout
+    /// of a chat.
+    Layout {
+        layouts: Value,
+    },
+    /// The whole table of commands.
+    Commands {
+        rows: Value,
+    },
+    /// Flags for the conditions of commands; the others stay.
+    Flags {
+        flags: Vec<(String, bool)>,
+    },
+    /// The next key goes to the application as `KeyTaken` and does nothing else.
+    TakeKey,
+    /// Does what the engine's own command `name` does.
+    TakeCommand {
+        name: String,
     },
     /// Overlay `id` arrived unasked: it is announced and takes no key until the answer key.
     Hold {
@@ -199,6 +223,25 @@ pub enum Event {
     Action {
         name: String,
         focus: Option<NodeId>,
+    },
+    /// A command of the table; `valid` names all that would have done something at that moment.
+    Command {
+        name: String,
+        focus: Option<NodeId>,
+        valid: Vec<String>,
+    },
+    /// The key pressed after `TakeKey`, as it is written; None for one no command can have.
+    KeyTaken {
+        key: Option<String>,
+    },
+    /// A named area or the transcript has another size, or came, went or was folded.
+    Area {
+        id: NodeId,
+        columns: u16,
+        rows: u16,
+        shown: bool,
+        folded: bool,
+        by_user: bool,
     },
     Interrupt {
         count: u8,

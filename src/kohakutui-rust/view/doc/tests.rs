@@ -58,7 +58,9 @@ fn text(buf: &Buffer) -> String {
 fn fresh(m: &Model, vs: &ViewState, width: u16) -> Buffer {
     let mut other = ViewState::new(Mode::Fullscreen);
     (other.whole, other.expand_all) = (true, vs.expand_all);
-    (other.scroll, other.unseen) = (vs.scroll, vs.unseen);
+    let seen = vs.views.get(&TRANSCRIPT).map(|v| (v.scroll, v.unseen));
+    let view = other.view(TRANSCRIPT);
+    (view.scroll, view.unseen) = seen.unwrap_or_default();
     (other.nav, other.find) = (vs.nav, vs.find.clone());
     drawn(m, &mut other, width)
 }
@@ -69,7 +71,7 @@ fn press(m: &mut Model, vs: &mut ViewState, code: KeyCode, mods: KeyModifiers) {
 }
 
 fn with_lines(vs: &ViewState) -> usize {
-    let entries = vs.layouts.values().flat_map(|l| &l.entries);
+    let entries = vs.views.values().flat_map(|v| &v.laid.entries);
     entries.filter(|e| e.lines.is_some()).count()
 }
 
@@ -79,7 +81,7 @@ fn another_width_is_measured_over_several_frames_and_the_view_stays_meanwhile() 
     let mut vs = ViewState::new(Mode::Fullscreen);
     vs.whole = true;
     drawn(&m, &mut vs, 60);
-    vs.scroll = 5000;
+    vs.view(TRANSCRIPT).scroll = 5000;
     drawn(&m, &mut vs, 60);
 
     vs.whole = false;
@@ -103,7 +105,7 @@ fn a_long_document_that_was_never_laid_out_shows_its_end_and_its_beginning_at_on
     assert!(vs.unfinished);
     assert_eq!(end, fresh(&m, &vs, 50));
 
-    vs.scroll = usize::MAX / 2;
+    vs.view(TRANSCRIPT).scroll = usize::MAX / 2;
     let rows = text(&drawn(&m, &mut vs, 50));
     assert!(vs.unfinished);
     for n in 0..3 {
@@ -120,7 +122,7 @@ fn only_what_is_near_the_view_keeps_its_lines() {
     drawn(&m, &mut vs, 50);
     assert!((1..few).contains(&with_lines(&vs)));
     for scroll in [900, 2000, usize::MAX / 2, 0] {
-        vs.scroll = scroll;
+        vs.view(TRANSCRIPT).scroll = scroll;
         let buf = drawn(&m, &mut vs, 50);
         assert!((1..few).contains(&with_lines(&vs)));
         assert_eq!(buf, fresh(&m, &vs, 50));
@@ -136,7 +138,7 @@ fn only_what_is_near_the_view_keeps_its_lines() {
     assert!((1..few).contains(&with_lines(&vs)));
     press(&mut m, &mut vs, KeyCode::Esc, KeyModifiers::NONE);
     drawn(&m, &mut vs, 50);
-    let texts = vs.layouts.values().flat_map(|l| &l.entries);
+    let texts = vs.views.values().flat_map(|v| &v.laid.entries);
     assert_eq!(texts.filter(|e| e.text.is_some()).count(), 0);
 }
 
@@ -202,7 +204,7 @@ fn a_view_that_missed_very_many_changes_catches_up() {
     }
     m.apply(Op::Remove { id: 100 }).unwrap();
     assert!(text(&drawn(&m, &mut vs, 50)).contains("line 5999"));
-    vs.scroll = usize::MAX / 2;
+    vs.view(TRANSCRIPT).scroll = usize::MAX / 2;
     drawn(&m, &mut vs, 50);
     assert_eq!(drawn(&m, &mut vs, 50), fresh(&m, &vs, 50));
 }
@@ -221,7 +223,7 @@ fn a_running_cell_moves_with_time_only_while_it_is_open_and_shown() {
     create(&mut m, 31, "cell", 30, vec![]);
     create(&mut m, 32, "cell", 31, running());
     assert!(!m.animating(), "in a document that is not shown");
-    m.show_doc(30);
+    m.show_doc(TRANSCRIPT, 30).unwrap();
     assert!(m.animating());
     let done = map(vec![("status", "ok".into())]);
     m.apply(Op::Update { id: 32, props: done }).unwrap();
@@ -273,8 +275,8 @@ fn step(m: &mut Model, vs: &mut ViewState, next: &mut u64, (what, a, b): (u8, u1
         (6, Some(id)) => m.apply(Op::Seal { id }).map(|_| ()).unwrap(),
         (7, Some(id)) => m.toggle_open(id),
         (8, _) => vs.expand_all = !vs.expand_all,
-        (9, _) => vs.scroll += a as usize % 9,
-        (10, _) => vs.scroll = vs.scroll.saturating_sub(a as usize % 9),
+        (9, _) => vs.view(TRANSCRIPT).by(true, a as usize % 9),
+        (10, _) => vs.view(TRANSCRIPT).by(false, a as usize % 9),
         (11, _) => press(m, vs, KeyCode::Up, KeyModifiers::CONTROL),
         (12, _) => press(m, vs, KeyCode::Down, KeyModifiers::NONE),
         _ => press(m, vs, KeyCode::Esc, KeyModifiers::NONE),

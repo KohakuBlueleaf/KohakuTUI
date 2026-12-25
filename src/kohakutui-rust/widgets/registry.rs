@@ -1,9 +1,10 @@
 //! Kind name to component: the only place a new kind is registered.
 
 use super::{
-    Bars, Button, Card, Cell, Chart, Code, Columns, Component, Composer, Confirm, Diff, Divider,
-    Field, Footer, Frame, Heatmap, Image, Kv, Log, Markdown, Matrix, Pane, Picker, Progress,
-    Prompt, Scroll, Sparkline, Stack, Status, TabStrip, Table, Tabs, Text, Tree, WidgetError,
+    Area, Bars, Button, Card, Cell, Chart, Code, Columns, Component, Composer, Confirm, Diff,
+    Divider, Field, Footer, Frame, Heatmap, Hints, Image, Kv, Log, Markdown, Matrix, Pane, Picker,
+    Progress, Prompt, Scroll, Sparkline, Stack, Status, TabStrip, Table, Tabs, Text, Tree,
+    WidgetError,
 };
 use crate::proto::Value;
 
@@ -37,6 +38,8 @@ pub const KINDS: &[&str] = &[
     "bars",
     "heatmap",
     "document",
+    "area",
+    "hints",
     "pane",
     "tabstrip",
     "tree",
@@ -76,6 +79,8 @@ pub fn build(kind: &str, props: &Value) -> Result<Box<dyn Component>, WidgetErro
         "heatmap" => Box::<Heatmap>::default(),
         // a document is a transcript: a plain container, kept apart by the docs region
         "document" => Box::<Stack>::default(),
+        "area" => Box::<Area>::default(),
+        "hints" => Box::<Hints>::default(),
         "pane" => Box::<Pane>::default(),
         "tabstrip" => Box::<TabStrip>::default(),
         "tree" => Box::<Tree>::default(),

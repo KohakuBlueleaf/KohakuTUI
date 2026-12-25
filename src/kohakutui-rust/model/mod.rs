@@ -1,4 +1,4 @@
-//! Retained document: the five regions, the node tree, seal state and scrollback flush state
+//! Retained document: the regions, the node tree, seal state and scrollback flush state
 //! (design §5). The model enforces the invariants that keep scrollback append-only.
 
 mod apply;
@@ -32,8 +32,12 @@ pub const OVERLAYS: NodeId = 5;
 pub const DOCS: NodeId = 6;
 /// Full screen only: a row above the transcript (a tab strip).
 pub const HEAD: NodeId = 7;
+/// Full screen only: the areas an application names in a layout of its own.
+pub const AREAS: NodeId = 8;
 /// Region ids, in layout order.
-pub const REGIONS: [NodeId; 7] = [TRANSCRIPT, LIVE, BOTTOM, PANELS, OVERLAYS, DOCS, HEAD];
+pub const REGIONS: [NodeId; 8] = [
+    TRANSCRIPT, LIVE, BOTTOM, PANELS, OVERLAYS, DOCS, HEAD, AREAS,
+];
 /// Ids below this are reserved for the engine.
 pub const FIRST_FREE: NodeId = 16;
 
@@ -84,11 +88,17 @@ pub struct Model {
     held: Vec<(NodeId, bool)>,
     /// The document shown as the transcript: `TRANSCRIPT` or a child of `DOCS`.
     shown: NodeId,
+    /// The documents shown in other areas, by area; an area without one shows its own children.
+    shown_in: HashMap<NodeId, NodeId>,
     changes: Changes,
     /// The version given last.
     clock: u64,
     /// Open nodes that change with time.
     moving: HashSet<NodeId>,
+    /// The open nodes that take keys.
+    inputs: HashSet<NodeId>,
+    /// The nodes that show the keys which work now.
+    hints: HashSet<NodeId>,
 }
 
 /// An op the model refuses; the engine reports it as `Event::Error`.
@@ -106,6 +116,10 @@ pub enum ModelError {
     NotContainer(NodeId),
     #[error("node {0} or its position is already in scrollback")]
     Frozen(NodeId),
+    #[error("node {0} is not a document")]
+    NotDocument(NodeId),
+    #[error("node {0} is not an area")]
+    NotArea(NodeId),
     #[error("node {0} is not an overlay")]
     NotOverlay(NodeId),
     #[error("node {0} cannot move under itself")]

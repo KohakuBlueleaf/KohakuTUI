@@ -1,6 +1,6 @@
 //! Mouse text selection in full screen.
 //!
-//! A press picks a surface (the transcript, a pane, the input, a dialog …) and a place in its
+//! A press picks a surface (a view, the input, a dialog …) and a place in its
 //! text; moving selects from there, and the selection stays inside that surface. Its ends are
 //! kept as places in the text (node, line, column), so scrolling, streaming and text the screen
 //! does not show are all part of it. Each frame every surface is handed over with its whole text
@@ -25,8 +25,9 @@ use crate::model::Model;
 use crate::proto::{Event, Mode, NodeId};
 use crate::text::display_width;
 use crate::text::source::{self, Glyph, Row};
+use crate::view::doc::{Keep, View};
+use crate::view::inline::docked_overlay;
 use crate::view::input::{act, header_at, on_dialog, pressable};
-use crate::view::layout::docked_overlay;
 use crate::view::render::foldable;
 use crate::view::ViewState;
 
@@ -41,8 +42,8 @@ const FASTEST: usize = 6;
 /// An area whose text is selected on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Surface {
-    Main,
-    Pane(NodeId),
+    /// A document, an area or a side pane.
+    View(NodeId),
     /// Panel content that is not a pane.
     Panel,
     /// Notices and live rows between the transcript and the input.
@@ -235,17 +236,18 @@ pub(crate) fn typed(vs: &mut ViewState) {
     }
 }
 
-/// Ends the selection; a view it kept from following does again, unless the user scrolled.
+/// Ends the selection; views it kept from following do again, unless the user scrolled.
 pub(crate) fn clear(vs: &mut ViewState) {
     vs.selection = None;
     follow(vs);
 }
 
-/// Lets a view held after a click follow again, once no second click can come; true when it
+/// Lets the views held after a click follow again, once no second click can come; true when one
 /// moved. The text stays under the pointer until then.
 pub fn settle(vs: &mut ViewState) -> bool {
     let waiting = |c: LastClick| c.since.elapsed() <= MULTI_CLICK;
-    if vs.selection.is_some() || vs.hold.is_none() || vs.last_click.is_some_and(waiting) {
+    let held = vs.views.values().any(|v| v.hold.is_some());
+    if vs.selection.is_some() || !held || vs.last_click.is_some_and(waiting) {
         return false;
     }
     follow(vs);
@@ -253,10 +255,7 @@ pub fn settle(vs: &mut ViewState) -> bool {
 }
 
 fn follow(vs: &mut ViewState) {
-    if vs.hold.take() == Some(vs.scroll) {
-        vs.scroll = 0;
-        vs.anchor = None;
-    }
+    vs.views.values_mut().for_each(View::let_go);
 }
 
 /// A mouse event of a selection: a press that may start one, or anything while the button is
@@ -362,8 +361,11 @@ fn press(m: &mut Model, vs: &mut ViewState, at: (u16, u16), events: &mut Vec<Eve
         vs.nav = None;
     }
     // text does not run away from under the pointer while the button is down
-    if vs.scroll == 0 && vs.hold.is_none() {
-        vs.hold = Some(0);
+    for (_, id) in vs.drawn.clone() {
+        let view = vs.view(id);
+        if view.manner.keep == Keep::End && view.scroll == 0 && view.hold.is_none() {
+            view.hold = Some(0);
+        }
     }
     had || closed || count > 1
 }
@@ -422,19 +424,10 @@ fn release(m: &mut Model, vs: &mut ViewState, events: &mut Vec<Event>) -> bool {
 
 /// Scrolls the surface under a held selection; the next frame moves its head along.
 fn scroll(vs: &mut ViewState, surface: Surface, up: bool, lines: usize) -> bool {
-    match surface {
-        Surface::Main if up => vs.scroll += lines,
-        Surface::Main => vs.scroll = vs.scroll.saturating_sub(lines),
-        Surface::Pane(id) => {
-            let top = vs.pane_scroll.entry(id).or_insert(0);
-            *top = if up {
-                top.saturating_sub(lines)
-            } else {
-                *top + lines
-            };
-        }
-        _ => return false,
-    }
+    let Surface::View(id) = surface else {
+        return false;
+    };
+    vs.view(id).by(up, lines);
     if let Some(sel) = vs.selection.as_mut() {
         sel.moved = true;
         sel.follow = true;
@@ -469,10 +462,8 @@ pub fn at_edge(vs: &ViewState) -> bool {
 /// One step of that; returns whether the view moved.
 pub fn autoscroll(vs: &mut ViewState) -> bool {
     match edge(vs) {
-        Some((surface @ (Surface::Main | Surface::Pane(_)), up, lines)) => {
-            scroll(vs, surface, up, lines)
-        }
-        _ => false,
+        Some((surface, up, lines)) => scroll(vs, surface, up, lines),
+        None => false,
     }
 }
 
@@ -498,16 +489,21 @@ pub(crate) fn paint(
     vs.surfaces.push(hit);
 }
 
-/// Clears row `y` of the transcript for a note drawn over it: no selection starts there.
-pub(crate) fn cover(vs: &mut ViewState, main: Rect, y: u16, buf: &mut Buffer) {
+/// Clears row `y` of a view for a note drawn over it: no selection starts there.
+pub(crate) fn cover(vs: &mut ViewState, surface: Surface, main: Rect, y: u16, buf: &mut Buffer) {
     for x in main.x..main.right() {
         if let Some(cell) = buf.cell_mut((x, y)) {
             cell.reset();
         }
     }
-    if let Some(d) = vs.surfaces.iter_mut().find(|d| d.surface == Surface::Main) {
+    if let Some(d) = vs.surfaces.iter_mut().find(|d| d.surface == surface) {
         d.covered.push(y);
     }
+}
+
+/// No selection starts on row `y` in what is drawn so far.
+pub(crate) fn covered_row(vs: &mut ViewState, y: u16) {
+    vs.surfaces.iter_mut().for_each(|d| d.covered.push(y));
 }
 
 /// Draws `sel`; None when it ended, or what it covered is gone.

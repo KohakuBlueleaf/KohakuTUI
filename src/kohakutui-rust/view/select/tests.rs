@@ -323,17 +323,17 @@ fn streaming_neither_moves_nor_ends_a_selection() {
     assert_eq!((ui.find("row 25"), ui.marked()), (from, vec!["row 25".to_owned()]));
 
     ui.key(KeyCode::Esc, KeyModifiers::NONE);
-    assert_eq!(ui.vs.scroll, 0, "then the view follows again");
+    assert_eq!(ui.vs.view(TRANSCRIPT).scroll, 0, "then the view follows again");
 
     // a click holds it only as long as a second one may come
     let at = ui.find("new");
     ui.click(at);
     stream(&mut ui);
-    assert!(!settle(&mut ui.vs) && ui.vs.scroll > 0);
+    assert!(!settle(&mut ui.vs) && ui.vs.view(TRANSCRIPT).scroll > 0);
     ui.rest();
     assert!(settle(&mut ui.vs));
     ui.draw();
-    assert_eq!(ui.vs.scroll, 0);
+    assert_eq!(ui.vs.view(TRANSCRIPT).scroll, 0);
 }
 
 #[test]

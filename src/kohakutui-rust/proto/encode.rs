@@ -87,7 +87,26 @@ impl Op {
             ]),
             Op::Suspend => map(vec![("op", "suspend".into())]),
             Op::Resume => map(vec![("op", "resume".into())]),
-            Op::Scroll { top } => map(vec![("op", "scroll".into()), ("top", (*top).into())]),
+            Op::Scroll { top, area } => {
+                let mut m = vec![("op", "scroll".into()), ("top", (*top).into())];
+                m.extend(area.map(|a| ("area", a.into())));
+                map(m)
+            }
+            Op::Layout { layouts } => {
+                map(vec![("op", "layout".into()), ("layouts", layouts.clone())])
+            }
+            Op::Commands { rows } => map(vec![("op", "commands".into()), ("rows", rows.clone())]),
+            Op::Flags { flags } => {
+                let on = flags
+                    .iter()
+                    .map(|(k, on)| (k.as_str().into(), (*on).into()));
+                map(vec![("op", "flags".into()), ("flags", Value::Map(on.collect()))])
+            }
+            Op::TakeKey => map(vec![("op", "take_key".into())]),
+            Op::TakeCommand { name } => map(vec![
+                ("op", "take_command".into()),
+                ("name", name.as_str().into()),
+            ]),
             Op::Hold { id } => map(vec![("op", "hold".into()), ("id", (*id).into())]),
             Op::Settle { id, ms } => map(vec![
                 ("op", "settle".into()),
@@ -95,7 +114,7 @@ impl Op {
                 ("ms", (*ms).into()),
             ]),
             Op::Copy { text } => map(vec![("op", "copy".into()), ("text", text.as_str().into())]),
-            Op::ShowDoc { id, note, top } => {
+            Op::ShowDoc { id, note, top, area } => {
                 let mut m = vec![("op", "show_doc".into()), ("id", (*id).into())];
                 if let Some(n) = note {
                     m.push(("note", n.as_str().into()));
@@ -103,6 +122,7 @@ impl Op {
                 if *top {
                     m.push(("top", true.into()));
                 }
+                m.extend(area.map(|a| ("area", a.into())));
                 map(m)
             }
             Op::SetLinks { osc8 } => {
@@ -178,6 +198,26 @@ impl Event {
                 ("ev", "action".into()),
                 ("name", name.as_str().into()),
                 ("focus", focus.map_or(Value::Nil, Value::from)),
+            ]),
+            Event::Command { name, focus, valid } => map(vec![
+                ("ev", "action".into()),
+                ("name", name.as_str().into()),
+                ("focus", focus.map_or(Value::Nil, Value::from)),
+                ("command", true.into()),
+                ("valid", Value::Array(valid.iter().map(|v| v.as_str().into()).collect())),
+            ]),
+            Event::KeyTaken { key } => map(vec![
+                ("ev", "key_taken".into()),
+                ("key", key.as_deref().map_or(Value::Nil, Value::from)),
+            ]),
+            Event::Area { id, columns, rows, shown, folded, by_user } => map(vec![
+                ("ev", "area".into()),
+                ("id", (*id).into()),
+                ("columns", (*columns).into()),
+                ("rows", (*rows).into()),
+                ("shown", (*shown).into()),
+                ("folded", (*folded).into()),
+                ("by_user", (*by_user).into()),
             ]),
             Event::Interrupt { count } => {
                 map(vec![("ev", "interrupt".into()), ("count", (*count).into())])

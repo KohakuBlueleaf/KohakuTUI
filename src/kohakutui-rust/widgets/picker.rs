@@ -885,6 +885,10 @@ impl Component for Picker {
         }
     }
 
+    fn written(&self) -> Option<bool> {
+        Some(!self.filter.is_empty())
+    }
+
     fn focusable(&self) -> bool {
         true
     }

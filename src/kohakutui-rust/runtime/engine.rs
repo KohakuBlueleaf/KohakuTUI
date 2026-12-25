@@ -11,13 +11,13 @@ use ratatui::buffer::Buffer;
 
 use super::pasting::{Injected, Reader};
 use super::{input, Config, Inbound, InputEv, Interrupt, Outbound};
-use crate::model::{Model, OVERLAYS};
+use crate::model::{Model, OVERLAYS, TRANSCRIPT};
 use crate::proto::value::get;
 use crate::proto::{CopyTo, Event, Mode, Op, Value};
 use crate::term::{install_panic_hook, Clipboard, Keyboard, Term, Terminal};
 use crate::text::clip;
 use crate::text::words::fill;
-use crate::view::{self, Backlog, Chord, Outcome, Toast, ViewState};
+use crate::view::{self, Backlog, Chord, Command, Layouts, Outcome, Own, Toast, ViewState};
 use crate::widgets::{Ctx, Input};
 
 /// How often animated components (spinners, elapsed time) redraw.
@@ -271,6 +271,9 @@ impl Engine {
         if view::at_edge(&self.vs) {
             until = until.min(self.next_edge);
         }
+        if let Some(t) = self.vs.commands.until() {
+            until = until.min(t);
+        }
         if let Some(t) = self.vs.toasts.iter().map(|t| t.until).min() {
             until = until.min(t);
         }
@@ -297,6 +300,7 @@ impl Engine {
             self.dirty |= view::autoscroll(&mut self.vs);
         }
         self.dirty |= view::settle(&mut self.vs);
+        self.dirty |= self.vs.commands.expire();
         if self.vs.expire_toasts(now) {
             self.dirty = true;
         }
@@ -368,10 +372,32 @@ impl Engine {
             Op::Alert { title, body } => {
                 let _ = self.term.alert(&title, &body);
             }
-            Op::Scroll { top } => {
-                // the layout clamps this to the top of the document
-                self.vs.scroll = if top { usize::MAX / 2 } else { 0 };
-                self.vs.anchor = None;
+            Op::Scroll { top, area } => {
+                let shown = self.model.shown_in(area.unwrap_or(TRANSCRIPT));
+                self.vs.view(shown).to(top);
+            }
+            Op::Layout { layouts } => match Layouts::parse(&layouts) {
+                Ok(layouts) => {
+                    if layouts.is_none() {
+                        self.vs.told.clear();
+                    }
+                    self.vs.layout = layouts;
+                }
+                Err(e) => self.report(None, e),
+            },
+            Op::Commands { rows } => match Command::parse_all(&rows) {
+                Ok(list) => self.set_commands(list),
+                Err(e) => self.report(None, e),
+            },
+            Op::Flags { flags } => self.vs.commands.set_flags(flags),
+            Op::TakeKey => self.vs.commands.taking = true,
+            Op::TakeCommand { name } => {
+                let mut events = Vec::new();
+                let target = view::input_target(&self.model, &self.vs);
+                let (m, vs) = (&mut self.model, &mut self.vs);
+                let outcome = view::run(m, vs, &name, target, &mut events);
+                self.raise(events);
+                self.after(outcome.unwrap_or(Outcome::Nothing));
             }
             Op::Suspend if self.suspended.is_none() => {
                 self.paused.store(true, Ordering::SeqCst);
@@ -395,20 +421,21 @@ impl Engine {
                     self.vs.restyle();
                 }
             }
-            Op::ShowDoc { id, note, top } => {
-                let before = self.model.doc();
-                let seen = self.vs.doc_scroll.contains_key(&id);
-                if !self.model.show_doc(id) {
-                    self.report(Some(id), format!("node {id} is not a document"));
-                } else if before != id {
-                    if let Some(n) = note.filter(|_| self.vs.mode == Mode::Inline) {
-                        self.notes.push(n);
+            Op::ShowDoc { id, note, top, area } => {
+                let area = area.unwrap_or(TRANSCRIPT);
+                let before = (self.model.shown_in(area), self.model.doc());
+                let seen = self.vs.views.get(&id).is_some_and(|v| v.seen);
+                if let Err(e) = self.model.show_doc(area, id) {
+                    self.report(Some(id), e);
+                } else if before.0 != id {
+                    if self.model.doc() != before.1 {
+                        let inline = self.vs.mode == Mode::Inline;
+                        self.notes.extend(note.filter(|_| inline));
+                        self.catching_up = true;
                     }
-                    self.catching_up = true;
-                    self.vs.switch_doc(&self.model);
+                    self.vs.follow_docs(&self.model);
                     if top && !seen {
-                        // the layout clamps this to the top of the document
-                        self.vs.scroll = usize::MAX / 2;
+                        self.vs.view(id).to(true);
                     }
                 }
             }
@@ -440,6 +467,7 @@ impl Engine {
                 crate::text::words::set_current(words.into_iter().collect());
                 self.vs.restyle();
             }
+            Op::Focus { id } if self.is_area(id) => self.vs.enter(id),
             Op::Focus { id } => match self.model.node(id) {
                 Some(n) if n.comp.focusable() && !n.sealed => self.vs.focus_on(id),
                 Some(_) => self.report(Some(id), format!("node {id} cannot take focus")),
@@ -460,6 +488,28 @@ impl Engine {
         }
     }
 
+    /// Whether `id` is an area that can have the keys itself.
+    fn is_area(&self, id: u64) -> bool {
+        self.model.is_area(id) || (id == TRANSCRIPT && self.vs.layout.is_some())
+    }
+
+    /// Takes over the table of commands, and what it says of the engine's own keys.
+    fn set_commands(&mut self, list: Vec<Command>) {
+        self.vs.commands.set(list);
+        let own = Chord::parse(&self.cfg.answer_key).map(|c| (c, self.cfg.answer_key.clone()));
+        self.vs.answer_key = own;
+        let mut keys = Vec::new();
+        for (own, shown, chord) in self.vs.commands.changed_keys() {
+            if own == Own::Answer {
+                self.vs.answer_key = chord.map(|c| (c, shown.to_owned()));
+            } else if own.key() != shown {
+                keys.push((own.key().to_owned(), shown.to_owned()));
+            }
+        }
+        crate::text::words::set_keys(keys);
+        self.vs.restyle();
+    }
+
     fn set_mode(&mut self, mode: Mode) {
         if mode == self.vs.mode || self.term.is_plain() {
             return;
@@ -474,7 +524,7 @@ impl Engine {
         }
         self.vs.mode = mode;
         self.vs.deselect();
-        self.vs.scroll = 0;
+        self.vs.view(self.model.doc()).scroll = 0;
         self.expand_return = false;
         if mode == Mode::Inline {
             self.catching_up = true;
@@ -520,6 +570,13 @@ impl Engine {
         let outcome = view::handle_input(&mut self.model, &mut self.vs, input, &mut events);
         self.raise(events);
         self.report_keys();
+        // the keys that can follow are shown
+        self.dirty |= self.vs.commands.waiting();
+        self.after(outcome);
+    }
+
+    /// Does what a key or a command asks of the engine.
+    fn after(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Nothing => {}
             Outcome::Redraw => self.dirty = true,
@@ -572,7 +629,9 @@ impl Engine {
         };
         let told = self.term.terminal().keyboard == Some(Keyboard::Kitty);
         let bound = |(b, _): &(Chord, String)| b.matches(KeyCode::Char(c), KeyModifiers::CONTROL);
-        if !told || self.vs.bindings.iter().any(bound) {
+        let commands = &self.vs.commands;
+        let used = commands.uses(KeyCode::Char(c), KeyModifiers::CONTROL);
+        if !told || used || commands.taking || self.vs.bindings.iter().any(bound) {
             return input;
         }
         Input::Key { code, mods: KeyModifiers::NONE, pasted }
@@ -632,7 +691,7 @@ impl Engine {
             return;
         }
         // the shown document was removed (the model fell back to the transcript)
-        self.vs.switch_doc(&self.model);
+        self.vs.follow_docs(&self.model);
         // cleared first: whatever this frame queues for the next one (a copy's toast) stays
         self.dirty = false;
         if let Err(e) = self.try_draw() {
@@ -640,6 +699,11 @@ impl Engine {
         }
         self.raise_cursor();
         self.report_keys();
+        if self.vs.mode == Mode::Fullscreen {
+            for ev in self.vs.area_events(&self.model) {
+                self.emit(ev);
+            }
+        }
         self.next_draw = Instant::now() + self.frame;
         for done in self.syncs.drain(..) {
             let _ = done.send(());
@@ -650,6 +714,8 @@ impl Engine {
         self.vs.track_overlay(self.model.top_overlay());
         self.vs.track_held(&self.model, Instant::now());
         self.vs.track_settling(Instant::now());
+        (self.vs.screen_width, self.vs.screen_height) = self.term.size();
+        self.vs.show_hints(&mut self.model);
         let focus = view::input_target(&self.model, &self.vs);
         let ctx = Ctx::new(Instant::now(), self.epoch).with_focus(focus);
         self.term.begin_frame()?;

@@ -762,6 +762,10 @@ impl Component for Composer {
         out
     }
 
+    fn written(&self) -> Option<bool> {
+        Some(!self.editor.is_empty() || !self.attachments.is_empty())
+    }
+
     fn focusable(&self) -> bool {
         true
     }

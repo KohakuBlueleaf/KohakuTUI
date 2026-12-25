@@ -7,6 +7,9 @@ use std::sync::{Arc, RwLock};
 
 static CURRENT: RwLock<Option<Arc<HashMap<String, String>>>> = RwLock::new(None);
 
+/// The keys the user chose in place of the engine's own, by how those are written.
+static KEYS: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
+
 /// Every sentence `word` and `fill` are asked for; `{name}` is filled in where it is drawn.
 pub const WORDS: &[&str] = &[
     "Yes",
@@ -74,8 +77,25 @@ pub fn set_current(words: HashMap<String, String>) {
     }
 }
 
-/// `english` in the language of the application.
+/// Writes each key in `keys` as the one next to it from now on.
+pub fn set_keys(keys: Vec<(String, String)>) {
+    if let Ok(mut g) = KEYS.write() {
+        *g = keys;
+    }
+}
+
+/// `english` in the language of the application, with the keys the user chose.
 pub fn word(english: &str) -> String {
+    let mut text = translated(english);
+    if let Ok(keys) = KEYS.read() {
+        for (own, new) in keys.iter() {
+            text = text.replace(own, new);
+        }
+    }
+    text
+}
+
+fn translated(english: &str) -> String {
     debug_assert!(WORDS.contains(&english), "not in WORDS: {english}");
     CURRENT
         .read()

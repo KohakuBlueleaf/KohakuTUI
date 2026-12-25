@@ -18,7 +18,7 @@ bindings in `python.rs` (gated on the `python` feature, registered from `lib.rs`
 | `picture/` | Pictures: the marks that stand for their cells, scaling, PNG and sixel output | `marks.rs`, `scale.rs`, `files.rs`, `sixel.rs` |
 | `widgets/` | The `Component` trait, the registry, every component | `registry.rs`, `cell.rs`, `composer.rs`, `editor.rs`, `picker.rs`, ... |
 | `model/` | Regions, the node tree, seal and flush rules, the log of what changed | `tree.rs`, `apply.rs`, `changes.rs` |
-| `view/` | Scrollback flushing, inline and full-screen layout, the shown document (`doc/`), selection (`select/`), key routing, chords | `flush.rs`, `layout.rs`, `doc/`, `render.rs`, `input.rs` |
+| `view/` | Scrollback flushing, the inline screen, layouts to rectangles (`place/`), full-screen frames (`frame/`), what a scrolled area shows (`doc/`), keys and mouse (`input/`), the table of commands (`commands/`), selection (`select/`), chords | `flush.rs`, `inline.rs`, `place/`, `frame/`, `doc/`, `input/`, `commands/`, `render.rs` |
 | `term/` | What the terminal can do (`ask/`), TTY output, history insertion, pictures, viewport, alternate screen, restore guard, test screen | `ask/`, `history.rs`, `pictures.rs`, `screen.rs`, `out.rs`, `guard.rs` |
 | `runtime/` | Engine and input threads, `Session`, the `_Session` pyclass | `engine.rs`, `session.rs`, `input.rs`, `python.rs` |
 

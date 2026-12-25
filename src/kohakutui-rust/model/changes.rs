@@ -1,9 +1,9 @@
-//! What changed in the documents and which nodes move with time, noted as it happens, so that a
-//! view keeps its layout of a long document without going over all of it for every frame.
+//! What changed in the documents, areas and panes, which nodes move with time and which take keys,
+//! noted as it happens, so that no frame goes over all of a long document.
 
 use std::collections::VecDeque;
 
-use super::{Model, BOTTOM, LIVE, OVERLAYS};
+use super::{Model, AREAS, BOTTOM, LIVE, OVERLAYS, TRANSCRIPT};
 use crate::proto::NodeId;
 
 /// A view that is further behind than this looks at every node once.
@@ -73,16 +73,41 @@ impl Model {
         self.clock
     }
 
-    /// Notes whether node `id` moves with time from now on.
-    pub(super) fn note_motion(&mut self, id: NodeId) {
-        let moves = self
-            .node(id)
-            .is_some_and(|n| !n.sealed && n.comp.animating());
-        if moves {
-            self.moving.insert(id);
-        } else {
-            self.moving.remove(&id);
+    /// Notes whether node `id` moves with time from now on, and whether it takes keys.
+    pub(super) fn note_node(&mut self, id: NodeId) {
+        let open = self.node(id).filter(|n| !n.sealed);
+        let moves = open.is_some_and(|n| n.comp.animating());
+        let takes = open.is_some_and(|n| n.comp.focusable());
+        for (list, on) in [(&mut self.moving, moves), (&mut self.inputs, takes)] {
+            if on {
+                list.insert(id);
+            } else {
+                list.remove(&id);
+            }
         }
+    }
+
+    /// The open nodes in `top` (or itself) that take keys, in the order of the tree.
+    pub(crate) fn inputs_in(&self, top: NodeId) -> Vec<NodeId> {
+        let within = self.inputs.iter().copied();
+        let mut found: Vec<NodeId> = within.filter(|id| self.is_within(*id, top)).collect();
+        if found.len() > 1 {
+            found.sort_by_cached_key(|id| self.way_to(top, *id));
+        }
+        found
+    }
+
+    /// The place of each node on the way from `top` down to `id` among its siblings.
+    fn way_to(&self, top: NodeId, id: NodeId) -> Vec<usize> {
+        let mut way = Vec::new();
+        let mut cur = id;
+        while let Some(parent) = self.node(cur).filter(|_| cur != top).map(|n| n.parent) {
+            let place = self.children(parent).iter().position(|c| *c == cur);
+            way.push(place.unwrap_or(usize::MAX));
+            cur = parent;
+        }
+        way.reverse();
+        way
     }
 
     /// The open nodes that change with time (spinners, elapsed time).
@@ -94,7 +119,9 @@ impl Model {
     pub(crate) fn animating(&self) -> bool {
         self.moving().any(|id| {
             matches!(self.region_of(id), Some(LIVE | OVERLAYS | BOTTOM))
-                || self.entry_of(self.doc(), id).is_some()
+                || self
+                    .area_of(id)
+                    .is_some_and(|area| area == TRANSCRIPT || self.is_within(area, AREAS))
         })
     }
 }

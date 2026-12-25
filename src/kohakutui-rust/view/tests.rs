@@ -9,8 +9,8 @@ use ratatui::layout::Rect;
 
 use super::render::cell_parts;
 use super::{
-    fullscreen, handle_input, handle_mouse, inline, take_flushable, Backlog, Chord, Outcome,
-    ViewState,
+    fullscreen, handle_input, handle_mouse, inline, input_target, take_flushable, Backlog, Chord,
+    Outcome, ViewState,
 };
 use crate::model::{FlushState, Model, BOTTOM, LIVE, OVERLAYS, TRANSCRIPT};
 use crate::proto::value::map;
@@ -435,7 +435,7 @@ fn a_docked_dialog_takes_the_input_box_place_and_keeps_every_key() {
     for code in [KeyCode::Char('x'), KeyCode::Down, KeyCode::Char('y')] {
         handle_input(&mut m, &mut vs, key(code, KeyModifiers::NONE), &mut events);
     }
-    assert_eq!(super::layout::input_target(&m, &vs), Some(52), "still the card's keys");
+    assert_eq!(input_target(&m, &vs), Some(52), "still the card's keys");
     m.apply(Op::Remove { id: 52 }).unwrap();
 
     // closing it gives the input box back, untouched
@@ -710,7 +710,7 @@ fn full_screen_hover_tints_navigation_opens_nested_calls_and_the_wheel_scrolls_b
 
     // hover: the header under the pointer is tinted, and only a change redraws
     let buf = draw(&m, &mut vs);
-    let (y, _, id) = vs.hits[0];
+    let (y, _, id) = vs.view(TRANSCRIPT).heads[0];
     assert_eq!(id, 20);
     assert!(handle_mouse(&mut m, &mut vs, MouseEventKind::Moved, 3, y, &mut events));
     assert!(!handle_mouse(&mut m, &mut vs, MouseEventKind::Moved, 5, y, &mut events));
@@ -748,13 +748,13 @@ fn full_screen_hover_tints_navigation_opens_nested_calls_and_the_wheel_scrolls_b
 
     // the wheel over the scroll box scrolls the box, not the transcript
     let buf = draw(&m, &mut vs);
-    let (top, h, sid) = vs.scroll_hits[0];
+    let (top, h, sid) = vs.view(TRANSCRIPT).boxes[0];
     assert_eq!((sid, h), (41, 4), "three rows and the hint");
     assert!((0..16).any(|y| row_text(&buf, y).contains("log 9")));
-    let before = vs.scroll;
+    let before = vs.view(TRANSCRIPT).scroll;
     assert!(handle_mouse(&mut m, &mut vs, MouseEventKind::ScrollUp, 4, top, &mut events));
     let buf = draw(&m, &mut vs);
-    assert_eq!(vs.scroll, before);
+    assert_eq!(vs.view(TRANSCRIPT).scroll, before);
     assert!((0..16).any(|y| row_text(&buf, y).contains("log 6")));
     assert!(!(0..16).any(|y| row_text(&buf, y).contains("log 9")), "the box moved up three");
     assert!((0..16).any(|y| row_text(&buf, y).contains("wheel scrolls in full screen")));
@@ -763,10 +763,13 @@ fn full_screen_hover_tints_navigation_opens_nested_calls_and_the_wheel_scrolls_b
     for _ in 0..3 {
         handle_mouse(&mut m, &mut vs, MouseEventKind::ScrollUp, 4, top, &mut events);
     }
-    assert!(vs.scroll > before, "the transcript scrolled once the box could not");
+    assert!(
+        vs.view(TRANSCRIPT).scroll > before,
+        "the transcript scrolled once the box could not"
+    );
 
     // a navigated header that goes away ends navigation; toggling a removed id is a no-op
-    vs.scroll = 0;
+    vs.view(TRANSCRIPT).scroll = 0;
     handle_input(&mut m, &mut vs, key(KeyCode::Up, ctrl), &mut events);
     let nav = vs.nav.unwrap();
     m.apply(Op::Remove { id: nav }).unwrap();
@@ -818,7 +821,7 @@ fn ctrl_home_and_ctrl_end_jump_the_full_screen_transcript_past_a_focused_input()
     handle_input(&mut m, &mut vs, key(KeyCode::Home, ctrl), &mut events);
     let top = draw(&m, &mut vs);
     assert!(top.contains("line 0") && top.contains("ctrl+end"), "{top}");
-    assert!(vs.scroll > 0);
+    assert!(vs.view(TRANSCRIPT).scroll > 0);
     let mut buf = Buffer::empty(Rect::new(0, 0, 40, 10));
     fullscreen(&m, &mut vs, &mut buf, &c);
     let selected = crate::text::theme::selection_bg().bg.unwrap();
@@ -829,7 +832,7 @@ fn ctrl_home_and_ctrl_end_jump_the_full_screen_transcript_past_a_focused_input()
 
     handle_input(&mut m, &mut vs, key(KeyCode::End, ctrl), &mut events);
     let bottom = draw(&m, &mut vs);
-    assert_eq!(vs.scroll, 0);
+    assert_eq!(vs.view(TRANSCRIPT).scroll, 0);
     assert!(bottom.contains("line 39") && !bottom.contains("line 0 "), "{bottom}");
     assert!(events.is_empty(), "the composer never saw the keys");
 }
@@ -922,7 +925,7 @@ fn typing_past_an_open_dialog_reaches_the_input_and_returns_after_submit() {
     };
 
     press(&mut m, &mut vs, &mut events, KeyCode::Right);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(50), "the dialog has the keys");
+    assert_eq!(input_target(&m, &vs), Some(50), "the dialog has the keys");
     for c in "/tasks".chars() {
         press(&mut m, &mut vs, &mut events, KeyCode::Char(c));
     }
@@ -965,12 +968,12 @@ fn down_steps_from_the_input_to_a_button_and_typing_steps_back() {
     };
 
     press(&mut m, &mut vs, KeyCode::Down);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(41));
+    assert_eq!(input_target(&m, &vs), Some(41));
     press(&mut m, &mut vs, KeyCode::Up);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(40));
+    assert_eq!(input_target(&m, &vs), Some(40));
     press(&mut m, &mut vs, KeyCode::Down);
     press(&mut m, &mut vs, KeyCode::Char('h'));
-    assert_eq!(super::layout::input_target(&m, &vs), Some(40), "typing returns to the input");
+    assert_eq!(input_target(&m, &vs), Some(40), "typing returns to the input");
     press(&mut m, &mut vs, KeyCode::Down);
     press(&mut m, &mut vs, KeyCode::Enter);
     assert_eq!(events, vec![Event::Select { id: 41, index: 0, value: "tasks".into() }]);
@@ -1015,13 +1018,13 @@ fn down_from_a_dialog_that_does_not_use_it_moves_to_the_input() {
     let mut events = Vec::new();
 
     handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(50), "↓ goes to the last button");
+    assert_eq!(input_target(&m, &vs), Some(50), "↓ goes to the last button");
     handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(40), "↓ leaves the dialog");
+    assert_eq!(input_target(&m, &vs), Some(40), "↓ leaves the dialog");
     handle_input(&mut m, &mut vs, key(KeyCode::Down, KeyModifiers::NONE), &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(41), "and keeps stepping down");
+    assert_eq!(input_target(&m, &vs), Some(41), "and keeps stepping down");
     handle_input(&mut m, &mut vs, key(KeyCode::Tab, KeyModifiers::NONE), &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(50), "tab returns to the dialog");
+    assert_eq!(input_target(&m, &vs), Some(50), "tab returns to the dialog");
     assert!(events.is_empty(), "{events:?}");
 }
 
@@ -1103,20 +1106,20 @@ fn tab_reaches_a_control_in_an_open_reply_and_esc_gives_the_keys_back() {
     };
 
     press(&mut m, &mut vs, KeyCode::Tab, &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(51), "tab wraps to the form");
+    assert_eq!(input_target(&m, &vs), Some(51), "tab wraps to the form");
     press(&mut m, &mut vs, KeyCode::Right, &mut events);
     // the control draws as focused (its key hint) though it sits inside a cell
-    let ctx = ctx().with_focus(super::layout::input_target(&m, &vs));
+    let ctx = ctx().with_focus(input_target(&m, &vs));
     let rows = texts(&cell_parts(&m, 50, 60, &ctx).all());
     assert!(rows[0].starts_with("● 2  ━") && rows[0].ends_with("0–9  ←/→"), "{rows:?}");
     press(&mut m, &mut vs, KeyCode::Esc, &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(40), "esc: back to the input");
+    assert_eq!(input_target(&m, &vs), Some(40), "esc: back to the input");
     assert_eq!(events, vec![Event::Change { id: 51, value: 2.into() }], "no escape action");
 
     // once the reply is sealed its controls are static: tab no longer reaches them
     m.apply(Op::Seal { id: 50 }).unwrap();
     press(&mut m, &mut vs, KeyCode::Tab, &mut events);
-    assert_eq!(super::layout::input_target(&m, &vs), Some(40));
+    assert_eq!(input_target(&m, &vs), Some(40));
 }
 
 #[test]
@@ -1282,7 +1285,7 @@ fn columns_sit_side_by_side_pack_or_stack_and_tabs_show_one_pane() {
     assert!(m.hidden(83) && !m.hidden(84));
     let mut vs = ViewState::new(Mode::Inline);
     vs.focus = Some(83);
-    assert_ne!(super::layout::input_target(&m, &vs), Some(83));
+    assert_ne!(input_target(&m, &vs), Some(83));
 }
 
 #[test]

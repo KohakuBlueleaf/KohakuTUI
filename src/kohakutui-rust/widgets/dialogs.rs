@@ -246,6 +246,10 @@ impl Component for Prompt {
         out
     }
 
+    fn written(&self) -> Option<bool> {
+        Some(!self.editor.is_empty())
+    }
+
     fn focusable(&self) -> bool {
         true
     }

@@ -65,12 +65,21 @@ impl Op {
             },
             "suspend" => Op::Suspend,
             "resume" => Op::Resume,
-            "scroll" => Op::Scroll { top: get(v, "top").and_then(Value::as_bool).unwrap_or(false) },
+            "scroll" => Op::Scroll {
+                top: get(v, "top").and_then(Value::as_bool).unwrap_or(false),
+                area: opt_id(v, "area")?,
+            },
             "show_doc" => Op::ShowDoc {
                 id: req_id(v, "id")?,
                 note: get(v, "note").and_then(Value::as_str).map(str::to_owned),
                 top: get(v, "top").and_then(Value::as_bool).unwrap_or(false),
+                area: opt_id(v, "area")?,
             },
+            "layout" => Op::Layout { layouts: get(v, "layouts").cloned().unwrap_or(Value::Nil) },
+            "commands" => Op::Commands { rows: get(v, "rows").cloned().unwrap_or(Value::Nil) },
+            "flags" => Op::Flags { flags: flags(v, "flags")? },
+            "take_key" => Op::TakeKey,
+            "take_command" => Op::TakeCommand { name: req_str(v, "name")?.to_owned() },
             "hold" => Op::Hold { id: req_id(v, "id")? },
             "settle" => Op::Settle {
                 id: req_id(v, "id")?,
@@ -140,6 +149,26 @@ fn str_pairs(v: &Value, key: &'static str) -> Result<Vec<(String, String)>, Prot
             })
             .collect(),
         Some(_) => Err(ProtoError::Type(key)),
+    }
+}
+
+/// A map of strings to bools.
+fn flags(v: &Value, key: &'static str) -> Result<Vec<(String, bool)>, ProtoError> {
+    let entries = get(v, key).ok_or(ProtoError::Missing(key))?.as_map();
+    entries
+        .ok_or(ProtoError::Type(key))?
+        .iter()
+        .map(|(k, on)| match (k.as_str(), on.as_bool()) {
+            (Some(k), Some(on)) => Ok((k.to_owned(), on)),
+            _ => Err(ProtoError::Type(key)),
+        })
+        .collect()
+}
+
+fn opt_id(v: &Value, key: &'static str) -> Result<Option<NodeId>, ProtoError> {
+    match get(v, key) {
+        None | Some(Value::Nil) => Ok(None),
+        Some(id) => id.as_u64().map(Some).ok_or(ProtoError::Type(key)),
     }
 }
 

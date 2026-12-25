@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Entry, Laid, Look};
+use super::{Entry, Laid, Look, Manner};
 use crate::model::{Change, Model};
 use crate::proto::NodeId;
 use crate::view::render::fold_in;
@@ -24,8 +24,19 @@ fn set(list: &mut Vec<usize>, i: usize, on: bool) {
 
 impl Laid {
     /// Brings the entries in line with the document as it is now, drawn at `width` with `ctx`.
-    pub(super) fn follow(&mut self, m: &Model, width: u16, expand_all: bool, ctx: &Ctx) {
-        let look = Look { width, expand_all, ctx: ctx.expanded(expand_all) };
+    pub(super) fn follow(
+        &mut self,
+        m: &Model,
+        manner: Manner,
+        width: u16,
+        expand_all: bool,
+        ctx: &Ctx,
+    ) {
+        let expand_all = expand_all && manner.folds;
+        let look = Look { width, folds: manner.folds, expand_all, ctx: ctx.expanded(expand_all) };
+        if std::mem::replace(&mut self.gap, manner.gap) != manner.gap {
+            self.moved = 0;
+        }
         let before = self.look.replace(look);
         self.follow_changes(m);
 
@@ -33,7 +44,7 @@ impl Laid {
             if b.expand_all != expand_all {
                 self.refold(m);
             }
-            if b.width != width || b.expand_all != expand_all {
+            if (b.width, b.expand_all, b.folds) != (width, expand_all, manner.folds) {
                 self.restyle();
             }
             // a control draws otherwise with the keys than without
@@ -50,6 +61,7 @@ impl Laid {
         let hint = self
             .folds
             .last()
+            .filter(|_| manner.folds)
             .and_then(|&i| Some((self.entries[i].id, self.entries[i].fold(m, &look)?)));
         if hint != self.hint {
             for (id, _) in [self.hint, hint].into_iter().flatten() {
@@ -230,6 +242,7 @@ impl Laid {
         };
         for e in &mut self.entries[from..] {
             (e.start, e.nth) = (line, nth);
+            e.lead = if nth > 0 { self.gap } else { 0 };
             if e.shown {
                 line = e.end();
                 nth += 1;
@@ -246,12 +259,15 @@ impl Entry {
             version: 0,
             start: 0,
             nth: 0,
+            lead: 0,
             height,
             stale: false,
             shown: true,
             sealed: false,
             input: false,
             lines: None,
+            own: 0,
+            caret: None,
             heads: Box::default(),
             scrolls: Box::default(),
             controls: Box::default(),

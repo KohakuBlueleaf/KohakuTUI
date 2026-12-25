@@ -5,7 +5,7 @@
 //! and nothing can be created or moved into the transcript at or before it, so scrollback stays
 //! append-only and in order.
 
-use super::{Model, ModelError, Node, DOCS, FIRST_FREE, OVERLAYS, REGIONS};
+use super::{Model, ModelError, Node, AREAS, DOCS, FIRST_FREE, OVERLAYS, REGIONS};
 use crate::proto::value::{display, get};
 use crate::proto::{NodeId, Op, Value};
 use crate::widgets::build;
@@ -38,8 +38,9 @@ impl Model {
                     return Err(ModelError::Duplicate(id));
                 }
                 self.check_target(parent, index)?;
-                // documents live in DOCS, and DOCS holds nothing else
-                if (parent == DOCS) != (kind == "document") {
+                // documents live in DOCS, areas in AREAS, and those two hold nothing else
+                if (parent == DOCS) != (kind == "document") || (parent == AREAS) != (kind == "area")
+                {
                     return Err(ModelError::NotContainer(parent));
                 }
 
@@ -57,7 +58,10 @@ impl Model {
                     background,
                     version,
                 });
-                self.note_motion(id);
+                if kind == "hints" {
+                    self.hints.insert(id);
+                }
+                self.note_node(id);
                 self.attach(id, parent, index);
                 Ok(id)
             }
@@ -88,7 +92,7 @@ impl Model {
             }
             Op::Move { id, parent, index } => {
                 self.check_movable(id)?;
-                if parent == DOCS || self.is_doc(id) {
+                if [DOCS, AREAS].contains(&parent) || self.is_doc(id) || self.is_area(id) {
                     return Err(ModelError::NotContainer(parent));
                 }
                 if self.is_within(parent, id) {
@@ -113,7 +117,7 @@ impl Model {
                             node.comp.seal();
                         }
                     }
-                    self.note_motion(n);
+                    self.note_node(n);
                 }
                 self.bump(id);
                 Ok(id)
@@ -133,6 +137,9 @@ impl Model {
             Op::SetTheme { .. } => Err(ModelError::NotTreeOp("set_theme")),
             Op::SetWords { .. } => Err(ModelError::NotTreeOp("set_words")),
             Op::ShowDoc { .. } => Err(ModelError::NotTreeOp("show_doc")),
+            Op::Layout { .. } => Err(ModelError::NotTreeOp("layout")),
+            Op::Commands { .. } | Op::Flags { .. } => Err(ModelError::NotTreeOp("commands")),
+            Op::TakeKey | Op::TakeCommand { .. } => Err(ModelError::NotTreeOp("take")),
         }
     }
 

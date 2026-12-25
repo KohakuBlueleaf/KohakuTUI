@@ -2,9 +2,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Change, Changes, FlushState, Model, Node, Written, DOCS, REGIONS, TRANSCRIPT};
+use super::{
+    Change, Changes, FlushState, Model, ModelError, Node, Written, AREAS, DOCS, PANELS, REGIONS,
+    TRANSCRIPT,
+};
 use crate::proto::NodeId;
-use crate::widgets::{Component, Stack};
+use crate::widgets::{Component, Pane, Stack};
 
 impl Default for Model {
     fn default() -> Self {
@@ -13,7 +16,7 @@ impl Default for Model {
 }
 
 impl Model {
-    /// A document holding only the five empty regions.
+    /// A document holding only the empty regions.
     pub fn new() -> Self {
         let mut nodes = HashMap::new();
         for id in REGIONS {
@@ -38,9 +41,12 @@ impl Model {
             open: HashSet::new(),
             held: Vec::new(),
             shown: TRANSCRIPT,
+            shown_in: HashMap::new(),
             changes: Changes::default(),
             clock: 0,
             moving: HashSet::new(),
+            inputs: HashSet::new(),
+            hints: HashSet::new(),
         }
     }
 
@@ -54,16 +60,82 @@ impl Model {
         id == TRANSCRIPT || self.nodes.get(&id).is_some_and(|n| n.parent == DOCS)
     }
 
-    /// Shows document `id`; false when it is not one.
-    pub fn show_doc(&mut self, id: NodeId) -> bool {
-        if !self.is_doc(id) {
-            return false;
+    /// Whether `id` is an area the application named.
+    pub fn is_area(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|n| n.parent == AREAS)
+    }
+
+    /// Whether `id` is laid out child by child and scrolls: a document, an area or a side pane.
+    pub(crate) fn is_view(&self, id: NodeId) -> bool {
+        self.is_doc(id)
+            || self.is_area(id)
+            || self.nodes.get(&id).is_some_and(|n| n.parent == PANELS)
+                && self.comp_as::<Pane>(id).is_some()
+    }
+
+    /// Shows document `id` in `area`: the transcript, or a named area (which with itself as
+    /// `id` shows its own children again). A document is in one area at a time.
+    pub fn show_doc(&mut self, area: NodeId, id: NodeId) -> Result<(), ModelError> {
+        if area != TRANSCRIPT && !self.is_area(area) {
+            return Err(ModelError::NotArea(area));
         }
-        if self.shown != id {
+        if !self.is_doc(id) && id != area {
+            return Err(ModelError::NotDocument(id));
+        }
+        if self.shown_in(area) == id {
+            return Ok(());
+        }
+        self.shown_in.retain(|_, doc| *doc != id);
+        if area == TRANSCRIPT {
             self.shown = id;
-            self.bump(id);
+        } else {
+            if self.shown == id {
+                self.shown = TRANSCRIPT;
+            }
+            self.shown_in.insert(area, id);
         }
-        true
+        self.bump(id);
+        Ok(())
+    }
+
+    /// What `area` shows: a document, or the area itself with its own children.
+    pub fn shown_in(&self, area: NodeId) -> NodeId {
+        match area {
+            TRANSCRIPT => self.shown,
+            _ => self.shown_in.get(&area).copied().unwrap_or(area),
+        }
+    }
+
+    /// The areas that show a document, each with it.
+    pub(crate) fn documents(&self) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
+        let others = self.shown_in.iter().map(|(area, doc)| (*area, *doc));
+        std::iter::once((TRANSCRIPT, self.shown)).chain(others)
+    }
+
+    /// The area `id` is in: a region, a named area, a side pane, or the area that shows its
+    /// document; None for what no area shows.
+    pub fn area_of(&self, id: NodeId) -> Option<NodeId> {
+        let (mut cur, mut below) = (id, None);
+        loop {
+            if self.is_doc(cur) {
+                if self.shown == cur {
+                    return Some(TRANSCRIPT);
+                }
+                return self.shown_in.iter().find(|s| *s.1 == cur).map(|s| *s.0);
+            }
+            let parent = self.nodes.get(&cur)?.parent;
+            match parent {
+                0 if cur == PANELS => return below.filter(|p| self.is_view(*p)).or(Some(cur)),
+                0 => return Some(cur),
+                AREAS => return (self.shown_in(cur) == cur).then_some(cur),
+                _ => (cur, below) = (parent, Some(cur)),
+            }
+        }
+    }
+
+    /// The nodes that show the keys which work now.
+    pub(crate) fn hints(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.hints.iter().copied()
     }
 
     /// The document a node is in, None outside every document.
@@ -247,12 +319,12 @@ impl Model {
     /// Gives `id` and every ancestor another version, so what was drawn of them is drawn anew.
     pub(crate) fn bump(&mut self, id: NodeId) {
         let version = self.tick();
-        self.note_motion(id);
+        self.note_node(id);
         let (mut cur, mut below) = (id, None);
         while let Some(n) = self.nodes.get_mut(&cur) {
             n.version = version;
             let parent = n.parent;
-            if let Some(child) = below.filter(|_| self.is_doc(cur)) {
+            if let Some(child) = below.filter(|_| self.is_view(cur)) {
                 self.note(Change::Node { doc: cur, id: child });
             }
             if parent == 0 {
@@ -266,7 +338,7 @@ impl Model {
         if let Some(p) = self.nodes.get_mut(&parent) {
             let at = index.unwrap_or(p.children.len()).min(p.children.len());
             p.children.insert(at, id);
-            if self.is_doc(parent) {
+            if self.is_view(parent) {
                 self.note(Change::Order { doc: parent, from: at });
                 self.note(Change::Node { doc: parent, id });
             }
@@ -284,7 +356,7 @@ impl Model {
         if let Some(p) = self.nodes.get_mut(&parent) {
             let at = p.children.iter().position(|c| *c == id);
             p.children.retain(|c| *c != id);
-            if let Some(from) = at.filter(|_| self.is_doc(parent)) {
+            if let Some(from) = at.filter(|_| self.is_view(parent)) {
                 self.note(Change::Order { doc: parent, from });
             }
         }
@@ -309,6 +381,10 @@ impl Model {
             self.written.remove(&cur);
             self.open.remove(&cur);
             self.moving.remove(&cur);
+            self.inputs.remove(&cur);
+            self.hints.remove(&cur);
+            self.shown_in
+                .retain(|area, doc| *area != cur && *doc != cur);
             self.held.retain(|(id, _)| *id != cur);
         }
     }
