@@ -655,9 +655,9 @@ class Tree(Component):
     "children"}]``. ``note`` is a word at the right end of the row. ↑↓ move, → opens, ← closes
     or steps out, enter or a click selects (``select`` with the value), a click on ▸ toggles.
     ``children: True`` (no list) can open and sends ``change`` with ``{"expand": value}`` so the
-    app can fill it in. ``height`` keeps that many rows, scrolling with the cursor; ``selected``
-    moves the cursor to a value. When ``items`` change, the cursor stays on its item. An item's
-    ``icon_tone`` colours the icon alone.
+    app can fill it in. ``height`` keeps that many rows: they scroll with the cursor, and with
+    the wheel without it; ``selected`` moves the cursor to a value. When ``items`` change, the
+    cursor stays on its item. An item's ``icon_tone`` colours the icon alone.
 
     Opt-in: ``report_cursor`` sends ``change`` with ``{"cursor": value}`` when the user moves to
     another item (at most once per frame); ``keys`` (``{"s": "stop"}``) sends ``{"key": "stop",

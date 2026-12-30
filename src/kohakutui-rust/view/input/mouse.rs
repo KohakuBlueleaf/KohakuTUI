@@ -116,7 +116,7 @@ pub(crate) fn act(
         }
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
             let up = kind == MouseEventKind::ScrollUp;
-            wheel(m, vs, up, (col, row));
+            wheel(m, vs, vs.area_at((col, row)), up, (col, row), events);
         }
         MouseEventKind::Down(MouseButton::Left) => match header_at(vs, (col, row)) {
             // a header folds; a message with actions is picked for its keys
@@ -188,34 +188,43 @@ fn overlay_mouse(
     true
 }
 
-/// What the wheel turns: the scroll box under it, else the text there, else the text that keys
-/// scroll.
-fn wheel(m: &mut Model, vs: &mut ViewState, up: bool, (col, row): (u16, u16)) {
-    let area = vs.area_at((col, row));
+/// Turns the wheel over `area`, or away from any over the text that keys scroll: the control
+/// under it moves, else the scroll box there, else the text. The keys stay where they are.
+fn wheel(
+    m: &mut Model,
+    vs: &mut ViewState,
+    area: Option<NodeId>,
+    up: bool,
+    (col, row): (u16, u16),
+    events: &mut Vec<Event>,
+) {
     let area = area.unwrap_or_else(|| vs.active(m));
     let view = vs.view(m.shown_in(area));
-    let boxed = view
-        .boxes
-        .iter()
+    let width = view.area.width;
+    let inside = view.area.contains((col, row).into());
+    let control = inside.then(|| node_in(view, (col, row))).flatten();
+    let mut boxes = view.boxes.iter();
+    let boxed = boxes
         .find(|(y, h, _)| row >= *y && row < y + h)
-        .map(|&(y, _, id)| (y, id));
-    if let Some((y, id)) = boxed {
-        let act = if up {
-            MouseAct::ScrollUp
-        } else {
-            MouseAct::ScrollDown
-        };
-        let mouse = Mouse { act, row: row - y, col, width: 0 };
+        .map(|&(y, _, id)| (id, row - y, col));
+
+    let act = if up {
+        MouseAct::ScrollUp
+    } else {
+        MouseAct::ScrollDown
+    };
+    for (id, row, col) in [control, boxed].into_iter().flatten() {
         let mut emits = Vec::new();
-        let moved = m
-            .node_mut(id)
-            .is_some_and(|n| n.comp.on_mouse(&mouse, &mut emits));
+        let mouse = Mouse { act, row, col, width };
+        let node = m.node_mut(id);
+        let moved = node.is_some_and(|n| n.comp.on_mouse(&mouse, &mut emits));
+        events.extend(emits.into_iter().map(|e| to_event(id, e)));
         if moved {
             m.bump(id);
             return;
         }
     }
-    view.by(up, WHEEL);
+    vs.view(m.shown_in(area)).by(up, WHEEL);
 }
 
 /// Gives a click (or middle click) to the node under it and focuses it when it takes keys.
@@ -290,15 +299,7 @@ fn on_area(
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = kind == MouseEventKind::ScrollUp;
-                let act = if up {
-                    MouseAct::ScrollUp
-                } else {
-                    MouseAct::ScrollDown
-                };
-                if click(m, vs, at, act, width, events) {
-                    return Some(true);
-                }
-                vs.view(pane).by(up, WHEEL);
+                wheel(m, vs, Some(pane), up, (col, row), events);
                 true
             }
             _ => false,

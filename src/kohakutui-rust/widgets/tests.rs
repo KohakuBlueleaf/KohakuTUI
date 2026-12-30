@@ -131,6 +131,7 @@ fn a_picker_selects_the_clicked_row_and_scrolls_with_the_wheel() {
     // the selected row is a full-width bar: compare its text
     let rows = texts(p.as_ref(), 30);
     assert!(rows.iter().any(|r| r.trim_end() == "› gamma"), "{rows:?}");
+    assert!(!p.on_mouse(&wheel, &mut out), "on its last row it lets the wheel go on");
 }
 
 #[test]
@@ -2396,4 +2397,87 @@ fn tree_wheel_scrolls_without_changing_selection() {
     );
     keys(tree.as_mut(), &[(KeyCode::End, KeyModifiers::NONE)]);
     assert!(texts(tree.as_ref(), 24)[3].contains("run-19"));
+}
+
+/// `n` items of a tree: "run-00", "run-01", …
+fn runs(n: usize) -> Value {
+    let label = |i| map(vec![("label", format!("run-{i:02}").into())]);
+    Value::Array((0..n).map(label).collect())
+}
+
+#[test]
+fn a_tree_that_cannot_move_lets_the_wheel_go_on() {
+    let wheel = |act| Mouse { act, row: 0, col: 0, width: 24 };
+    let (up, down) = (wheel(MouseAct::ScrollUp), wheel(MouseAct::ScrollDown));
+    for (rows, height, steps) in [
+        (3, 4, 0),
+        (4, 4, 0),
+        (3, 0, 0),
+        (0, 4, 0),
+        (6, 4, 1),
+        (9, 4, 2),
+    ] {
+        let props = map(vec![("items", runs(rows)), ("height", height.into())]);
+        let mut tree = build("tree", &props).unwrap();
+        let mut turn = |m| {
+            (0..9)
+                .take_while(|_| tree.on_mouse(m, &mut Vec::new()))
+                .count()
+        };
+        assert_eq!((turn(&up), turn(&down)), (0, steps), "{rows} rows in {height}, from the top");
+        assert_eq!((turn(&down), turn(&up)), (0, steps), "{rows} rows in {height}, from the end");
+    }
+}
+
+#[test]
+fn a_tree_keeps_its_row_in_view_until_the_wheel_leaves_it() {
+    let selected = |at: &str| map(vec![("selected", at.into())]);
+    let props = map(vec![
+        ("items", runs(20)),
+        ("height", 8.into()),
+        ("selected", "run-07".into()),
+    ]);
+    let mut tree = build("tree", &props).unwrap();
+    assert!(texts(tree.as_ref(), 24)[7].contains("run-07"));
+
+    // fewer rows, as after a resize: the selected one stays
+    tree.update(&map(vec![("height", 4.into())])).unwrap();
+    assert!(texts(tree.as_ref(), 24)[3].contains("run-07"));
+
+    // scrolled away, new items above the selected one leave the view where it is
+    tree.update(&selected("run-00")).unwrap();
+    let down = Mouse { act: MouseAct::ScrollDown, row: 0, col: 0, width: 24 };
+    for _ in 0..2 {
+        assert!(tree.on_mouse(&down, &mut Vec::new()));
+    }
+    let mut items = runs(20).as_array().unwrap().clone();
+    items.insert(0, map(vec![("label", "new".into())]));
+    tree.update(&map(vec![
+        ("items", Value::Array(items)),
+        ("selected", "run-00".into()),
+    ]))
+    .unwrap();
+    assert!(texts(tree.as_ref(), 24)[0].contains("run-05"));
+
+    // another list with its first item selected is shown from there
+    let label = |s: &str| map(vec![("label", s.into())]);
+    let others = ["new", "b", "c", "d", "e", "f", "g", "h"].map(label);
+    tree.update(&selected("new")).unwrap();
+    assert!(tree.on_mouse(&down, &mut Vec::new()));
+    tree.update(&map(vec![("items", runs(20)), ("selected", "run-00".into())]))
+        .unwrap();
+    assert!(texts(tree.as_ref(), 24)[0].contains("run-00"));
+
+    // a key brings the selected row back, also one that has no row to go to
+    tree.update(&map(vec![
+        ("items", Value::Array(others.into())),
+        ("selected", "new".into()),
+    ]))
+    .unwrap();
+    assert!(texts(tree.as_ref(), 24)[0].contains("new"));
+    assert!(tree.on_mouse(&down, &mut Vec::new()));
+    let up = Input::Key { code: KeyCode::Up, mods: KeyModifiers::NONE, pasted: false };
+    assert!(tree.on_input(&up, &mut Vec::new()));
+    assert!(texts(tree.as_ref(), 24)[0].contains("new"));
+    assert!(!tree.on_input(&up, &mut Vec::new()), "there already: the key goes on");
 }

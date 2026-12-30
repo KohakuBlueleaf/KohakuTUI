@@ -2107,3 +2107,69 @@ fn pane_wheel_scrolls_tree_without_moving_worker_status() {
     assert!(rows[7].contains("worker ready"), "{rows:?}");
     assert_eq!(vs.view(100).top, 0);
 }
+
+/// A tree of `rows` items that shows five of them over twenty lines of text, in `parent`.
+fn tree_over_text(m: &mut Model, parent: NodeId, rows: usize) {
+    let label = |i| map(vec![("label", format!("run-{i:02}").into())]);
+    let items = Value::Array((0..rows).map(label).collect());
+    create(m, 101, "tree", parent, map(vec![("items", items), ("height", 5.into())]));
+    let lines: Vec<String> = (0..20).map(|i| format!("line {i:02}")).collect();
+    create(m, 102, "text", parent, map(vec![("value", lines.join("\n").into())]));
+}
+
+#[test]
+fn the_wheel_turns_the_tree_under_it_then_what_is_around_it_and_takes_no_keys() {
+    let side = || map(vec![("side", "right".into()), ("width", 24.into())]);
+    for in_pane in [true, false] {
+        for (rows, steps) in [(4, 0), (5, 0), (11, 2)] {
+            let mut m = Model::new();
+            let (parent, at) = match in_pane {
+                true => {
+                    create(&mut m, 100, "pane", crate::model::PANELS, side());
+                    (100, (45, 1))
+                }
+                false => (TRANSCRIPT, (4, 1)),
+            };
+            tree_over_text(&mut m, parent, rows);
+            create(&mut m, 90, "composer", BOTTOM, map(vec![]));
+            let mut vs = ViewState::new(Mode::Fullscreen);
+            vs.focus = Some(90);
+            drawn(&m, &mut vs, 60, 16);
+            vs.view(parent).to(true);
+            let first = drawn(&m, &mut vs, 60, 16);
+            assert!(first[1].contains("run-01"), "{first:#?}");
+
+            let mut events = Vec::new();
+            let mut wheel = |m: &mut Model, vs: &mut ViewState| {
+                handle_mouse(m, vs, MouseEventKind::ScrollDown, at.0, at.1, &mut events);
+                drawn(m, vs, 60, 16)
+            };
+            let place = |screen: &[String]| screen.iter().position(|r| r.contains("line 00"));
+            for _ in 0..steps {
+                let screen = wheel(&mut m, &mut vs);
+                assert_eq!(place(&screen), place(&first), "only the tree moves: {screen:#?}");
+            }
+            let screen = wheel(&mut m, &mut vs);
+            let around = place(&first).unwrap() - 3;
+            assert_eq!(place(&screen), Some(around), "pane {in_pane}, {rows} rows: {screen:#?}");
+            assert_eq!(vs.focus, Some(90), "the input keeps the keys");
+            assert!(events.is_empty(), "{events:?}");
+        }
+    }
+}
+
+#[test]
+fn revealing_a_tree_brings_its_row_back_after_the_wheel() {
+    let mut m = Model::new();
+    create(&mut m, 100, "pane", crate::model::PANELS, map(vec![("width", 24.into())]));
+    tree_over_text(&mut m, 100, 11);
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let first = drawn(&m, &mut vs, 60, 16);
+    let x = first[1].find("run-01").unwrap() as u16;
+    for _ in 0..4 {
+        handle_mouse(&mut m, &mut vs, MouseEventKind::ScrollDown, x, 0, &mut Vec::new());
+        drawn(&m, &mut vs, 60, 16);
+    }
+    vs.bring(&mut m, 101);
+    assert_eq!(drawn(&m, &mut vs, 60, 16), first);
+}

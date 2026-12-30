@@ -404,7 +404,7 @@ impl Engine {
                 Err(e) => self.report(None, e),
             },
             Op::Fold { area, closed } => self.vs.fold(area, closed),
-            Op::Reveal { id } => self.vs.revealing = Some(id),
+            Op::Reveal { id } => self.vs.bring(&mut self.model, id),
             Op::Commands { rows } => match Command::parse_all(&rows) {
                 Ok(list) => self.set_commands(list),
                 Err(e) => self.report(None, e),

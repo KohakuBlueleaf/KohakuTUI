@@ -985,9 +985,13 @@ impl Component for Picker {
         let count = view.len();
         match m.act {
             MouseAct::Middle => return false,
-            MouseAct::ScrollUp => self.selected = self.selected.saturating_sub(1),
-            MouseAct::ScrollDown => {
-                self.selected = (self.selected + 1).min(count.saturating_sub(1))
+            // at its first or last row it lets the wheel go on to whatever is around it
+            MouseAct::ScrollUp | MouseAct::ScrollDown => {
+                let next = match m.act {
+                    MouseAct::ScrollUp => self.selected.saturating_sub(1),
+                    _ => (self.selected + 1).min(count.saturating_sub(1)),
+                };
+                return std::mem::replace(&mut self.selected, next) != next;
             }
             MouseAct::Click => {
                 let (start, _) = self.window(count);

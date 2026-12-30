@@ -85,7 +85,7 @@ Children seen through a window of `height` rows, following the end until scrolle
 | `dock` | `"input"` to use it as a dialog at the input box |
 
 ↑↓, pgup/pgdn and home/end scroll it as a dialog; in full screen the wheel scrolls a box in the
-transcript.
+transcript, an area or a pane, and what is around it once the box is at its end.
 
 ### `Columns`
 
@@ -358,7 +358,7 @@ Drawn in full screen only, so an inline app can build them and lose nothing.
 A side column under `app.panels`: `side` `"left"` or `"right"`, `width` columns (at least
 `min`), `title`, `collapsed` to a one-column strip, `hidden` not laid out at all (its
 content hidden too). Children stack inside; the wheel scrolls
-it. With a title, a click on the title row (◂ / ▸) collapses it. The user drags its divider, double-clicks the divider to collapse it, clicks the strip
+it, a tree or a box under the pointer first. With a title, a click on the title row (◂ / ▸) collapses it. The user drags its divider, double-clicks the divider to collapse it, clicks the strip
 to open it, and, with keys inside it, moves the divider with alt+←/→. Each change is a `pane`
 event (`id`, `width`, `collapsed`) for the app to remember. When the main pane would get
 narrower than 30 columns, panes collapse for that frame (right ones first). Panes take the
@@ -386,10 +386,11 @@ while the strip has the keys.
 An outline: `items` as `[{"label", "value", "detail", "note", "icon", "tone", "open", "children"}]`.
 ↑↓ move, → opens, ← closes or steps out, enter or a click selects (`select` with the value),
 a click on ▸ toggles. `children: True` (no list) can open and sends `change` with
-`{"expand": value}` so the app can fill it in. `height` keeps that many rows; `selected`
-moves the cursor to a value. When `items` change, the cursor stays on its item. `detail` follows
-the label, `note` stands at the right end of the row. `node.reveal()` scrolls to the row the cursor
-is on.
+`{"expand": value}` so the app can fill it in. `height` keeps that many rows: the wheel
+scrolls them in full screen and leaves the cursor where it is, a key brings its row back.
+`selected` moves the cursor to a value. When `items` change, the cursor stays on its item.
+`detail` follows the label, `note` stands at the right end of the row. `node.reveal()` scrolls to
+the row the cursor is on.
 
 | Prop | Meaning |
 | ---- | ------- |

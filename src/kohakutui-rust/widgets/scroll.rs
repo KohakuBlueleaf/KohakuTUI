@@ -18,7 +18,8 @@ use crate::proto::Value;
 use crate::text::theme;
 use crate::text::words::{fill, word};
 
-const WHEEL: usize = 3;
+/// Lines a step of the wheel scrolls.
+pub(super) const WHEEL: usize = 3;
 
 #[derive(Debug)]
 pub struct Scroll {

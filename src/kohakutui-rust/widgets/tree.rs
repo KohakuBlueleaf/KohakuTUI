@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::text::{Line, Span};
 
 use super::props::{upd_bool, upd_keys, upd_opt_str, upd_usize};
+use super::scroll::WHEEL;
 use super::text::truncate;
 use super::{Component, Ctx, Emit, Input, Mouse, MouseAct, WidgetError};
 use crate::proto::value::{display, get, map};
@@ -31,8 +32,8 @@ struct Row {
 /// An outline: items `[{label, value, detail?, note?, icon?, tone?, icon_tone?, children?,
 /// open?}]`. A `note` stands at the right end of its row.
 /// ↑↓ move, → opens (or steps in), ← closes (or steps out), enter selects (`select` with the
-/// value); a click selects, a click on ▸/▾ toggles. The cursor stays on its item when the items
-/// change. An item with `children: true` (no list) can open and reports `change` with `{"expand": value}` so the app can load its children.
+/// value); a click selects, a click on ▸/▾ toggles. With a `height` the wheel scrolls the rows
+/// and leaves the cursor where it is. The cursor stays on its item when the items change. An item with `children: true` (no list) can open and reports `change` with `{"expand": value}` so the app can load its children.
 ///
 /// Opt-in: `report_cursor` (`change` `{"cursor": value}` when the user moves to another item),
 /// `keys` (`{"s": "stop"}`: that character is `change` `{"key": "stop", "value": value}`),
@@ -230,16 +231,39 @@ impl Tree {
         (label, format!("{}{detail}{}{note}", " ".repeat(GAP), " ".repeat(gap)))
     }
 
-    fn reveal_cursor(&self) {
-        if self.height == 0 {
-            return;
+    /// The first row shown of `count`.
+    fn first_row(&self, count: usize) -> usize {
+        match self.height {
+            0 => 0,
+            height => self.top.get().min(count.saturating_sub(height)),
         }
-        let top = self.top.get();
-        if self.cursor < top {
-            self.top.set(self.cursor);
-        } else if self.cursor >= top + self.height {
-            self.top.set(self.cursor + 1 - self.height);
+    }
+
+    /// Whether the cursor's row is among the ones shown of `count`.
+    fn cursor_shown(&self, count: usize) -> bool {
+        let first = self.first_row(count);
+        self.height == 0 || (first..first + self.height).contains(&self.cursor)
+    }
+
+    /// Scrolls as little as brings the cursor's row into view.
+    fn reveal_cursor(&self, count: usize) {
+        if self.height > 0 {
+            let first = self.first_row(count);
+            let least = (self.cursor + 1).saturating_sub(self.height);
+            self.top.set(first.clamp(least, self.cursor));
         }
+    }
+
+    /// Scrolls by a step of the wheel; returns whether it moved.
+    fn wheel(&self, up: bool, count: usize) -> bool {
+        let first = self.first_row(count);
+        let next = match up {
+            true => first.saturating_sub(WHEEL),
+            false => first + WHEEL,
+        };
+        self.top.set(next);
+        self.top.set(self.first_row(count));
+        self.top.get() != first
     }
 
     fn select(&mut self, rows: &[Row], out: &mut Vec<Emit>) {
@@ -255,9 +279,10 @@ impl Component for Tree {
     }
 
     fn update(&mut self, p: &Value) -> Result<(), WidgetError> {
-        let previous_cursor = self.cursor;
+        let before = self.rows();
+        let on = before.get(self.cursor).map(|r| r.value.clone());
+        let mut follow = self.cursor_shown(before.len());
         if let Some(v) = get(p, "items") {
-            let on = self.rows().get(self.cursor).map(|r| r.value.clone());
             self.items = v.clone();
 
             // the cursor stays on its item; of several with its value, on the nearest
@@ -283,12 +308,15 @@ impl Component for Tree {
         if let Some(v) = get(p, "selected").filter(|v| !v.is_nil()) {
             let want = display(v);
             if let Some(i) = self.rows().iter().position(|r| r.value == want) {
+                follow |= i != self.cursor || on != Some(want);
                 self.cursor = i;
             }
         }
-        self.cursor = self.cursor.min(self.rows().len().saturating_sub(1));
-        if previous_cursor != self.cursor {
-            self.reveal_cursor();
+        let count = self.rows().len();
+        self.cursor = self.cursor.min(count.saturating_sub(1));
+        // a row the wheel left stays out of view until the application or a key moves to one
+        if follow {
+            self.reveal_cursor(count);
         }
         Ok(())
     }
@@ -299,9 +327,8 @@ impl Component for Tree {
             return vec![Line::from(Span::styled(word("(empty)"), theme::faint()))];
         }
         let (start, end) = if self.height > 0 && rows.len() > self.height {
-            let top = self.top.get().min(rows.len() - self.height);
-            self.top.set(top);
-            (top, top + self.height)
+            let first = self.first_row(rows.len());
+            (first, first + self.height)
         } else {
             (0, rows.len())
         };
@@ -332,7 +359,13 @@ impl Component for Tree {
     }
 
     fn focus_row(&self) -> Option<u16> {
-        Some(self.cursor.saturating_sub(self.drawn_top.get()) as u16)
+        let row = self.cursor.saturating_sub(self.drawn_top.get());
+        let last = self.height.checked_sub(1).unwrap_or(row);
+        Some(row.min(last) as u16)
+    }
+
+    fn reveal(&mut self) {
+        self.reveal_cursor(self.rows().len());
     }
 
     fn on_input(&mut self, input: &Input, out: &mut Vec<Emit>) -> bool {
@@ -354,6 +387,7 @@ impl Component for Tree {
             }
             KeyCode::Up if self.cursor > 0 => self.cursor -= 1,
             KeyCode::Down if self.cursor + 1 < rows.len() => self.cursor += 1,
+            KeyCode::Up | KeyCode::Down if !self.cursor_shown(rows.len()) => {}
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = rows.len() - 1,
             KeyCode::Right if row.open == Some(false) => self.set_open(&row, true, out),
@@ -377,27 +411,17 @@ impl Component for Tree {
             _ => return false,
         }
         self.moved(before, &rows, out);
-        self.reveal_cursor();
+        self.reveal();
         true
     }
 
     fn on_mouse(&mut self, m: &Mouse, out: &mut Vec<Emit>) -> bool {
         let rows = self.rows();
         match m.act {
-            MouseAct::ScrollUp | MouseAct::ScrollDown => {
-                if self.height == 0 {
-                    return false;
-                }
-                let top = self.top.get();
-                self.top.set(if m.act == MouseAct::ScrollUp {
-                    top.saturating_sub(3)
-                } else {
-                    (top + 3).min(rows.len().saturating_sub(self.height))
-                });
-                return true;
-            }
+            MouseAct::ScrollUp => return self.wheel(true, rows.len()),
+            MouseAct::ScrollDown => return self.wheel(false, rows.len()),
+            MouseAct::Middle => return false,
             MouseAct::Click => {}
-            _ => return false,
         }
         let at = self.drawn_top.get() + m.row as usize;
         let Some(row) = rows.get(at).cloned() else {

@@ -94,6 +94,15 @@ impl ViewState {
         self.shown_focus = None;
     }
 
+    /// Brings node `id` into view on the next frame, and of a list the row its cursor is on.
+    pub(crate) fn bring(&mut self, m: &mut Model, id: NodeId) {
+        if let Some(node) = m.node_mut(id) {
+            node.comp.reveal();
+        }
+        m.bump(id);
+        self.revealing = Some(id);
+    }
+
     /// Notes that `target` has the keys on this frame; returns what to show of it.
     pub(crate) fn reveal(&mut self, target: Option<NodeId>) -> Reveal {
         let keys = std::mem::take(&mut self.follow_keys);

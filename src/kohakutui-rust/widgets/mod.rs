@@ -221,6 +221,8 @@ pub trait Component: Send + Any {
     fn focus_row(&self) -> Option<u16> {
         None
     }
+    /// Brings that row into the ones it shows, when it does not show all of them.
+    fn reveal(&mut self) {}
     /// Whether the component changes with time (spinners, elapsed time).
     fn animating(&self) -> bool {
         false
