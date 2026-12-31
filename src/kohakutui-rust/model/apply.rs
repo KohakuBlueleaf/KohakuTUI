@@ -5,7 +5,7 @@
 //! and nothing can be created or moved into the transcript at or before it, so scrollback stays
 //! append-only and in order.
 
-use super::{Model, ModelError, Node, AREAS, DOCS, FIRST_FREE, OVERLAYS, REGIONS};
+use super::{About, Model, ModelError, Node, AREAS, DOCS, FIRST_FREE, OVERLAYS, REGIONS};
 use crate::proto::value::{display, get};
 use crate::proto::{NodeId, Op, Value};
 use crate::widgets::build;
@@ -23,6 +23,16 @@ fn hidden_prop(props: &Value) -> Option<bool> {
 fn update_background(props: &Value, field: &mut Option<String>) {
     if let Some(v) = get(props, "background") {
         *field = Some(display(v)).filter(|name| !name.is_empty());
+    }
+}
+
+/// Sets `about` from the `about` and `about_node` props when the props name them: null is none.
+fn update_about(props: &Value, about: &mut About) {
+    if let Some(v) = get(props, "about") {
+        about.text = display(v).split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    if let Some(v) = get(props, "about_node") {
+        about.node = v.as_u64();
     }
 }
 
@@ -47,6 +57,8 @@ impl Model {
                 let comp = build(&kind, &props)?;
                 let mut background = None;
                 update_background(&props, &mut background);
+                let mut about = About::default();
+                update_about(&props, &mut about);
                 let version = self.tick();
                 self.insert(Node {
                     id,
@@ -56,6 +68,7 @@ impl Model {
                     sealed: false,
                     hidden: hidden_prop(&props).unwrap_or(false),
                     background,
+                    about,
                     version,
                 });
                 if kind == "hints" {
@@ -76,6 +89,7 @@ impl Model {
                     node.hidden = hidden;
                 }
                 update_background(&props, &mut node.background);
+                update_about(&props, &mut node.about);
                 self.bump(id);
                 Ok(id)
             }

@@ -41,6 +41,14 @@ pub const REGIONS: [NodeId; 8] = [
 /// Ids below this are reserved for the engine.
 pub const FIRST_FREE: NodeId = 16;
 
+/// What a docked dialog is about (the `about` and `about_node` props, which every kind takes):
+/// a few words, and the node that shows it.
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub text: String,
+    pub node: Option<NodeId>,
+}
+
 /// One node of the document.
 pub struct Node {
     pub id: NodeId,
@@ -53,6 +61,8 @@ pub struct Node {
     /// The layer the node sits on: a theme role or colour (the `background` prop, which every
     /// kind takes).
     pub background: Option<String>,
+    /// What it is about, as a docked dialog.
+    pub about: About,
     /// Another one after every change to the node or a descendant.
     pub version: u64,
 }

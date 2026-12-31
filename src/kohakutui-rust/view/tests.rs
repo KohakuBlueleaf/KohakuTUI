@@ -518,6 +518,73 @@ fn a_docked_list_shows_what_fits_and_keeps_the_chosen_entry_and_its_frame() {
     }
 }
 
+/// A dialog that asks to run a command which a cell in the live rows shows is never drawn without
+/// it: while the cell is cut off or gone, the command stands in the upper line of the box.
+#[test]
+fn what_a_docked_dialog_is_about_is_in_every_frame() {
+    let mut m = chat();
+    let body = (0..40).map(|n| format!("line {n}\n\n")).collect::<String>();
+    m.apply(Op::Append { id: 23, data: body.into() }).unwrap();
+    create(&mut m, 40, "cell", LIVE, map(vec![("title", "Run it?".into())]));
+    create(&mut m, 41, "text", 40, map(vec![("value", "command: make 清理 all".into())]));
+    for n in 0..6 {
+        create(&mut m, 42 + n, "text", 40, map(vec![("value", format!("note {n}").into())]));
+    }
+    let items = ["deny", "once", "always", "later"]
+        .map(Value::from)
+        .to_vec();
+    let picker = map(vec![
+        ("items", Value::Array(items)),
+        ("title", "Run it?".into()),
+        ("placeholder", " ".into()),
+        ("dock", "input".into()),
+        ("about", "command:\nmake 清理 all".into()),
+        ("about_node", 41.into()),
+    ]);
+    create(&mut m, 50, "picker", OVERLAYS, picker);
+
+    let edge = |row: &String| row.starts_with("╭─ ");
+    let check = |m: &Model, there: bool| {
+        for width in [24, 40, 90] {
+            for rows in 6..40 {
+                let mut vs = ViewState::new(Mode::Fullscreen);
+                let both = [
+                    texts(&inline(m, &vs, width, rows, &ctx()).lines),
+                    drawn(m, &mut vs, width, rows),
+                ];
+                for (mode, seen) in both.iter().enumerate() {
+                    let at = (mode, width, rows);
+                    let told = seen.iter().any(|r| !edge(r) && r.contains("command: make"));
+                    let line = seen.iter().find(|r| edge(r));
+                    assert!(seen.iter().any(|r| r.contains("› deny")), "{at:?} {seen:#?}");
+                    assert!(told != line.is_some() || width == 24, "{at:?} {seen:#?}");
+                    assert!(told || line.is_some(), "{at:?} {seen:#?}");
+                    assert!(there || line.is_some(), "{at:?} {seen:#?}");
+                    let ends = |r: &String| crate::text::display_width(r) == usize::from(width);
+                    assert!(line.is_none_or(ends), "{at:?} {seen:#?}");
+                }
+            }
+        }
+    };
+    check(&m, true);
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    assert!(!drawn(&m, &mut vs, 90, 39).iter().any(edge));
+    assert!(!texts(&inline(&m, &vs, 90, 39, &ctx()).lines)
+        .iter()
+        .any(edge));
+
+    m.apply(Op::Remove { id: 40 }).unwrap();
+    check(&m, false);
+    // in the conversation, which is at its end: seen only where that reaches up to it
+    m.apply(Op::Update { id: 50, props: map(vec![("about_node", 20.into())]) })
+        .unwrap();
+    assert!(drawn(&m, &mut vs, 90, 39).iter().any(edge));
+    assert!(!drawn(&m, &mut vs, 90, 200).iter().any(edge));
+    m.apply(Op::Update { id: 50, props: map(vec![("about", Value::Nil)]) })
+        .unwrap();
+    assert!(!drawn(&m, &mut vs, 90, 39).iter().any(edge));
+}
+
 /// A batch cell titled "tool calls" with `n` calls (grep ×2, read, then edits), the second failed.
 fn batch(m: &mut Model, id: NodeId, n: usize) {
     let props = map(vec![

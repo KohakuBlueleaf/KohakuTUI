@@ -1,13 +1,15 @@
 //! The inline viewport: the unflushed transcript tail, live region, toasts, the top overlay and
 //! the bottom region, capped below the screen height so history insertion keeps a scroll region.
 
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::about;
 use super::keys::input_target;
 use super::notices::Notices;
 use super::render::{cell_parts, node_lines, separator, FirstFold};
 use super::ViewState;
-use crate::model::{FlushState, Model, BOTTOM, LIVE};
+use crate::model::{FlushState, Model, BOTTOM};
 use crate::proto::NodeId;
 use crate::text::words::fill;
 use crate::text::{clip, display_width, source, theme};
@@ -38,6 +40,15 @@ pub(crate) fn region(
 /// Shown in a dialog the user typed away from.
 pub(crate) const BLURRED_HINT: &str = "tab returns to this dialog";
 
+/// The colour of a dialog's box.
+pub(crate) fn edge_of(focused: bool) -> Style {
+    if focused {
+        theme::accent()
+    } else {
+        theme::muted()
+    }
+}
+
 /// The overlay in a rounded box like the boxed input: ╭─╮ │ … │ ╰─╯, content padded to the
 /// inner width. Without the keys it is drawn muted, with a hint, and has no caret.
 pub(crate) fn framed(
@@ -53,11 +64,7 @@ pub(crate) fn framed(
     if !focused {
         lines.push(Line::from(Span::styled(BLURRED_HINT, source::rule(theme::muted()))));
     }
-    let edge = if focused {
-        theme::accent()
-    } else {
-        theme::muted()
-    };
+    let edge = edge_of(focused);
     let rule = |l: &str, r: &str| {
         let text = format!("{l}{}{r}", "─".repeat(w - 2));
         Line::from(Span::styled(text, source::rule(edge)))
@@ -112,10 +119,11 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
 
     // live content keeps one blank line from what is above it, scrollback included
     let mut upper = transcript_tail(m, width, ctx);
-    let (live, _) = region(m, LIVE, width, ctx, None);
+    let (live, told_at) = about::live(m, width, ctx);
     if !live.is_empty() {
         upper.push(Line::default());
     }
+    let told_at = told_at.map(|row| upper.len() + row);
     upper.extend(live);
     let key = vs.answer_key.as_ref().map_or("", |(_, name)| name.as_str());
     let notices = Notices { toasts: &vs.toasts, key };
@@ -170,12 +178,22 @@ pub fn inline(m: &Model, vs: &ViewState, width: u16, rows: u16, ctx: &Ctx) -> Sc
             overlay_cursor.and_then(|(r, c)| r.checked_sub(cut as u16).map(|r| (r, c)));
     }
     let room = room - overlay.len();
+    let mut cut = 0;
     if upper.len() > room {
-        let cut = upper.len() - room + 1;
+        cut = upper.len() - room + 1;
         upper.drain(..cut.min(upper.len()));
         if room > 0 {
             let marker = fill("⋯ {n} more lines above", &[("n", &cut)]);
             upper.insert(0, Line::from(Span::styled(marker, theme::muted())));
+        }
+    }
+
+    if let Some(top) = docked.filter(|_| told_at.is_none_or(|row| row < cut)) {
+        // in the row of the upper line, or in the first one left of the box
+        let at = 1usize.saturating_sub(bottom_cut);
+        let line = about::edge(m, top, width, edge_of(target == Some(top)));
+        if let (Some(row), Some(line)) = (bottom.get_mut(at), line) {
+            *row = line;
         }
     }
 

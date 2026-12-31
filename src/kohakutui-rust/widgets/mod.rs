@@ -46,6 +46,7 @@ pub use bars::Bars;
 pub use button::Button;
 pub use cell::{fold_marker, Cell, Role};
 pub use chart::Chart;
+pub(crate) use compare::cut_middle;
 pub use composer::Composer;
 pub use data::{Footer, Kv, Table};
 pub use dialogs::{Card, Confirm, Prompt};
@@ -82,6 +83,8 @@ pub struct Ctx {
     pub hint: Option<crate::proto::NodeId>,
     /// The most rows there are for it; a list shows fewer entries instead of being cut off.
     pub rows: usize,
+    /// The node whose place among the lines is wanted (see `view::about`).
+    pub told: Option<crate::proto::NodeId>,
 }
 
 impl Ctx {
@@ -95,6 +98,7 @@ impl Ctx {
             label_width: 0,
             hint: None,
             rows: usize::MAX,
+            told: None,
         }
     }
 

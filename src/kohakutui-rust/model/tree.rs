@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Change, Changes, FlushState, Model, ModelError, Node, Written, AREAS, DOCS, PANELS, REGIONS,
-    TRANSCRIPT,
+    About, Change, Changes, FlushState, Model, ModelError, Node, Written, AREAS, DOCS, PANELS,
+    REGIONS, TRANSCRIPT,
 };
 use crate::proto::NodeId;
 use crate::widgets::{Component, Pane, Stack};
@@ -30,6 +30,7 @@ impl Model {
                     sealed: false,
                     hidden: false,
                     background: None,
+                    about: About::default(),
                     version: 0,
                 },
             );

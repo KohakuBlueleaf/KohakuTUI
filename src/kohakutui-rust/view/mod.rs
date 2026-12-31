@@ -2,6 +2,7 @@
 //! (design §6.3, §6.5, §7). View state (mode, focus, scroll, toasts, which folded cells are
 //! open) never reaches Python.
 
+mod about;
 mod chord;
 mod commands;
 mod doc;

@@ -12,7 +12,7 @@ use crate::text::words::{fill, word};
 use crate::text::{clip, display_width, source, theme, MdLine};
 use crate::widgets::{Cell, Columns, Ctx, Markdown, Role, Stack};
 
-/// An input control as drawn: its lines, and the columns it was given.
+/// An input control, or the node that is looked for, as drawn: its lines, and the columns it was given.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drawn {
     pub id: NodeId,
@@ -137,11 +137,16 @@ pub(crate) fn node_lines(
     if m.node(id).is_some_and(|n| n.hidden) {
         return Vec::new();
     }
-    if m.comp_as::<Cell>(id).is_some() {
-        return cell_parts(m, id, width, &ctx.with_labels(0)).all();
+    let lines = if m.comp_as::<Cell>(id).is_some() {
+        cell_parts(m, id, width, &ctx.with_labels(0)).all()
+    } else {
+        let mut lines = bare_lines(m, id, width, ctx, target, cursor);
+        on_layer(m, id, &mut lines, width);
+        lines
+    };
+    if ctx.told == Some(id) && !lines.is_empty() {
+        push_control(lines.len(), id, width);
     }
-    let mut lines = bare_lines(m, id, width, ctx, target, cursor);
-    on_layer(m, id, &mut lines, width);
     lines
 }
 

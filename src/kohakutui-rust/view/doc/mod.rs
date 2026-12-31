@@ -144,6 +144,21 @@ impl View {
         self.anchor = None;
     }
 
+    /// Whether the part of it that `node` is in began in the rows of the last frame, clear of the
+    /// note about what is below; of the document itself nothing but that it is on the screen.
+    pub fn began(&self, m: &Model, node: NodeId) -> bool {
+        let laid = &self.laid;
+        if node == laid.doc {
+            return true;
+        }
+        let entry = m
+            .entry_of(laid.doc, node)
+            .and_then(|id| laid.place_of(id))
+            .map(|i| &laid.entries[i]);
+        let rows = usize::from(self.area.height).saturating_sub(usize::from(self.scroll > 0));
+        entry.is_some_and(|e| e.shown && (self.top..self.top + rows).contains(&e.base()))
+    }
+
     /// Another view took its place: it keeps only how far it is scrolled.
     pub fn leave(&mut self) {
         self.seen = true;

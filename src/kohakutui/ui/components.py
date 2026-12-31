@@ -25,6 +25,9 @@ class Component:
 
     ``background`` puts the node on a layer: a colour role (``"surface"``, ``"raised"``), a
     palette name or ``#rrggbb`` behind its whole width, under anything with its own background.
+    ``about`` is for a dialog with ``dock="input"``: what it is about in a few words, such as the
+    command it asks to run. It stands in the upper line of the box whenever the node that says
+    so, ``about_node`` (its id), does not begin in sight; without that node always.
     ``key`` names the node in what ``Node.draw`` draws, and is the ``key`` of its events.
     ``feed`` is data appended to it piece by piece (the points of a ``Chart``, the lines of a
     ``Log``): drawn again with more of it, only the new pieces are sent.
@@ -32,6 +35,8 @@ class Component:
 
     kind: ClassVar[str] = ""
     background: str | None = field(default=None, kw_only=True)
+    about: str | None = field(default=None, kw_only=True)
+    about_node: int | None = field(default=None, kw_only=True)
     key: Any = field(default=None, kw_only=True)
     feed: list[Any] | None = field(default=None, kw_only=True)
 

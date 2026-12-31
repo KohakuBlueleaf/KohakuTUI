@@ -49,7 +49,7 @@ pub(super) struct Laid {
 }
 
 /// `text` in at most `width` columns of the terminal, with its beginning and its end.
-pub(super) fn cut_middle(text: &str, width: usize) -> String {
+pub(crate) fn cut_middle(text: &str, width: usize) -> String {
     if display_width(text) <= width {
         return text.to_owned();
     }

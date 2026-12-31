@@ -10,8 +10,9 @@ use super::manner;
 use crate::model::{Model, BOTTOM, HEAD, LIVE, TRANSCRIPT};
 use crate::proto::NodeId;
 use crate::text::display_width;
+use crate::view::about;
 use crate::view::doc::View;
-use crate::view::inline::{docked_overlay, framed, keep_gap_above, region};
+use crate::view::inline::{docked_overlay, framed, keep_gap_above};
 use crate::view::notices::Notices;
 use crate::view::place::{Contents, Leaf};
 use crate::view::render::node_lines;
@@ -25,6 +26,8 @@ pub(super) struct Region {
     pub cursor: Option<(u16, u16)>,
     /// Its children: (first line, lines, node).
     pub rows: Vec<(usize, usize, NodeId)>,
+    /// Of the live rows, the one in which begins what the docked dialog is about.
+    pub told_at: Option<usize>,
     /// The first line is the blank one above the input.
     pub gap: bool,
 }
@@ -79,9 +82,9 @@ impl<'a> Fixed<'a> {
     }
 
     fn live_rows(&self, width: u16) -> Region {
-        let (mut lines, _) = region(self.m, LIVE, width, self.ctx, None);
+        let (mut lines, told_at) = about::live(self.m, width, self.ctx);
         lines.truncate(usize::from(self.size.1 / 3));
-        Region { lines, ..Region::default() }
+        Region { lines, told_at, ..Region::default() }
     }
 
     fn bottom(&mut self, width: u16, under_line: bool) -> Region {
@@ -99,7 +102,7 @@ impl<'a> Fixed<'a> {
             None => {
                 let got = stacked(self.m, BOTTOM, width, self.ctx, self.target);
                 let (lines, cursor) = (got.lines, got.cursor);
-                (Region { lines, cursor, rows: got.rows, gap: false }, rows / 2)
+                (Region { lines, cursor, rows: got.rows, ..Region::default() }, rows / 2)
             }
         };
         // the row above the input is kept for the live rows, so a spinner coming and going does

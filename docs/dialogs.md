@@ -29,6 +29,12 @@ running job) can keep changing. Blocking forms must not run on the event pump th
 - `dock="input"` draws the dialog where the input box is, in both modes, so the eyes stay where
   the user just typed; esc gives the input back. Without it, an inline dialog sits above the
   input and a full-screen one is a centred box.
+- A docked dialog may leave to a node above it what it is about: the command it asks to run, in a
+  cell in `app.live`. `about="command: rm -rf build", about_node=cell.id` keeps that in sight: in
+  every frame in which the node does not begin in sight (a terminal of few rows, one that was just
+  made smaller, a page that is scrolled past it, the other mode) the text stands in the upper line
+  of the box, cut in its middle where it is too long. Without `about_node` it always stands there.
+  Give the node that begins with it, and change both in one `app.batch()`.
 - With a non-docked dialog open, typed characters still reach the composer. Tab or esc after
   typing returns the keys to the dialog.
 - esc closes a dialog with reason `escape`; the program decides what that means (hide a question

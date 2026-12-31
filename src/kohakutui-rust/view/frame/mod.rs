@@ -13,8 +13,9 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
+use super::about;
 use super::doc::{self, Asked, Keep, Manner};
-use super::inline::{docked_overlay, region, BLURRED_HINT};
+use super::inline::{docked_overlay, edge_of, region, BLURRED_HINT};
 use super::keys::input_target;
 use super::notices::Notices;
 use super::place::{self, solve, Leaf, Place, Window, LOOSE};
@@ -117,6 +118,7 @@ pub fn fullscreen(
         lines::title(frame.buf, &vs.placed, &place, keys);
         frame.area(vs, &mut fixed, &place);
     }
+    frame.about(vs, &mut fixed);
     if host.is_none() {
         frame.floating(vs, &mut fixed, area);
     }
@@ -260,6 +262,28 @@ impl Frame<'_> {
         );
         if let Some((r, c)) = bottom.cursor {
             self.cursor = Some((area.x + c, area.y + r));
+        }
+    }
+
+    /// Writes into the upper line of a docked dialog's box what it is about, when none of the
+    /// areas that are drawn shows it.
+    fn about(&mut self, vs: &ViewState, fixed: &mut Fixed) {
+        let Some(top) = docked_overlay(self.m).filter(|_| vs.placed.shows(BOTTOM)) else {
+            return;
+        };
+        let live = vs.placed.area(LIVE).filter(|p| !p.strip).map(|p| p.inner);
+        let (begins, rows) = live.map_or((None, 0), |at| {
+            let live = fixed.get(LIVE, at.width, false);
+            (live.told_at, live.lines.len().min(usize::from(at.height)))
+        });
+        if about::in_sight(self.m, vs, top, begins, rows) {
+            return;
+        }
+        let edge = edge_of(input_target(self.m, vs) == Some(top));
+        if let Some(line) = about::edge(self.m, top, vs.bottom_area.width, edge) {
+            let row = self.inside.y.saturating_sub(1);
+            let at = Rect { y: row, height: 1, ..vs.bottom_area };
+            draw_lines(self.buf, at, &[line]);
         }
     }
 
