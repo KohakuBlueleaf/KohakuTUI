@@ -182,17 +182,16 @@ fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
             .collect()
     };
 
-    // rows: filter, items, the room for the longest detail, hint
+    // rows: filter, items, hint; the room for the longest detail is used while alpha needs none
     let first = trimmed(p.as_ref(), 40);
-    assert_eq!(
-        first[1..4],
-        [
-            "› alpha  short",
-            "  beta  signs in with the browser and u…",
-            "  gamma"
-        ]
-    );
-    assert_eq!(first[4..6], ["", ""]);
+    let expected = [
+        "› alpha  short",
+        "  beta",
+        "    signs in with the browser and uses",
+        "    the plan you pay for",
+        "  gamma",
+    ];
+    assert_eq!(first[1..6], expected);
 
     keys(p.as_mut(), &down);
     let second = trimmed(p.as_ref(), 40);
@@ -208,6 +207,26 @@ fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
     // where it fits beside the label nothing unfolds
     assert_eq!(trimmed(p.as_ref(), 80)[2], format!("› beta  {long}"));
     assert_eq!(trimmed(p.as_ref(), 80).len(), 5);
+
+    // room for one of two: the first that is cut has it, and the chosen one before it
+    let two = Value::Array(vec![
+        row("alpha", "short", ""),
+        row("beta", long, ""),
+        row("delta", long, ""),
+    ]);
+    let mut q = build("picker", &map(vec![("items", two)])).unwrap();
+    let cut = |rows: &[String]| -> Vec<bool> {
+        ["beta  signs", "delta  signs"]
+            .iter()
+            .map(|t| rows.iter().any(|r| r.contains(t)))
+            .collect()
+    };
+    let before = trimmed(q.as_ref(), 40);
+    assert_eq!(cut(&before), [false, true], "{before:#?}");
+    keys(q.as_mut(), &[(KeyCode::Up, KeyModifiers::NONE)]);
+    let after = trimmed(q.as_ref(), 40);
+    assert_eq!(cut(&after), [true, false], "{after:#?}");
+    assert_eq!(before.len(), after.len());
 
     // a click below the detail finds the row that is drawn there, one on it its own
     let mut out = Vec::new();
@@ -299,13 +318,24 @@ fn choices_to_compare_are_in_sight_together() {
     assert_eq!(out, vec![Emit::Select { index: 2, value: "session".into() }]);
     assert_eq!(in_room(p.as_ref(), 39, 20)[2], "› •  Always allow changing files in");
 
-    // no rows for that: cut, with the end that tells it from the others
-    let cut = in_room(p.as_ref(), 30, 8);
-    assert!(
-        cut.iter()
-            .any(|r| r.contains("this session") || r.contains("in this")),
-        "{cut:#?}"
+    // too few rows for that: the chosen one is whole, the others keep their ends
+    keys(p.as_mut(), &[(KeyCode::Up, KeyModifiers::NONE)]);
+    let few = in_room(p.as_ref(), 39, 4);
+    let expected = [
+        "  ✗  Deny",
+        "› •  Allow once",
+        "  •  Always allow chan…in this session",
+    ];
+    assert_eq!(few[..3], expected);
+    assert!(few[3].starts_with("  1–3 of 4 · "), "{few:#?}");
+    keys(p.as_mut(), &down);
+    let whole = ["› •  Always allow changing files in", "     this session"];
+    let few = in_room(p.as_ref(), 39, 4);
+    assert_eq!(
+        (few[0].as_str(), &few[1..3]),
+        ("  •  Allow once", &whole.map(str::to_owned)[..])
     );
+    assert!(few[3].starts_with("  2–3 of 4 · "), "{few:#?}");
 
     // too low: side by side, → and ↓ go on to the next, and the chosen one stays
     let mut p = list(answers(), true);
@@ -320,23 +350,30 @@ fn choices_to_compare_are_in_sight_together() {
     );
     keys(p.as_mut(), &[right[0], down[0]]);
     assert!(in_room(p.as_ref(), 90, 3)[0].contains("› •  Always"));
-    assert!(
-        in_room(p.as_ref(), 90, 20)[2].starts_with("› •  Always"),
-        "the other way round too"
-    );
-    in_room(p.as_ref(), 90, 3);
+    let enter = [(KeyCode::Enter, KeyModifiers::NONE)];
+    for (width, rows, chosen) in [(90, 20, "session"), (39, 4, "session"), (90, 3, "session")] {
+        let seen = in_room(p.as_ref(), width, rows);
+        assert!(seen.iter().any(|r| r.contains("› •  Always")), "{seen:#?}");
+        let sent = keys(p.as_mut(), &enter);
+        assert_eq!(sent, vec![Emit::Select { index: 2, value: chosen.into() }]);
+    }
+
+    // a click is for what was on the screen: a title that went since moves no answer under it
+    p.update(&map(vec![("title", "Allow it?".into())])).unwrap();
+    in_room(p.as_ref(), 90, 4);
+    p.update(&map(vec![("title", Value::Nil)])).unwrap();
     out.clear();
-    assert!(p.on_mouse(&click(0, 20, 90), &mut out));
+    assert!(p.on_mouse(&click(1, 20, 90), &mut out));
     assert_eq!(out, vec![Emit::Select { index: 1, value: "once".into() }]);
-    keys(p.as_mut(), &down);
-    keys(p.as_mut(), &down);
+    // nor does one that is another by now
+    in_room(p.as_ref(), 90, 3);
+    let other = Value::Array(vec![row("✗", "Deny", "deny"), row("•", "Delete it", "delete")]);
+    p.update(&map(vec![("items", other)])).unwrap();
+    out.clear();
+    p.on_mouse(&click(0, 20, 90), &mut out);
+    assert_eq!(out, vec![]);
 
-    // too low for all of them: the hint says which, and the chosen one is one of them
-    let one = in_room(p.as_ref(), 40, 2);
-    assert_eq!(one[0], "› •  Allow everything, never ask again");
-    assert!(one[1].starts_with("  4 of 4 · "), "{one:#?}");
-
-    // long details: the names together, and what is said of the chosen one
+    // details that are not whole side by side: rows around the chosen one
     let stores = Value::Array(vec![
         row("SQLite file", "one file, no server, good for one computer", "a"),
         row("PostgreSQL", "a server, many writers at once, needs an account", "b"),
@@ -344,14 +381,15 @@ fn choices_to_compare_are_in_sight_together() {
     ]);
     let mut p = list(stores, true);
     keys(p.as_mut(), &down);
+    let two = in_room(p.as_ref(), 70, 3);
     assert_eq!(
-        in_room(p.as_ref(), 60, 3),
+        two[..2],
         [
-            "  SQLite file   › PostgreSQL     Plain files",
-            "    a server, many writers at once, needs an account",
-            hint,
+            "  SQLite file  one file, no server, good for one computer",
+            "› PostgreSQL  a server, many writers at once, needs an account",
         ]
     );
+    assert!(two[2].starts_with("  1–2 of 3 · "), "{two:#?}");
     let whole = in_room(p.as_ref(), 39, 20).join(" ");
     let whole = whole.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(whole.contains("needs an account") && whole.contains("search index"), "{whole}");
@@ -359,10 +397,29 @@ fn choices_to_compare_are_in_sight_together() {
 
     // what is typed narrows them as in every list
     keys(p.as_mut(), &chars("post"));
-    let found = in_room(p.as_ref(), 60, 3);
+    let found = in_room(p.as_ref(), 70, 3);
     assert_eq!(found[0], "› post");
     assert!(found[1].starts_with("› PostgreSQL  a server, "), "{found:#?}");
-    assert!(found[1].ends_with("an account"), "{found:#?}");
+}
+
+/// Signs count as many columns as the terminal draws, and are never cut in two.
+#[test]
+fn a_text_cut_in_the_middle_fits_its_columns() {
+    use super::compare::cut_middle;
+    for (text, width, shown) in [
+        ("Always allow bash", 17, "Always allow bash"),
+        ("Always allow bash", 9, "Alwa…bash"),
+        ("這段對話裡都允許改檔案", 11, "這段…改檔案"),
+        ("この会話では常に許可", 10, "この…許可"),
+        ("👩‍💻👩‍💻 runs 👨‍👩‍👧👨‍👩‍👧", 7, "👩‍💻…👨‍👩‍👧👨‍👩‍👧"),
+        ("e\u{301}e\u{301}e\u{301}e\u{301}", 3, "e\u{301}…e\u{301}"),
+        ("這段對話", 1, "…"),
+        ("這段對話", 0, ""),
+    ] {
+        let got = cut_middle(text, width);
+        assert_eq!(got, shown, "{text} in {width}");
+        assert!(crate::text::display_width(&got) <= width);
+    }
 }
 
 #[test]

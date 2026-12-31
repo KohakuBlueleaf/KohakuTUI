@@ -86,14 +86,15 @@ A fuzzy-filtered list.
 | `report_filter` | `change` with `{"filter": text}` as the user types, for items the app looks up; new `items` leave the highlight on its item while something is typed |
 
 The `detail` stands beside the label, cut where the row ends. The highlighted item shows a longer
-one in full, wrapped below its row (at most 8 lines).
+one in full, wrapped below its row (at most 8 lines). The list keeps the rows for the longest, and
+what the highlighted item leaves of them goes to the first others that are cut.
 
 With `compare` every item shows its `detail` in full, on the rows below it, where there are enough.
-Where there are too few rows for the items, they stand side by side, and ←/→ move between them too:
-with their details, else with their labels and the detail of the highlighted one below. If they do
-not fit that way either, the hint says which ones are in sight ("2–4 of 6"). A text that is cut
-keeps its beginning and its end. `compare` may change while the list is open; it does nothing for a
-list with groups, `choices`, `more` or `back`.
+Where there are too few, the items stand side by side if all of them are whole that way, and ←/→
+move between them too. Else there are rows around the highlighted item, which is whole while another
+one is in sight, and the hint says which ones these are ("2–4 of 6"). A text that is cut keeps its
+beginning and its end. `compare` may change while the list is open; it does nothing for a list with
+groups, `choices`, `more` or `back`.
 
 Items with `choices=[["reasoning", ["low", "high"]], ["speed", ["normal", "fast"]]]` show option
 chips; selecting one answers `{"value": ..., "choices": {"reasoning": "high", "speed": "fast"}}`.

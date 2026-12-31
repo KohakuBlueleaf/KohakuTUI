@@ -9,7 +9,8 @@
 //!
 //! A `detail` stands beside its label, cut where the row ends. The highlighted item shows one
 //! that does not fit in full, wrapped below its row; the list keeps the room for the longest,
-//! so moving through it does not change the height.
+//! so moving through it does not change the height. What the highlighted one leaves of that room
+//! goes to the first others that are cut.
 //!
 //! `words` of an item find it too without being shown, each of the typed words anywhere in them.
 //! An item with `more` (a word for the hint) answers `{"value": …, "more": true}` to →.
@@ -44,7 +45,7 @@ use crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-use super::compare::{self, cut_middle, Laid, Part};
+use super::compare::{self, Laid, Part};
 use super::editor::TextEditor;
 use super::props::{upd_bool, upd_opt_str, upd_str, upd_usize};
 use super::text::truncate;
@@ -162,6 +163,18 @@ pub struct Picker {
     /// The rows there were when it was drawn last, and whether entries stood side by side.
     room: std::cell::Cell<usize>,
     side_by_side: std::cell::Cell<bool>,
+    /// The width it was drawn at last, and what stood where: a click is for what was seen.
+    seen: std::cell::RefCell<(usize, Vec<Seen>)>,
+}
+
+/// An entry on the screen: its row, its columns, its index and its value.
+#[derive(Debug, Clone)]
+struct Seen {
+    row: usize,
+    from: usize,
+    to: usize,
+    item: usize,
+    value: Value,
 }
 
 /// The area the keys act on.
@@ -194,6 +207,7 @@ impl Default for Picker {
             compare: false,
             room: std::cell::Cell::new(usize::MAX),
             side_by_side: std::cell::Cell::new(false),
+            seen: Default::default(),
         }
     }
 }
@@ -381,21 +395,44 @@ impl Picker {
         self.items.get_mut(i)
     }
 
+    /// The items of the window whose detail is unfolded: the highlighted one, and of those that
+    /// are cut the first ones with room in what it leaves of the rows kept for it.
+    fn opened(&self, view: &[usize], width: usize) -> Vec<usize> {
+        let (start, end) = self.window(view.len());
+        let shown = &view[start..end];
+        let kept = match self.sidebar_on() {
+            true => self.detail_height(0..self.items.len(), width),
+            false => self.detail_height(shown.iter().copied(), width),
+        };
+        let chosen = view.get(self.selected).copied();
+        let own = chosen.map_or(0, |i| self.unfolded(i, width).len());
+        let mut left = kept.saturating_sub(own);
+        let mut out: Vec<usize> = chosen.into_iter().collect();
+        for &i in shown.iter().filter(|i| Some(**i) != chosen) {
+            let rows = self.unfolded(i, width).len();
+            if rows > 0 && rows <= left {
+                left -= rows;
+                out.push(i);
+            }
+        }
+        out
+    }
+
     /// Rows of the visible window: without a sidebar a header before each run of one group,
-    /// and the unfolded detail under the highlighted item.
-    fn rows(&self, view: &[usize], width: usize) -> Vec<Row> {
+    /// and the details that are unfolded, each under its item.
+    fn rows(&self, view: &[usize], opened: &[usize], width: usize) -> Vec<Row> {
         let (start, end) = self.window(view.len());
         let headers = !self.sidebar_on();
         let mut rows = Vec::new();
         let mut prev: Option<&Option<String>> = None;
-        for (at, &i) in view.iter().enumerate().take(end).skip(start) {
+        for &i in &view[start..end] {
             let group = &self.items[i].group;
             if headers && group.is_some() && prev != Some(group) {
                 rows.push(Row::Header(i));
             }
             prev = Some(group);
             rows.push(Row::Item(i));
-            if at == self.selected {
+            if opened.contains(&i) {
                 let lines = self.unfolded(i, width).len();
                 rows.extend((0..lines).map(|n| Row::Detail(i, n)));
             }
@@ -462,7 +499,7 @@ impl Picker {
         }
     }
 
-    fn render_item(&self, i: usize, selected: bool, width: usize) -> Line<'static> {
+    fn render_item(&self, i: usize, selected: bool, open: bool, width: usize) -> Line<'static> {
         let item = &self.items[i];
         // the list's highlight is strong only while the list (or its options) has the keys
         let focused = selected && self.zone != Zone::Sections;
@@ -491,8 +528,7 @@ impl Picker {
             spans.push(Span::styled(mark, tone));
             used += 2;
         }
-        let cut = if self.compare { cut_middle } else { truncate };
-        let label = cut(&item.label, width.saturating_sub(used));
+        let label = truncate(&item.label, width.saturating_sub(used));
         used += display_width(&label);
         spans.push(Span::styled(label, style));
 
@@ -512,8 +548,8 @@ impl Picker {
         }
         if let Some(detail) = &item.detail {
             let room = width.saturating_sub(used + 2);
-            if room > 3 && !(selected && !self.unfolded(i, width).is_empty()) {
-                spans.push(Span::styled(format!("  {}", cut(detail, room)), theme::muted()));
+            if room > 3 && !(open && !self.unfolded(i, width).is_empty()) {
+                spans.push(Span::styled(format!("  {}", truncate(detail, room)), theme::muted()));
             }
         }
         if !item.available && used + 14 <= width {
@@ -551,8 +587,10 @@ impl Picker {
 
         // the focused area is tinted; inside it the selected row is a selection bar
         let list_focused = matches!(self.zone, Zone::List | Zone::Options);
+        let list_w = self.list_width(width);
+        let opened = self.opened(&view, list_w);
         let item_row = |i: usize, selected: bool, w: usize| -> Line<'static> {
-            let line = self.render_item(i, selected, w);
+            let line = self.render_item(i, selected, opened.contains(&i), w);
             match (selected, self.zone, list_focused) {
                 (true, Zone::List, _) => filled(line, w, theme::selection_bg()),
                 (_, _, true) => filled(line, w, theme::inked(theme::focus_area())),
@@ -567,11 +605,7 @@ impl Picker {
                 false => line,
             }
         };
-        let list_w = self.list_width(width);
-        let unfolded = match view.get(self.selected) {
-            Some(&i) => self.unfolded(i, list_w),
-            None => Vec::new(),
-        };
+        let line_of = |i: usize, n: usize| self.unfolded(i, list_w).swap_remove(n);
 
         if self.sidebar_on() {
             let side = self.sidebar_width(width);
@@ -580,10 +614,10 @@ impl Picker {
             }
             let right_w = list_w;
             let mut right: Vec<Line<'static>> = self
-                .rows(&view, right_w)
+                .rows(&view, &opened, right_w)
                 .into_iter()
                 .map(|row| match row {
-                    Row::Detail(_, n) => detail_row(unfolded[n].clone(), right_w),
+                    Row::Detail(i, n) => detail_row(line_of(i, n), right_w),
                     Row::Header(i) | Row::Item(i) => {
                         item_row(i, view.get(self.selected) == Some(&i), right_w)
                     }
@@ -637,7 +671,7 @@ impl Picker {
                 theme::faint(),
             )));
         }
-        for row in self.rows(&view, width) {
+        for row in self.rows(&view, &opened, width) {
             match row {
                 Row::Header(i) => {
                     let name = self.items[i].group.clone().unwrap_or_default();
@@ -650,11 +684,12 @@ impl Picker {
                     let selected = view.get(self.selected) == Some(&i);
                     out.push(item_row(i, selected, width));
                 }
-                Row::Detail(_, n) => out.push(detail_row(unfolded[n].clone(), width)),
+                Row::Detail(i, n) => out.push(detail_row(line_of(i, n), width)),
             }
         }
         let height = self.detail_height(view[start..end].iter().copied(), width);
-        let spare = height - unfolded.len();
+        let used: usize = opened.iter().map(|&i| self.unfolded(i, width).len()).sum();
+        let spare = height.saturating_sub(used);
         out.extend((0..spare).map(|_| detail_row(String::new(), width)));
         out.push(self.hint(end - start, view.len(), width));
         out
@@ -697,11 +732,47 @@ impl Picker {
             }
         }
         self.fits.set(usize::MAX);
-        if self.drawn(width).len() <= rows {
+        if entries.len() > self.max_visible && self.drawn(width).len() <= rows {
             return None;
         }
-        let selected = self.selected.min(entries.len() - 1);
-        Some(compare::side_by_side(&entries, selected, width, room))
+        let around = || {
+            let selected = self.selected.min(entries.len() - 1);
+            compare::around(&entries, selected, width, room, self.max_visible)
+        };
+        Some(compare::side_by_side(&entries, width, room).unwrap_or_else(around))
+    }
+
+    /// What stands where at `width`; `laid`: to be compared.
+    fn places(&self, laid: Option<&Laid>, width: usize) -> Vec<Seen> {
+        let view = self.view();
+        let head = self.head();
+        let seen = |item: usize, row: usize, from: usize, to: usize| {
+            let value = self.items[item].value.clone();
+            Seen { row: head + row, from, to, item, value }
+        };
+        if let Some(laid) = laid {
+            let place = |s: &compare::Spot| {
+                // of an entry of several rows, the room before its text too
+                let from = if laid.side_by_side { s.from } else { 0 };
+                seen(view[s.at], s.row, from, s.to)
+            };
+            return laid.spots.iter().map(place).collect();
+        }
+        let side = self.sidebar_width(width);
+        if self.sidebar_on() && side == 0 {
+            return Vec::new();
+        }
+        let above = match self.sidebar_on() {
+            true => 0,
+            false => usize::from(self.window(view.len()).0 > 0),
+        };
+        let list_w = self.list_width(width);
+        let rows = self.rows(&view, &self.opened(&view, list_w), list_w);
+        let place = |(n, row): (usize, Row)| match row {
+            Row::Item(i) | Row::Detail(i, _) => Some(seen(i, above + n, side, width)),
+            Row::Header(_) => None,
+        };
+        rows.into_iter().enumerate().filter_map(place).collect()
     }
 
     /// The rows of the entries as they were `laid`.
@@ -721,7 +792,7 @@ impl Picker {
                     Part::Line(text) => Line::from(Span::styled(text.clone(), theme::muted())),
                 };
                 let stands_below = matches!(spot.part, Part::Line(_));
-                let tint = match chosen && !(stands_below && laid.side_by_side) {
+                let tint = match chosen {
                     true => theme::selection_bg(),
                     false => rest,
                 };
@@ -1020,6 +1091,7 @@ impl Component for Picker {
             let mut out = self.top(width);
             out.extend(self.compared_rows(&laid, width));
             out.push(self.hint_with(sight, total, width));
+            *self.seen.borrow_mut() = (width, self.places(Some(&laid), width));
             return out;
         }
         self.fits.set(usize::MAX);
@@ -1027,6 +1099,7 @@ impl Component for Picker {
             let lines = self.drawn(width);
             let shown = self.visible();
             if lines.len() <= ctx.rows || shown == 1 {
+                *self.seen.borrow_mut() = (width, self.places(None, width));
                 return lines;
             }
             self.fits.set(shown - 1);
@@ -1154,61 +1227,45 @@ impl Component for Picker {
                 return std::mem::replace(&mut self.selected, next) != next;
             }
             MouseAct::Click => {
-                if let Some(laid) = self.compared(m.width as usize, self.room.get()) {
-                    let col = m.col as usize;
-                    let row = (m.row as usize).checked_sub(self.head());
-                    let hit = laid.spots.iter().find(|s| {
-                        // of an entry of several rows, the room before its text too
-                        let from = if laid.side_by_side { s.from } else { 0 };
-                        Some(s.row) == row && (from..s.to).contains(&col)
-                    });
-                    let Some(at) = hit.map(|s| s.at) else {
+                let (width, col, row) = (m.width as usize, m.col as usize, m.row as usize);
+                let side = self.sidebar_width(width);
+                if col < side {
+                    let Some(row) = row.checked_sub(self.head()) else {
                         return false;
                     };
-                    self.selected = at;
+                    let height = self.sidebar_height(self.list_width(width));
+                    let cats = self.categories().len();
+                    let cat_start = self
+                        .cat
+                        .saturating_sub(height - 1)
+                        .min(cats.saturating_sub(height));
+                    if cat_start + row < cats {
+                        self.cat = cat_start + row;
+                        self.selected = 0;
+                    }
+                    return true;
+                }
+                let (drawn, seen) = self.seen.borrow().clone();
+                let seen = match drawn == width {
+                    true => seen,
+                    false => {
+                        let laid = self.compared(width, self.room.get());
+                        self.places(laid.as_ref(), width)
+                    }
+                };
+                let here = |s: &&Seen| s.row == row && (s.from..s.to).contains(&col);
+                let Some(hit) = seen.iter().find(here) else {
+                    return side > 0 && row >= self.head();
+                };
+                // the list may have changed since it was drawn
+                let same = self
+                    .items
+                    .get(hit.item)
+                    .is_some_and(|i| i.value == hit.value);
+                if let Some(pos) = view.iter().position(|&i| same && i == hit.item) {
+                    self.selected = pos;
                     self.emit_selected(out);
-                    return true;
                 }
-                let (start, _) = self.window(count);
-                let list_w = self.list_width(m.width as usize);
-                let rows = self.rows(&view, list_w);
-                let Some(row) = (m.row as usize).checked_sub(self.head()) else {
-                    return false;
-                };
-                if self.sidebar_on() {
-                    let side = self.sidebar_width(m.width as usize);
-                    if side == 0 {
-                        return false;
-                    }
-                    if (m.col as usize) < side {
-                        let height = self.sidebar_height(list_w);
-                        let cats = self.categories().len();
-                        let cat_start = self
-                            .cat
-                            .saturating_sub(height - 1)
-                            .min(cats.saturating_sub(height));
-                        if cat_start + row < cats {
-                            self.cat = cat_start + row;
-                            self.selected = 0;
-                        }
-                        return true;
-                    }
-                    if let Some(Row::Item(i) | Row::Detail(i, _)) = rows.get(row).copied() {
-                        self.selected = view.iter().position(|&x| x == i).unwrap_or(0);
-                        self.emit_selected(out);
-                    }
-                    return true;
-                }
-                let above = usize::from(start > 0);
-                let hit = row.checked_sub(above).and_then(|r| rows.get(r).copied());
-                let Some(Row::Item(i) | Row::Detail(i, _)) = hit else {
-                    return false;
-                };
-                let Some(pos) = view.iter().position(|&x| x == i) else {
-                    return false;
-                };
-                self.selected = pos;
-                self.emit_selected(out);
             }
         }
         true

@@ -1,8 +1,10 @@
 //! Where the entries of a list stand that are weighed against each other (`picker` with
 //! `compare`): as many of them in sight at once as the room allows. Short of columns an entry
-//! goes on below its row; short of rows the entries stand side by side.
+//! goes on below its row; short of rows they stand side by side if all of them are whole so, else
+//! in the rows around the chosen one.
 
 use ratatui::style::Style;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::{display_width, plain, wrap_text};
 
@@ -46,33 +48,28 @@ pub(super) struct Laid {
     pub side_by_side: bool,
 }
 
-/// `text` in at most `width` columns, with its beginning and its end.
+/// `text` in at most `width` columns of the terminal, with its beginning and its end.
 pub(super) fn cut_middle(text: &str, width: usize) -> String {
     if display_width(text) <= width {
         return text.to_owned();
     }
-    let room = width.saturating_sub(1);
-    let (mut head, mut used) = (String::new(), 0);
-    for ch in text.chars() {
-        let own = display_width(&ch.to_string());
-        if used + own > room.div_ceil(2) {
-            break;
-        }
-        head.push(ch);
-        used += own;
+    if width == 0 {
+        return String::new();
     }
-    let mut tail = Vec::new();
-    for ch in text.chars().rev() {
-        let own = display_width(&ch.to_string());
-        if used + own > room {
-            break;
-        }
-        tail.push(ch);
-        used += own;
+    let room = width - 1;
+    let signs: Vec<&str> = text.graphemes(true).collect();
+    let (mut head, mut used) = (0, 0);
+    while head < signs.len() && used + display_width(signs[head]) <= room.div_ceil(2) {
+        used += display_width(signs[head]);
+        head += 1;
     }
-    let tail: String = tail.into_iter().rev().collect();
-    let mark = if width == 0 { "" } else { "…" };
-    format!("{}{mark}{}", head.trim_end(), tail.trim_start())
+    let mut tail = signs.len();
+    while tail > head && used + display_width(signs[tail - 1]) <= room {
+        tail -= 1;
+        used += display_width(signs[tail]);
+    }
+    let (begin, end) = (signs[..head].concat(), signs[tail..].concat());
+    format!("{}…{}", begin.trim_end(), end.trim_start())
 }
 
 fn wrapped(text: &str, width: usize) -> Vec<String> {
@@ -94,108 +91,130 @@ fn columns(e: &Entry) -> usize {
     e.lead + display_width(&e.label) + if detail > 0 { detail + 2 } else { 0 }
 }
 
-/// One below the other, each of them whole: a detail goes on under its beginning, or below a
+/// An entry in one row, its detail cut where it has no room.
+fn in_a_row(e: &Entry, width: usize) -> Part {
+    let label = cut_middle(&e.label, width.saturating_sub(e.lead));
+    let used = e.lead + display_width(&label) + 2;
+    let detail = match e.detail.is_empty() || used + 1 > width {
+        true => String::new(),
+        false => cut_middle(&e.detail.replace('\n', " "), width - used),
+    };
+    Part::Entry { label, detail }
+}
+
+/// Entry `at` from the first row on, whole: its detail goes on under its beginning, or below a
 /// label that leaves it little room.
-pub(super) fn stacked(entries: &[Entry], width: usize) -> Laid {
-    let mut out = Laid { shown: (0, entries.len()), ..Laid::default() };
-    for (at, e) in entries.iter().enumerate() {
-        let label = cut_middle(&e.label, width.saturating_sub(e.lead));
-        let beside = e.lead + display_width(&label) + 2;
-        let fits = columns(e) <= width && !e.detail.contains('\n');
-        let (mut lines, from) = match (e.detail.is_empty(), fits) {
-            (true, _) => (Vec::new(), 0),
-            (_, true) => (vec![e.detail.clone()], beside),
-            _ if beside * 3 <= width => (wrapped(&e.detail, width - beside), beside),
-            _ => (wrapped(&e.detail, width.saturating_sub(INDENT)), INDENT),
-        };
-        let detail = match from == beside && !lines.is_empty() {
-            true => lines.remove(0),
-            false => String::new(),
-        };
-        let part = Part::Entry { label, detail };
-        out.spots
-            .push(Spot { at, row: out.rows, from: 0, to: width, part });
-        out.rows += 1;
-        for line in lines {
-            let part = Part::Line(line);
-            out.spots
-                .push(Spot { at, row: out.rows, from, to: width, part });
-            out.rows += 1;
-        }
+fn whole(at: usize, e: &Entry, width: usize) -> Vec<Spot> {
+    let label = cut_middle(&e.label, width.saturating_sub(e.lead));
+    let beside = e.lead + display_width(&label) + 2;
+    let fits = columns(e) <= width && !e.detail.contains('\n');
+    let (mut lines, from) = match (e.detail.is_empty(), fits) {
+        (true, _) => (Vec::new(), 0),
+        (_, true) => (vec![e.detail.clone()], beside),
+        _ if beside * 3 <= width => (wrapped(&e.detail, width - beside), beside),
+        _ => (wrapped(&e.detail, width.saturating_sub(INDENT)), INDENT),
+    };
+    let detail = match from == beside && !lines.is_empty() {
+        true => lines.remove(0),
+        false => String::new(),
+    };
+    let first = Spot { at, row: 0, from: 0, to: width, part: Part::Entry { label, detail } };
+    let more = lines.into_iter().enumerate().map(|(n, line)| Spot {
+        at,
+        row: n + 1,
+        from,
+        to: width,
+        part: Part::Line(line),
+    });
+    std::iter::once(first).chain(more).collect()
+}
+
+/// One below the other, as `blocks` of rows that begin with entry `first`.
+fn below(first: usize, blocks: Vec<Vec<Spot>>) -> Laid {
+    let mut out = Laid { shown: (first, first + blocks.len()), ..Laid::default() };
+    for block in blocks {
+        let rows = block.len();
+        let moved = block
+            .into_iter()
+            .map(|s| Spot { row: s.row + out.rows, ..s });
+        out.spots.extend(moved);
+        out.rows += rows;
     }
     out
 }
 
-/// Side by side, as many in a row as it takes.
-fn flowed(entries: &[Entry], width: usize) -> Laid {
+/// One below the other, each of them whole.
+pub(super) fn stacked(entries: &[Entry], width: usize) -> Laid {
+    let blocks = entries
+        .iter()
+        .enumerate()
+        .map(|(at, e)| whole(at, e, width));
+    below(0, blocks.collect())
+}
+
+/// Side by side in at most `room` rows; None unless every entry is whole that way.
+pub(super) fn side_by_side(entries: &[Entry], width: usize, room: usize) -> Option<Laid> {
     let mut out =
         Laid { shown: (0, entries.len()), side_by_side: true, rows: 1, ..Laid::default() };
     let mut from = 0;
     for (at, e) in entries.iter().enumerate() {
-        let own = columns(e).min(width);
+        let own = columns(e);
+        if own > width || e.detail.contains('\n') {
+            return None;
+        }
         if from > 0 && from + own > width {
             (from, out.rows) = (0, out.rows + 1);
         }
-        let label = cut_middle(&e.label, width.saturating_sub(e.lead));
-        let used = e.lead + display_width(&label) + 2;
-        let detail = match e.detail.is_empty() || used + 1 > width {
-            true => String::new(),
-            false => cut_middle(&e.detail.replace('\n', " "), width - used),
-        };
-        let part = Part::Entry { label, detail };
+        let part = Part::Entry { label: e.label.clone(), detail: e.detail.clone() };
         let row = out.rows - 1;
         out.spots.push(Spot { at, row, from, to: from + own, part });
         from += own + GAP;
     }
-    out
+    Some(out).filter(|o| o.rows <= room)
 }
 
-/// In `room` rows, too few for one entry in each: side by side with their details; else by
-/// their labels, with the detail of the `selected` one below; else the rows around that one.
-pub(super) fn side_by_side(entries: &[Entry], selected: usize, width: usize, room: usize) -> Laid {
-    let whole = flowed(entries, width);
-    if whole.rows <= room {
-        return whole;
-    }
-
-    let named = entries
-        .iter()
-        .enumerate()
-        .all(|(i, e)| !entries[..i].iter().any(|o| o.label == e.label));
-    if named {
-        let labels: Vec<Entry> = entries
-            .iter()
-            .map(|e| Entry { detail: String::new(), ..e.clone() })
-            .collect();
-        let mut laid = flowed(&labels, width);
-        let detail = |e: &Entry| match e.detail.is_empty() {
-            true => Vec::new(),
-            false => wrapped(&e.detail, width.saturating_sub(INDENT)),
-        };
-        // the room of the longest, so that moving on does not change the height
-        let most = entries.iter().map(|e| detail(e).len()).max().unwrap_or(0);
-        if laid.rows + most <= room {
-            for (n, line) in detail(&entries[selected]).into_iter().enumerate() {
-                let (row, part) = (laid.rows + n, Part::Line(line));
-                laid.spots
-                    .push(Spot { at: selected, row, from: INDENT, to: width, part });
-            }
-            laid.rows += most;
-            return laid;
-        }
-    }
-
-    let mut laid = whole;
+/// The `selected` entry and those around it, at most `most`, in `room` rows: it is whole if
+/// another one is in sight all the same, the others take a row each. Rows that are left go to
+/// entries that are cut.
+pub(super) fn around(
+    entries: &[Entry],
+    selected: usize,
+    width: usize,
+    room: usize,
+    most: usize,
+) -> Laid {
     let room = room.max(1);
-    let at = laid.spots[selected].row;
-    let first = at.saturating_sub(room - 1).min(laid.rows - room);
-    laid.spots
-        .retain(|s| (first..first + room).contains(&s.row));
-    laid.spots.iter_mut().for_each(|s| s.row -= first);
-    laid.rows = room;
-    laid.shown = match (laid.spots.first(), laid.spots.last()) {
-        (Some(a), Some(b)) => (a.at, b.at + 1),
-        _ => (0, 0),
+    let one = |at: usize| {
+        let part = in_a_row(&entries[at], width);
+        vec![Spot { at, row: 0, from: 0, to: width, part }]
     };
-    laid
+    let chosen = whole(selected, &entries[selected], width);
+    let chosen = if chosen.len() < room {
+        chosen
+    } else {
+        one(selected)
+    };
+
+    let mut left = room - chosen.len();
+    let above = selected.min(left).min(most.max(1) - 1);
+    left -= above;
+    let after = entries.len() - selected - 1;
+    let after = after.min(left).min(most.max(1) - 1 - above);
+    left -= after;
+    let first = selected - above;
+    let blocks = (first..=selected + after).map(|at| {
+        if at == selected {
+            return chosen.clone();
+        }
+        let all = whole(at, &entries[at], width);
+        if all.len() - 1 > left {
+            return one(at);
+        }
+        left -= all.len() - 1;
+        all
+    });
+    let mut out = below(first, blocks.collect());
+    // moving on does not change the height
+    out.rows = room;
+    out
 }
