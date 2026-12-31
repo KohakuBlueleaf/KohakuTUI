@@ -414,7 +414,9 @@ class Picker(Component):
     value; past the end they go round), enter selects, typing filters. ``dock="input"`` (every dialog kind) draws the
     dialog where the input box is, in both modes, instead of over the content.
     ``report_filter=True`` sends ``change`` with ``{"filter": text}`` as it is typed. ``esc``
-    is what the hint says esc does, instead of "cancel".
+    is what the hint says esc does, instead of "cancel". ``compare=True`` is for choices to
+    weigh against each other: as many as can be are in sight at once, whole where there are
+    rows to spare and side by side (←/→ move too) where there are not.
     """
 
     kind: ClassVar[str] = "picker"
@@ -429,6 +431,7 @@ class Picker(Component):
     section: str | None = None
     report_filter: bool | None = None
     esc: str | None = None
+    compare: bool | None = None
 
 
 @dataclass

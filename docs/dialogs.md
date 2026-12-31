@@ -78,6 +78,7 @@ A fuzzy-filtered list.
 | `max_visible` | entries shown at once; fewer where the screen is too low for them |
 | `sidebar` | `group`s become a section column on the left (a tab row when narrow) |
 | `section` | open on this section |
+| `compare` | choices to weigh against each other: as many as can be are in sight at once, see below |
 | `multi` | ☐/☑ rows: space ticks, the answer is the list of ticked values (the highlighted one when none is) |
 | `back` | ← with nothing to its left closes with reason `back`, for nested pickers |
 | `esc` | what the hint says esc does, instead of "cancel", such as `"later"` for a question that stays open |
@@ -86,6 +87,13 @@ A fuzzy-filtered list.
 
 The `detail` stands beside the label, cut where the row ends. The highlighted item shows a longer
 one in full, wrapped below its row (at most 8 lines).
+
+With `compare` every item shows its `detail` in full, on the rows below it, where there are enough.
+Where there are too few rows for the items, they stand side by side, and ←/→ move between them too:
+with their details, else with their labels and the detail of the highlighted one below. If they do
+not fit that way either, the hint says which ones are in sight ("2–4 of 6"). A text that is cut
+keeps its beginning and its end. `compare` may change while the list is open; it does nothing for a
+list with groups, `choices`, `more` or `back`.
 
 Items with `choices=[["reasoning", ["low", "high"]], ["speed", ["normal", "fast"]]]` show option
 chips; selecting one answers `{"value": ..., "choices": {"reasoning": "high", "speed": "fast"}}`.

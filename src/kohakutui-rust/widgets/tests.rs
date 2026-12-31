@@ -243,6 +243,128 @@ fn a_picker_unfolds_the_whole_detail_of_the_highlighted_row() {
     assert!(rows[9].ends_with('…'), "{rows:#?}");
 }
 
+/// The rows of `p` when it has `rows` of `width`, without the blanks at their ends.
+fn in_room(p: &dyn Component, width: u16, rows: usize) -> Vec<String> {
+    p.lines(width, &ctx().within(rows))
+        .iter()
+        .map(|l| plain(l).trim_end().to_owned())
+        .collect()
+}
+
+#[test]
+fn choices_to_compare_are_in_sight_together() {
+    let row = |label: &str, detail: &str, value: &str| {
+        map(vec![
+            ("label", label.into()),
+            ("detail", detail.into()),
+            ("value", value.into()),
+        ])
+    };
+    let answers = || {
+        Value::Array(vec![
+            row("✗", "Deny", "deny"),
+            row("•", "Allow once", "once"),
+            row("•", "Always allow changing files in this session", "session"),
+            row("•", "Allow everything, never ask again", "all"),
+        ])
+    };
+    let list = |items: Value, compare: bool| {
+        let props = vec![
+            ("items", items),
+            ("placeholder", " ".into()),
+            ("compare", compare.into()),
+        ];
+        build("picker", &map(props)).unwrap()
+    };
+    let down = [(KeyCode::Down, KeyModifiers::NONE)];
+    let right = [(KeyCode::Right, KeyModifiers::NONE)];
+    let hint = "  ↑↓ move · enter select · esc cancel";
+
+    // room for each in a row: like every other list
+    let mut p = list(answers(), true);
+    assert_eq!(in_room(p.as_ref(), 60, 9), in_room(list(answers(), false).as_ref(), 60, 9));
+
+    // too narrow: each one goes on under its beginning, and moving changes no row
+    let narrow = [
+        "› ✗  Deny",
+        "  •  Allow once",
+        "  •  Always allow changing files in",
+        "     this session",
+        "  •  Allow everything, never ask again",
+        hint,
+    ];
+    assert_eq!(in_room(p.as_ref(), 39, 20), narrow);
+    let mut out = Vec::new();
+    assert!(p.on_mouse(&click(3, 6, 39), &mut out), "the second row of one");
+    assert_eq!(out, vec![Emit::Select { index: 2, value: "session".into() }]);
+    assert_eq!(in_room(p.as_ref(), 39, 20)[2], "› •  Always allow changing files in");
+
+    // no rows for that: cut, with the end that tells it from the others
+    let cut = in_room(p.as_ref(), 30, 8);
+    assert!(
+        cut.iter()
+            .any(|r| r.contains("this session") || r.contains("in this")),
+        "{cut:#?}"
+    );
+
+    // too low: side by side, → and ↓ go on to the next, and the chosen one stays
+    let mut p = list(answers(), true);
+    let low = in_room(p.as_ref(), 90, 3);
+    assert_eq!(
+        low,
+        [
+            "› ✗  Deny     •  Allow once     •  Always allow changing files in this session",
+            "  •  Allow everything, never ask again",
+            hint,
+        ]
+    );
+    keys(p.as_mut(), &[right[0], down[0]]);
+    assert!(in_room(p.as_ref(), 90, 3)[0].contains("› •  Always"));
+    assert!(
+        in_room(p.as_ref(), 90, 20)[2].starts_with("› •  Always"),
+        "the other way round too"
+    );
+    in_room(p.as_ref(), 90, 3);
+    out.clear();
+    assert!(p.on_mouse(&click(0, 20, 90), &mut out));
+    assert_eq!(out, vec![Emit::Select { index: 1, value: "once".into() }]);
+    keys(p.as_mut(), &down);
+    keys(p.as_mut(), &down);
+
+    // too low for all of them: the hint says which, and the chosen one is one of them
+    let one = in_room(p.as_ref(), 40, 2);
+    assert_eq!(one[0], "› •  Allow everything, never ask again");
+    assert!(one[1].starts_with("  4 of 4 · "), "{one:#?}");
+
+    // long details: the names together, and what is said of the chosen one
+    let stores = Value::Array(vec![
+        row("SQLite file", "one file, no server, good for one computer", "a"),
+        row("PostgreSQL", "a server, many writers at once, needs an account", "b"),
+        row("Plain files", "readable everywhere, no search index", "c"),
+    ]);
+    let mut p = list(stores, true);
+    keys(p.as_mut(), &down);
+    assert_eq!(
+        in_room(p.as_ref(), 60, 3),
+        [
+            "  SQLite file   › PostgreSQL     Plain files",
+            "    a server, many writers at once, needs an account",
+            hint,
+        ]
+    );
+    let whole = in_room(p.as_ref(), 39, 20).join(" ");
+    let whole = whole.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(whole.contains("needs an account") && whole.contains("search index"), "{whole}");
+    assert!(whole.contains("good for one") && !whole.contains('…'), "{whole}");
+
+    // what is typed narrows them as in every list
+    keys(p.as_mut(), &chars("post"));
+    let found = in_room(p.as_ref(), 60, 3);
+    assert_eq!(found[0], "› post");
+    assert!(found[1].starts_with("› PostgreSQL  a server, "), "{found:#?}");
+    assert!(found[1].ends_with("an account"), "{found:#?}");
+}
+
 #[test]
 fn up_and_down_move_between_the_buttons_of_a_card() {
     let actions = Value::Array(vec!["a".into(), "b".into(), "c".into()]);

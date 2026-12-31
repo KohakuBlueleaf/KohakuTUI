@@ -8,6 +8,7 @@ mod bars;
 mod button;
 mod cell;
 mod chart;
+mod compare;
 mod composer;
 mod data;
 mod dialogs;
