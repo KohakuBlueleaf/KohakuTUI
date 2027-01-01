@@ -21,7 +21,8 @@ answer = await app.run_dialog_async(spec, on_open=lambda node: ...)
 ```
 
 `on_open` receives the dialog's node while it is open, so a live dialog (a log that follows a
-running job) can keep changing. Blocking forms must not run on the event pump thread (inside an
+running job) can keep changing. What it changes at once, also elsewhere on the screen, is in the
+first frame with the dialog. Blocking forms must not run on the event pump thread (inside an
 `@app.on` callback); use the async forms there, or another thread.
 
 ## Dialogs never trap
@@ -41,14 +42,11 @@ running job) can keep changing. Blocking forms must not run on the event pump th
   until later, cancel a choice).
 - A key, a paste or a click that came before the dialog was drawn goes to what was on the screen
   then. A dialog that comes within 0.15 s after another one went takes the place of that.
-- A program that is busy hears of an answer late. Say with `followed` what is to become of what is
-  pressed until then:
-
-  | `followed` | after esc or another `close` | after any other answer |
-  |---|---|---|
-  | `False`: no dialog follows | goes to what lies under it | goes to what lies under it |
-  | `True`: another one may follow the answer | goes to what lies under it | is lost |
-  | not given | is lost | is lost |
+- A program that is busy hears of an answer late. What is pressed after esc, or another `close`,
+  goes to what lies under the dialog at once. After any other answer a second dialog may follow,
+  so what is pressed until the program has heard of it is lost: a key pasted for the second one
+  never lands in the input. Say `followed=False` where nothing follows; then it goes to what lies
+  under the dialog too.
 
 In full screen a mouse press away from the dialog closes it (a `close` event with reason
 `escape`, as esc gives) and then reaches what it landed on, so a click on another list entry

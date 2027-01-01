@@ -388,8 +388,6 @@ class TestApp:
                 (False, "enter", "one"),
                 (True, "esc", None),
                 (True, "enter", "one"),
-                (None, "esc", None),
-                (None, "enter", "one"),
             ):
                 spec = Picker(items=["one", "two"])
                 asking = asyncio.create_task(
@@ -415,8 +413,14 @@ class TestApp:
     def test_what_was_typed_is_known_when_a_prompt_is_taken_away(self, app: App):
         drafts = []
 
+        note = app.live.add(Text("F2 to answer"))
+
         def opened(node):
             app.on("change", node)(lambda ev: drafts.append(ev.value["draft"]))
+            # No frame has the dialog beside what it changes.
+            app.sync()
+            assert "Which bucket?" not in "\n".join(app.screen())
+            note.update(value="answer below")
 
         async def flow():
             spec = Prompt(question="Which bucket?", value="eu", report_draft=True)
@@ -424,6 +428,7 @@ class TestApp:
             await asyncio.to_thread(
                 until, app, lambda: "Which bucket?" in "\n".join(app.screen())
             )
+            assert "answer below" in "\n".join(app.screen())
             app.inject({"text": "-west"})
             await asyncio.to_thread(until, app, lambda: "eu-west" in drafts)
             asking.cancel()

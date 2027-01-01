@@ -40,14 +40,13 @@ class DialogsMixin:
         waiter: Waiter,
         grab: bool,
         settle: float,
-        followed: bool | None,
+        followed: bool,
     ) -> int:
         node_id = self.new_id()
         self.dispatcher.register(node_id, waiter)
         ops = spec.to_ops(self.new_id, OVERLAYS, None, node_id)
-        if followed is not None:
-            over = {"close"} if followed else waiter.kinds
-            ops = [*ops, {"op": "once", "id": node_id, "on": sorted(over)}]
+        over = {"close"} if followed else waiter.kinds
+        ops = [*ops, {"op": "once", "id": node_id, "on": sorted(over)}]
         # in one delivery with the overlay, so no key reaches it in between
         if not grab:
             ops = [*ops, {"op": "hold", "id": node_id}]
@@ -68,12 +67,13 @@ class DialogsMixin:
         event: bool = False,
         grab: bool = True,
         settle: float = 0.0,
-        followed: bool | None = None,
+        followed: bool = True,
     ) -> Any:
         """Shows ``spec`` as an overlay and blocks until it is answered.
 
-        ``on_open`` gets the dialog's node once it exists, so a caller can keep updating a
-        live dialog (a card following a task's output) while it waits. With ``event=True`` it
+        ``on_open`` gets the dialog's node, so a caller can keep updating a live dialog (a
+        card following a task's output) while it waits; what it changes at once is in the
+        first frame with the dialog. With ``event=True`` it
         returns the answering ``Event`` itself (a ``close`` keeps its reason, such as
         ``"back"``), None when cancelled by a stop or a timeout.
 
@@ -83,10 +83,10 @@ class DialogsMixin:
         With ``settle`` (a dialog that follows another one by itself) what is pressed before
         it has been on screen for so many seconds is lost.
 
-        ``followed`` says whether another dialog may come after the answer. With False, what
-        is pressed after any answer goes to what lies under the dialog, however busy the
-        program is; with True only after a ``close``. What is pressed after another answer, or
-        when it is not said, is lost until this returns.
+        What is pressed after a ``close`` goes to what lies under the dialog, however busy
+        the program is. After any other answer another dialog may follow, so what is pressed
+        is lost until this returns; with ``followed=False`` nothing follows, and it goes to
+        what lies under it too.
         """
         if threading.current_thread() is self.pump_thread:
             raise RuntimeError(
@@ -95,9 +95,10 @@ class DialogsMixin:
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind])
-        node_id = self._open(spec, waiter, grab, settle, followed)
-        if on_open is not None:
-            on_open(Node(self, node_id, spec.kind))
+        with self.batch():
+            node_id = self._open(spec, waiter, grab, settle, followed)
+            if on_open is not None:
+                on_open(Node(self, node_id, spec.kind))
         try:
             ev = waiter.wait(timeout)
             return ev if event else answer_of(ev)
@@ -111,7 +112,7 @@ class DialogsMixin:
         on_open: Callable[[Node], Any] | None = None,
         grab: bool = True,
         settle: float = 0.0,
-        followed: bool | None = None,
+        followed: bool = True,
     ) -> Any:
         """Shows ``spec`` as an overlay and awaits the answer; ``on_open`` as in ``run_dialog``
         (keep the node to update a live dialog; it is removed when the dialog returns) and
@@ -120,9 +121,10 @@ class DialogsMixin:
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind], asyncio.get_running_loop())
-        node_id = self._open(spec, waiter, grab, settle, followed)
-        if on_open is not None:
-            on_open(Node(self, node_id, spec.kind))
+        with self.batch():
+            node_id = self._open(spec, waiter, grab, settle, followed)
+            if on_open is not None:
+                on_open(Node(self, node_id, spec.kind))
         try:
             return answer_of(await waiter.wait_async(timeout))
         finally:
