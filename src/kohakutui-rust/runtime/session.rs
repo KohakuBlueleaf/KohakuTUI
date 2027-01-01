@@ -96,7 +96,7 @@ impl Session {
     /// Feeds synthetic input to the engine.
     pub fn inject(&self, evs: Vec<InputEv>) -> Result<(), RuntimeError> {
         self.tx
-            .send(Inbound::Inject(evs))
+            .send(Inbound::Inject(Instant::now(), evs))
             .map_err(|_| RuntimeError::NotRunning)
     }
 

@@ -38,8 +38,13 @@ running job) can keep changing. Blocking forms must not run on the event pump th
 - With a non-docked dialog open, typed characters still reach the composer. Tab or esc after
   typing returns the keys to the dialog.
 - esc closes a dialog with reason `escape`; the program decides what that means (hide a question
-  until later, cancel a choice). What is typed after it goes to what lies under the dialog, also
-  while the program is busy and has not heard of the esc.
+  until later, cancel a choice).
+- A key, a paste or a click goes to what was on the screen when it came, however busy the program
+  is: to the input when it was made before the dialog was drawn, and to what lies under the
+  dialog once that has its answer.
+- When another dialog may follow an answer, open the first with `followed=True`: after its answer
+  it keeps what is pressed until the program has heard of it, so that nothing slips into the input
+  between the two. esc still closes it at once.
 
 In full screen a mouse press away from the dialog closes it (a `close` event with reason
 `escape`, as esc gives) and then reaches what it landed on, so a click on another list entry
@@ -71,8 +76,8 @@ answer = await app.run_dialog_async(
 A binding on the same key wins over `answer_key`.
 
 A dialog that opens by itself after another one was answered (the next approval of a row) may
-take the keys at once with `settle=0.3`: what is pressed before it has been on screen for that
-long is lost, so the key meant for the one before never answers it. ctrl+c still interrupts.
+take the keys at once with `settle=0.3`: what is pressed while it has been on screen for less
+than that is lost, so the key meant for the one before never answers it. ctrl+c still interrupts.
 
 ## Picker
 

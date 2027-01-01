@@ -96,8 +96,10 @@ pub struct Model {
     open: HashSet<NodeId>,
     /// Overlays that arrived unasked, oldest first; true while one waits for the answer key.
     held: Vec<(NodeId, bool)>,
-    /// Overlays that are over when the user closes them; true once that happened.
-    once: HashMap<NodeId, bool>,
+    /// The events each overlay is over with; none once it is over.
+    once: HashMap<NodeId, Option<Vec<String>>>,
+    /// Overlays that the input at hand passes by: nobody saw them when it was made.
+    passed: Vec<NodeId>,
     /// The document shown as the transcript: `TRANSCRIPT` or a child of `DOCS`.
     shown: NodeId,
     /// The documents shown in other areas, by area; an area without one shows its own children.

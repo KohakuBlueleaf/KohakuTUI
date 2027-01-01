@@ -18,7 +18,7 @@ mod tests;
 #[cfg(windows)]
 mod waiting;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
@@ -114,7 +114,8 @@ pub(crate) enum Inbound {
     Ops(Vec<Value>),
     /// Draw now, then signal.
     Sync(Sender<()>),
-    Inject(Vec<InputEv>),
+    /// What came at that time.
+    Inject(Instant, Vec<InputEv>),
     Stop,
 }
 

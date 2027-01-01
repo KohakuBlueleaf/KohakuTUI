@@ -380,16 +380,31 @@ class TestApp:
             choice = await asyncio.wait_for(task, 3)
 
             app.bottom.add(Composer())
-            asking = asyncio.create_task(app.achoose("Another", ["one", "two"]))
+            # Typed before this loop can hear of the answer: esc, then a choice.
+            typed = {"text": "hey"}, {"key": "enter"}
+            for key, answer in (("esc", None), ("enter", "one")):
+                asking = asyncio.create_task(app.achoose("Another", ["one", "two"]))
+                await asyncio.sleep(0)
+                app.sync()
+                app.inject({"key": key}, *typed)
+                assert await asyncio.wait_for(asking, 3) == answer
+            # One that another follows keeps what comes before that.
+            spec = Picker(items=["one", "two"])
+            asking = asyncio.create_task(app.run_dialog_async(spec, followed=True))
             await asyncio.sleep(0)
-            # Typed before this loop can hear that the dialog was closed.
-            app.inject({"key": "esc"}, {"text": "hey"}, {"key": "enter"})
-            assert await asyncio.wait_for(asking, 3) is None
+            app.sync()
+            app.inject({"key": "enter"}, {"text": "lost"}, {"key": "enter"})
+            assert await asyncio.wait_for(asking, 3) == "one"
+            app.sync()
+            app.inject({"text": "ho"}, {"key": "enter"})
+            sent = []
             async for ev in app.aevents():
                 if ev.kind == "submit":
-                    return choice, ev.value
+                    sent.append(ev.value)
+                if len(sent) == 3:
+                    return choice, sent
 
-        assert asyncio.run(flow()) == ("two", "hey")
+        assert asyncio.run(flow()) == ("two", ["hey", "hey", "ho"])
         with pytest.raises(RuntimeError):
             next(app.events())
 

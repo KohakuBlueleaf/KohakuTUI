@@ -9,8 +9,8 @@ use ratatui::layout::Rect;
 
 use super::render::cell_parts;
 use super::{
-    fullscreen, handle_input, handle_mouse, inline, input_target, take_flushable, Backlog, Chord,
-    Outcome, ViewState,
+    fullscreen, handle_input, handle_mouse, inline, input_target, take, take_flushable, Backlog,
+    Chord, Outcome, ViewState,
 };
 use crate::model::{FlushState, Model, BOTTOM, LIVE, OVERLAYS, TRANSCRIPT};
 use crate::proto::value::map;
@@ -1611,41 +1611,157 @@ fn a_key_meant_for_the_dialog_before_does_not_open_the_next_one() {
     assert_eq!(m.top_overlay(), Some(41));
 }
 
+/// A composer with a picker of one entry over it, which the user has seen.
+fn picker_over_a_composer(mode: Mode, docked: bool, on: &[&str]) -> (Model, ViewState, Instant) {
+    let mut m = Model::new();
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    let mut vs = ViewState::new(mode);
+    open_picker(&mut m, 40, docked, on);
+    let shown = Instant::now();
+    vs.seen.drawn(Some(40), shown);
+    (m, vs, shown + Duration::from_millis(100))
+}
+
+fn open_picker(m: &mut Model, id: NodeId, docked: bool, on: &[&str]) {
+    let mut props = vec![
+        ("back", true.into()),
+        ("items", Value::Array(vec!["who".into()])),
+    ];
+    props.extend(docked.then(|| ("dock", "input".into())));
+    create(m, id, "picker", OVERLAYS, map(props));
+    once(m, id, on);
+}
+
+fn once(m: &mut Model, id: NodeId, on: &[&str]) {
+    let on = on.iter().map(|kind| kind.to_string()).collect();
+    m.apply(Op::Once { id, on }).unwrap();
+}
+
+fn take_at(m: &mut Model, vs: &mut ViewState, at: Instant, input: Input) -> Vec<Event> {
+    let mut events = Vec::new();
+    take(m, vs, at, &mut events, |m, vs, events| handle_input(m, vs, input, events));
+    events
+}
+
+/// Who gets a text and enter: the node that sends it or has it chosen.
+fn goes_to(m: &mut Model, vs: &mut ViewState, at: Instant, pasted: bool) -> Option<NodeId> {
+    let mut inputs: Vec<Input> = match pasted {
+        true => vec![Input::Paste("who".into())],
+        false => "who"
+            .chars()
+            .map(|c| key(KeyCode::Char(c), KeyModifiers::NONE))
+            .collect(),
+    };
+    inputs.push(key(KeyCode::Enter, KeyModifiers::NONE));
+    let events = inputs
+        .into_iter()
+        .flat_map(|input| take_at(m, vs, at, input));
+    let all: Vec<Event> = events.collect();
+    all.iter().find_map(|ev| match ev {
+        Event::Submit { id, value } if value.as_str() == Some("who") => Some(*id),
+        Event::Select { id, .. } => Some(*id),
+        _ => None,
+    })
+}
+
 /// The application has heard of nothing yet: every node is still there.
 #[test]
-fn what_is_typed_after_a_dialog_was_closed_goes_to_what_is_under_it() {
-    let back = || {
-        vec![
-            ("back", true.into()),
-            ("items", Value::Array(vec!["who".into()])),
-        ]
-    };
-    for (close, once) in [
-        (KeyCode::Esc, true),
-        (KeyCode::Left, true),
-        (KeyCode::Esc, false),
-    ] {
-        for docked in [true, false] {
-            let mut m = Model::new();
-            create(&mut m, 30, "composer", BOTTOM, map(vec![]));
-            let mut props = back();
-            props.extend(docked.then(|| ("dock", "input".into())));
-            create(&mut m, 40, "picker", OVERLAYS, map(props));
-            if once {
-                m.apply(Op::Once { id: 40 }).unwrap();
+fn what_comes_after_the_answer_of_a_dialog_goes_to_what_is_under_it() {
+    let all = &["select", "close"][..];
+    let cases = [
+        (KeyCode::Esc, all, false, 30),
+        (KeyCode::Left, all, false, 30),
+        (KeyCode::Enter, all, false, 30),
+        // another dialog may follow its answer
+        (KeyCode::Enter, &["close"], false, 40),
+        // it was not content with the answer and goes on
+        (KeyCode::Enter, all, true, 40),
+        (KeyCode::Esc, all, true, 40),
+        // it is the application's alone
+        (KeyCode::Esc, &[], false, 40),
+    ];
+    for (answer, on, again, expected) in cases {
+        for (docked, pasted) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (mut m, mut vs, at) = picker_over_a_composer(Mode::Inline, docked, on);
+            let answered = take_at(&mut m, &mut vs, at, key(answer, KeyModifiers::NONE));
+            assert_eq!(answered.len(), 1, "{answer:?}");
+            if again {
+                once(&mut m, 40, on);
+                vs.seen.drawn(m.top_overlay(), at);
             }
-            let mut vs = ViewState::new(Mode::Inline);
-            let closed = press(&mut m, &mut vs, close);
-            assert!(matches!(&closed[..], [Event::Close { id: 40, .. }]), "{closed:?}");
-            let typed: Vec<Event> = [KeyCode::Char('h'), KeyCode::Char('i'), KeyCode::Enter]
-                .into_iter()
-                .flat_map(|k| press(&mut m, &mut vs, k))
-                .collect();
-            let sent = typed.contains(&Event::Submit { id: 30, value: "hi".into() });
-            assert_eq!(sent, once, "{close:?}, docked {docked}: {typed:?}");
-            assert_eq!(m.top_overlay(), (!once).then_some(40));
+            let to = goes_to(&mut m, &mut vs, at, pasted);
+            let what = format!("{answer:?} {on:?}, again {again}, docked {docked}, {pasted}");
+            assert_eq!(to, Some(expected), "{what}");
             m.apply(Op::Remove { id: 40 }).unwrap();
         }
+    }
+}
+
+#[test]
+fn what_was_typed_before_a_dialog_was_on_the_screen_is_not_for_it() {
+    let moment = Duration::from_millis(10);
+    for pasted in [false, true] {
+        let mut m = Model::new();
+        let mut vs = ViewState::new(Mode::Inline);
+        let opened = Instant::now() + moment;
+        open_picker(&mut m, 40, true, &["select", "close"]);
+        assert_eq!(goes_to(&mut m, &mut vs, opened, pasted), Some(40), "nothing else is there");
+        m.apply(Op::Remove { id: 40 }).unwrap();
+
+        create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+        open_picker(&mut m, 41, true, &["select", "close"]);
+        assert_eq!(goes_to(&mut m, &mut vs, opened, pasted), Some(30), "not drawn yet");
+        vs.seen.drawn(m.top_overlay(), opened + moment);
+        assert_eq!(goes_to(&mut m, &mut vs, opened, pasted), Some(30), "drawn after it came");
+
+        // one over it that nobody saw yet, and one in its place
+        open_picker(&mut m, 42, true, &["select", "close"]);
+        m.apply(Op::Remove { id: 41 }).unwrap();
+        let later = opened + 2 * moment;
+        assert_eq!(goes_to(&mut m, &mut vs, later, pasted), Some(42), "it took the place");
+        m.apply(Op::Remove { id: 42 }).unwrap();
+        open_picker(&mut m, 43, true, &["select", "close"]);
+        vs.seen.drawn(m.top_overlay(), later);
+        open_picker(&mut m, 44, true, &["select", "close"]);
+        assert_eq!(goes_to(&mut m, &mut vs, later, pasted), Some(43), "the one on the screen");
+    }
+}
+
+#[test]
+fn a_click_made_before_a_dialog_was_on_the_screen_is_not_for_it() {
+    let mut m = Model::new();
+    create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+    create(&mut m, 31, "button", BOTTOM, map(vec![("label", "tasks".into())]));
+    let mut vs = ViewState::new(Mode::Fullscreen);
+    let area = Rect::new(0, 0, 40, 12);
+    let draw = |m: &Model, vs: &mut ViewState| {
+        let mut buf = Buffer::empty(area);
+        fullscreen(m, vs, &mut buf, &ctx());
+        vs.seen.drawn(m.top_overlay(), Instant::now());
+        (0..12).find(|y| {
+            (0..40)
+                .map(|x| buf[(x, *y)].symbol())
+                .collect::<String>()
+                .contains("tasks")
+        })
+    };
+    let row = draw(&m, &mut vs).unwrap();
+    let clicked = Instant::now();
+    open_picker(&mut m, 40, false, &["select", "close"]);
+    for drawn in [false, true] {
+        let mut events = Vec::new();
+        if drawn {
+            std::thread::sleep(Duration::from_millis(2));
+            draw(&m, &mut vs);
+        }
+        take(&mut m, &mut vs, clicked, &mut events, |m, vs, events| {
+            click(m, vs, 2, row, events)
+        });
+        assert!(
+            matches!(&events[..], [Event::Select { id: 31, .. }]),
+            "drawn {drawn}: {events:?}"
+        );
+        assert_eq!(m.top_overlay(), Some(40), "it stays open");
     }
 }
 

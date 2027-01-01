@@ -137,9 +137,9 @@ impl Model {
                 Ok(id)
             }
             Op::Hold { id } => self.hold(id),
-            Op::Once { id } => {
+            Op::Once { id, on } => {
                 self.check_overlay(id)?;
-                self.once.entry(id).or_insert(false);
+                self.once.insert(id, Some(on));
                 Ok(id)
             }
             Op::Focus { .. } => Err(ModelError::NotTreeOp("focus")),
@@ -211,13 +211,46 @@ impl Model {
         Ok(())
     }
 
-    /// The overlay that takes input: the last child of the overlay region that is neither held
-    /// nor over.
+    /// The overlay that takes input: the last child of the overlay region that is open and
+    /// that the input at hand does not pass by.
     pub fn top_overlay(&self) -> Option<NodeId> {
         self.children(OVERLAYS)
             .iter()
-            .rfind(|id| !self.held.contains(&(**id, true)) && self.once.get(id) != Some(&true))
+            .rfind(|id| self.is_open_overlay(**id) && !self.passed.contains(id))
             .copied()
+    }
+
+    /// Whether overlay `id` is there, and neither held nor over.
+    fn is_open_overlay(&self, id: NodeId) -> bool {
+        self.children(OVERLAYS).contains(&id)
+            && !self.held.contains(&(id, true))
+            && self.once.get(&id) != Some(&None)
+    }
+
+    /// Has the input at hand pass by every overlay over `seen`, the top one when it was made.
+    /// One that is gone since gives its place to what is on top now.
+    pub(crate) fn pass_by(&mut self, seen: Option<NodeId>) {
+        let at = match seen {
+            Some(id) if !self.is_open_overlay(id) => return,
+            Some(id) => self.children(OVERLAYS).iter().position(|c| *c == id),
+            None => None,
+        };
+        let over = at.map_or(0, |at| at + 1);
+        self.passed = self.children(OVERLAYS)[over..].to_vec();
+    }
+
+    /// The next input passes by nothing.
+    pub(crate) fn pass_by_none(&mut self) {
+        self.passed.clear();
+    }
+
+    /// Overlay `id` raised the event `kind`: that may be the one it is over with.
+    pub(crate) fn raised(&mut self, id: NodeId, kind: &str) {
+        if let Some(on) = self.once.get_mut(&id) {
+            if on.as_ref().is_some_and(|on| on.iter().any(|k| k == kind)) {
+                *on = None;
+            }
+        }
     }
 
     fn check_overlay(&self, id: NodeId) -> Result<(), ModelError> {
@@ -228,23 +261,6 @@ impl Model {
             return Err(ModelError::NotOverlay(id));
         }
         Ok(())
-    }
-
-    /// The user closes overlay `id`. False for one that is only held again; any other is to be
-    /// reported as closed.
-    pub(crate) fn close(&mut self, id: NodeId) -> bool {
-        if self.hold_again(id) {
-            return false;
-        }
-        self.closed(id);
-        true
-    }
-
-    /// Overlay `id` was reported as closed.
-    pub(crate) fn closed(&mut self, id: NodeId) {
-        if let Some(over) = self.once.get_mut(&id) {
-            *over = true;
-        }
     }
 
     /// Holds overlay `id`: it takes no input until `answer_held`.
@@ -275,7 +291,7 @@ impl Model {
 
     /// Holds an overlay again that `answer_held` opened, behind the others; false for one that
     /// was never held.
-    fn hold_again(&mut self, id: NodeId) -> bool {
+    pub(crate) fn hold_again(&mut self, id: NodeId) -> bool {
         let Some(at) = self.held.iter().position(|(h, _)| *h == id) else {
             return false;
         };

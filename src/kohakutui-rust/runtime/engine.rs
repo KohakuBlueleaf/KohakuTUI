@@ -100,7 +100,8 @@ struct Engine {
     term: Term,
     /// What the session is told of the terminal.
     terminal: Arc<Mutex<Terminal>>,
-    input_rx: Receiver<InputEv>,
+    /// What the user did, with the time it arrived.
+    input_rx: Receiver<(Instant, InputEv)>,
     /// The theme that follows the background of the terminal, while it is that one.
     follows: Option<Op>,
     model: Model,
@@ -253,7 +254,7 @@ impl Engine {
                     Err(_) => running = false,
                 },
                 recv(input_rx) -> ev => match ev {
-                    Ok(ev) => self.input(ev),
+                    Ok((at, ev)) => self.input(at, ev),
                     Err(_) => self.input_rx = never(),
                 },
                 default(wait) => {}
@@ -340,10 +341,10 @@ impl Engine {
                 self.syncs.push(done);
                 self.dirty = true;
             }
-            Inbound::Inject(evs) => {
+            Inbound::Inject(at, evs) => {
                 self.injected.source.push(evs);
                 while let Ok(Some(ev)) = self.injected.read(Duration::from_secs(3600)) {
-                    self.input(ev);
+                    self.input(at, ev);
                 }
             }
             Inbound::Stop => return false,
@@ -561,7 +562,7 @@ impl Engine {
         self.emit(Event::ModeChanged { mode });
     }
 
-    fn input(&mut self, ev: InputEv) {
+    fn input(&mut self, at: Instant, ev: InputEv) {
         let input = match ev {
             InputEv::Resize(cols, rows) => {
                 if let Backend::Test(screen) = &self.cfg.backend {
@@ -586,9 +587,10 @@ impl Engine {
             InputEv::Input(i) => self.as_before(i),
             InputEv::Mouse { kind, col, row } => {
                 let mut events = Vec::new();
-                if view::handle_mouse(&mut self.model, &mut self.vs, kind, col, row, &mut events) {
-                    self.dirty = true;
-                }
+                let (m, vs) = (&mut self.model, &mut self.vs);
+                self.dirty |= view::take(m, vs, at, &mut events, |m, vs, events| {
+                    view::handle_mouse(m, vs, kind, col, row, events)
+                });
                 self.raise(events);
                 self.report_keys();
                 return;
@@ -598,7 +600,10 @@ impl Engine {
         let mut events = Vec::new();
         // what ops moved since the last frame comes before what this key does
         self.report_keys();
-        let outcome = view::handle_input(&mut self.model, &mut self.vs, input, &mut events);
+        let (m, vs) = (&mut self.model, &mut self.vs);
+        let outcome = view::take(m, vs, at, &mut events, |m, vs, events| {
+            view::handle_input(m, vs, input, events)
+        });
         self.raise(events);
         self.report_keys();
         // the keys that can follow are shown
@@ -630,9 +635,9 @@ impl Engine {
         while let Some(begun) = self.term.asking() {
             let input_rx = self.input_rx.clone();
             match input_rx.recv_deadline(begun + ANSWER_GRACE) {
-                Ok(InputEv::Answers(said)) => self.answered(*said),
+                Ok((_, InputEv::Answers(said))) => self.answered(*said),
                 // what was typed before the end is the app's
-                Ok(ev) if self.suspended.is_none() => self.input(ev),
+                Ok((at, ev)) if self.suspended.is_none() => self.input(at, ev),
                 Ok(_) => {}
                 Err(_) => return,
             }
@@ -777,6 +782,7 @@ impl Engine {
 
     fn try_draw(&mut self) -> std::io::Result<()> {
         self.vs.track_overlay(self.model.top_overlay());
+        self.vs.seen.drawn(self.model.top_overlay(), Instant::now());
         self.vs.track_held(&self.model, Instant::now());
         self.vs.track_settling(Instant::now());
         (self.vs.screen_width, self.vs.screen_height) = self.term.size();

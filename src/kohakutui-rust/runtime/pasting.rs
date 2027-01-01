@@ -32,6 +32,8 @@ pub(crate) trait Source {
 /// Reads a `Source` and marks the keys that belong to a paste.
 pub(crate) struct Reader<S> {
     pub source: S,
+    /// When the input that was read last arrived.
+    pub at: Instant,
     /// Read already to see what comes behind an Enter, with the time of arrival.
     ahead: VecDeque<(Instant, InputEv)>,
     /// A paste came as one event: this terminal marks them.
@@ -79,7 +81,14 @@ fn written(ev: &InputEv) -> Option<char> {
 
 impl<S: Source> Reader<S> {
     pub fn new(source: S) -> Self {
-        Reader { source, ahead: VecDeque::new(), marked: false, in_lines: false, text_at: None }
+        Reader {
+            at: source.now(),
+            source,
+            ahead: VecDeque::new(),
+            marked: false,
+            in_lines: false,
+            text_at: None,
+        }
     }
 
     /// The next input, waiting at most `within` for it.
@@ -92,6 +101,7 @@ impl<S: Source> Reader<S> {
             },
         };
 
+        self.at = at;
         if matches!(kind(&ev), Kind::Text) && !self.marked {
             if let Some(text) = self.pasted(&ev)? {
                 self.in_lines = text.contains('\n');

@@ -306,7 +306,7 @@ fn press(m: &mut Model, vs: &mut ViewState, at: (u16, u16), events: &mut Vec<Eve
     // dialog never holds the rest of the screen hostage
     let closed = dialog.is_some_and(|top| !on_dialog(m, vs, top, col, row));
     if let Some(top) = dialog.filter(|_| closed) {
-        if m.close(top) {
+        if !m.hold_again(top) {
             events.push(Event::Close { id: top, reason: "escape".into() });
         }
         vs.overlay_blur = None;

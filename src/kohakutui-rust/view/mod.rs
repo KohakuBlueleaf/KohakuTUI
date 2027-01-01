@@ -15,6 +15,7 @@ mod notices;
 mod place;
 mod render;
 mod rows;
+mod seen;
 mod select;
 #[cfg(test)]
 mod tests;
@@ -39,6 +40,7 @@ pub use inline::{inline, Screen};
 pub use input::{handle_input, handle_mouse, run, Outcome};
 pub use keys::input_target;
 pub(crate) use place::Layouts;
+pub(crate) use seen::{take, Seen};
 pub use select::{at_edge, autoscroll, settle};
 
 /// A transient notice shown above the bottom region.
@@ -332,6 +334,8 @@ pub struct ViewState {
     pub(crate) revealing: Option<NodeId>,
     /// The top overlay when last seen; a change clears `overlay_blur`.
     seen_top: Option<NodeId>,
+    /// What of the overlays the user has seen.
+    pub(crate) seen: Seen,
     /// The application's layouts of the full screen; None: the one of a chat.
     pub(crate) layout: Option<Layouts>,
     /// What the user made of the sizes in them.
@@ -436,6 +440,7 @@ impl ViewState {
             follow_keys: false,
             revealing: None,
             seen_top: None,
+            seen: Seen::new(),
             layout: None,
             changed: place::Changed::default(),
             placed: place::Placed::default(),

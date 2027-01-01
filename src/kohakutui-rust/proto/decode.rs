@@ -86,7 +86,7 @@ impl Op {
             "take_key" => Op::TakeKey,
             "take_command" => Op::TakeCommand { name: req_str(v, "name")?.to_owned() },
             "hold" => Op::Hold { id: req_id(v, "id")? },
-            "once" => Op::Once { id: req_id(v, "id")? },
+            "once" => Op::Once { id: req_id(v, "id")?, on: names(v, "on")? },
             "settle" => Op::Settle {
                 id: req_id(v, "id")?,
                 ms: get(v, "ms").and_then(Value::as_u64).unwrap_or(0),
@@ -141,6 +141,16 @@ fn req_str<'a>(v: &'a Value, key: &'static str) -> Result<&'a str, ProtoError> {
         .ok_or(ProtoError::Missing(key))?
         .as_str()
         .ok_or(ProtoError::Type(key))
+}
+
+/// A list of strings.
+fn names(v: &Value, key: &'static str) -> Result<Vec<String>, ProtoError> {
+    let items = get(v, key).ok_or(ProtoError::Missing(key))?.as_array();
+    items
+        .ok_or(ProtoError::Type(key))?
+        .iter()
+        .map(|one| one.as_str().map(str::to_owned).ok_or(ProtoError::Type(key)))
+        .collect()
 }
 
 /// A map of strings to strings; none without the key.

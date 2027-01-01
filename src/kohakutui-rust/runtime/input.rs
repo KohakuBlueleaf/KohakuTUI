@@ -180,7 +180,7 @@ pub(crate) fn spawn(
     size: (u16, u16),
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
-) -> (Receiver<InputEv>, Option<JoinHandle<()>>) {
+) -> (Receiver<(Instant, InputEv)>, Option<JoinHandle<()>>) {
     let (tx, rx) = unbounded();
     let handle = thread::Builder::new()
         .name("kohakutui-input".into())
@@ -197,7 +197,7 @@ pub(crate) fn spawn(
                     Ok(None) => continue,
                     Err(_) => break,
                 };
-                if tx.send(msg).is_err() {
+                if tx.send((reader.at, msg)).is_err() {
                     break;
                 }
             }

@@ -34,12 +34,19 @@ def answer_of(ev: Event | None) -> Any:
 class DialogsMixin:
     """Overlay dialogs, sync (from any thread but the pump) and async."""
 
-    def _open(self, spec: Component, waiter: Waiter, grab: bool, settle: float) -> int:
+    def _open(
+        self,
+        spec: Component,
+        waiter: Waiter,
+        grab: bool,
+        settle: float,
+        followed: bool,
+    ) -> int:
         node_id = self.new_id()
         self.dispatcher.register(node_id, waiter)
         ops = spec.to_ops(self.new_id, OVERLAYS, None, node_id)
-        # what is pressed after it was closed is for what lies under it
-        ops = [*ops, {"op": "once", "id": node_id}]
+        over = {"close"} if followed else waiter.kinds
+        ops = [*ops, {"op": "once", "id": node_id, "on": sorted(over)}]
         # in one delivery with the overlay, so no key reaches it in between
         if not grab:
             ops = [*ops, {"op": "hold", "id": node_id}]
@@ -60,6 +67,7 @@ class DialogsMixin:
         event: bool = False,
         grab: bool = True,
         settle: float = 0.0,
+        followed: bool = False,
     ) -> Any:
         """Shows ``spec`` as an overlay and blocks until it is answered.
 
@@ -73,6 +81,10 @@ class DialogsMixin:
 
         With ``settle`` (a dialog that follows another one by itself) what is pressed before
         it has been on screen for so many seconds is lost.
+
+        What is pressed after its answer goes to what lies under it, however busy the program
+        is. With ``followed`` (another dialog may come in answer) only a ``close`` ends it
+        so: after any other answer it keeps the keys until this returns.
         """
         if threading.current_thread() is self.pump_thread:
             raise RuntimeError(
@@ -81,7 +93,7 @@ class DialogsMixin:
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind])
-        node_id = self._open(spec, waiter, grab, settle)
+        node_id = self._open(spec, waiter, grab, settle, followed)
         if on_open is not None:
             on_open(Node(self, node_id, spec.kind))
         try:
@@ -97,15 +109,16 @@ class DialogsMixin:
         on_open: Callable[[Node], Any] | None = None,
         grab: bool = True,
         settle: float = 0.0,
+        followed: bool = False,
     ) -> Any:
         """Shows ``spec`` as an overlay and awaits the answer; ``on_open`` as in ``run_dialog``
         (keep the node to update a live dialog; it is removed when the dialog returns) and
-        ``grab`` and ``settle`` too.
+        ``grab``, ``settle`` and ``followed`` too.
         """
         if not self.running:
             return None
         waiter = Waiter(ANSWERS[spec.kind], asyncio.get_running_loop())
-        node_id = self._open(spec, waiter, grab, settle)
+        node_id = self._open(spec, waiter, grab, settle, followed)
         if on_open is not None:
             on_open(Node(self, node_id, spec.kind))
         try:

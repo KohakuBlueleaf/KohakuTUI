@@ -42,6 +42,7 @@ impl Model {
             open: HashSet::new(),
             held: Vec::new(),
             once: HashMap::new(),
+            passed: Vec::new(),
             shown: TRANSCRIPT,
             shown_in: HashMap::new(),
             changes: Changes::default(),

@@ -33,6 +33,7 @@ fn all_ops() -> Vec<Op> {
         Op::Bell,
         Op::Copy { text: "copied ✓".into() },
         Op::Settle { id: 42, ms: 300 },
+        Op::Once { id: 42, on: vec!["select".into(), "close".into()] },
         Op::SetLinks { osc8: false },
         Op::ShowDoc { id: 40, note: None, top: false, area: None },
         Op::ShowDoc { id: 40, note: None, top: false, area: Some(9) },

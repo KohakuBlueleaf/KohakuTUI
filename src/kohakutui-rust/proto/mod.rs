@@ -155,11 +155,12 @@ pub enum Op {
     Hold {
         id: NodeId,
     },
-    /// Overlay `id` is over when the user closes it: from its `Close` on it is not shown and
-    /// takes nothing, so what is pressed next goes to what is under it. The application
-    /// removes it.
+    /// Overlay `id` is over with the first of these events of its own (`select`, `submit`,
+    /// `close`): from then on it is not shown and takes nothing, so what comes next goes to
+    /// what is under it. The application removes it, or sends this again to go on with it.
     Once {
         id: NodeId,
+        on: Vec<String>,
     },
     /// Overlay `id` takes no key and no click until it has been on screen for `ms`
     /// milliseconds; what is pressed before that is lost.
