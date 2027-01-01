@@ -1618,7 +1618,7 @@ fn picker_over_a_composer(mode: Mode, docked: bool, on: &[&str]) -> (Model, View
     let mut vs = ViewState::new(mode);
     open_picker(&mut m, 40, docked, on);
     let shown = Instant::now();
-    vs.seen.drawn(Some(40), shown);
+    vs.seen.drawn(&m, shown);
     (m, vs, shown + Duration::from_millis(100))
 }
 
@@ -1687,7 +1687,7 @@ fn what_comes_after_the_answer_of_a_dialog_goes_to_what_is_under_it() {
             assert_eq!(answered.len(), 1, "{answer:?}");
             if again {
                 once(&mut m, 40, on);
-                vs.seen.drawn(m.top_overlay(), at);
+                vs.seen.drawn(&m, at);
             }
             let to = goes_to(&mut m, &mut vs, at, pasted);
             let what = format!("{answer:?} {on:?}, again {again}, docked {docked}, {pasted}");
@@ -1711,7 +1711,7 @@ fn what_was_typed_before_a_dialog_was_on_the_screen_is_not_for_it() {
         create(&mut m, 30, "composer", BOTTOM, map(vec![]));
         open_picker(&mut m, 41, true, &["select", "close"]);
         assert_eq!(goes_to(&mut m, &mut vs, opened, pasted), Some(30), "not drawn yet");
-        vs.seen.drawn(m.top_overlay(), opened + moment);
+        vs.seen.drawn(&m, opened + moment);
         assert_eq!(goes_to(&mut m, &mut vs, opened, pasted), Some(30), "drawn after it came");
 
         // one over it that nobody saw yet, and one in its place
@@ -1721,9 +1721,27 @@ fn what_was_typed_before_a_dialog_was_on_the_screen_is_not_for_it() {
         assert_eq!(goes_to(&mut m, &mut vs, later, pasted), Some(42), "it took the place");
         m.apply(Op::Remove { id: 42 }).unwrap();
         open_picker(&mut m, 43, true, &["select", "close"]);
-        vs.seen.drawn(m.top_overlay(), later);
+        vs.seen.drawn(&m, later);
         open_picker(&mut m, 44, true, &["select", "close"]);
         assert_eq!(goes_to(&mut m, &mut vs, later, pasted), Some(43), "the one on the screen");
+    }
+}
+
+#[test]
+fn a_dialog_soon_after_another_one_went_takes_its_place() {
+    let cases = [(0, 41), (100, 41), (200, 30)];
+    // drawn before the key is handled, but after it came, or not yet
+    for ((after, expected), drawn) in cases.into_iter().flat_map(|c| [(c, false), (c, true)]) {
+        let (mut m, mut vs, at) = picker_over_a_composer(Mode::Inline, true, &[]);
+        m.apply(Op::Remove { id: 40 }).unwrap();
+        vs.seen.drawn(&m, at);
+        open_picker(&mut m, 41, true, &[]);
+        let typed = at + Duration::from_millis(after);
+        if drawn {
+            vs.seen.drawn(&m, typed + Duration::from_millis(1));
+        }
+        let to = goes_to(&mut m, &mut vs, typed, false);
+        assert_eq!(to, Some(expected), "after {after} ms, drawn {drawn}");
     }
 }
 
@@ -1737,7 +1755,7 @@ fn a_click_made_before_a_dialog_was_on_the_screen_is_not_for_it() {
     let draw = |m: &Model, vs: &mut ViewState| {
         let mut buf = Buffer::empty(area);
         fullscreen(m, vs, &mut buf, &ctx());
-        vs.seen.drawn(m.top_overlay(), Instant::now());
+        vs.seen.drawn(m, Instant::now());
         (0..12).find(|y| {
             (0..40)
                 .map(|x| buf[(x, *y)].symbol())

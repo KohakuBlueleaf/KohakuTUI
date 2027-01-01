@@ -382,29 +382,33 @@ class TestApp:
             app.bottom.add(Composer())
             # Typed before this loop can hear of the answer: esc, then a choice.
             typed = {"text": "hey"}, {"key": "enter"}
-            for key, answer in (("esc", None), ("enter", "one")):
-                asking = asyncio.create_task(app.achoose("Another", ["one", "two"]))
+            # It reaches the input unless another dialog may follow that answer.
+            for followed, key, answer in (
+                (False, "esc", None),
+                (False, "enter", "one"),
+                (True, "esc", None),
+                (True, "enter", "one"),
+                (None, "esc", None),
+                (None, "enter", "one"),
+            ):
+                spec = Picker(items=["one", "two"])
+                asking = asyncio.create_task(
+                    app.run_dialog_async(spec, followed=followed)
+                )
                 await asyncio.sleep(0)
                 app.sync()
                 app.inject({"key": key}, *typed)
                 assert await asyncio.wait_for(asking, 3) == answer
-            # One that another follows keeps what comes before that.
-            spec = Picker(items=["one", "two"])
-            asking = asyncio.create_task(app.run_dialog_async(spec, followed=True))
-            await asyncio.sleep(0)
-            app.sync()
-            app.inject({"key": "enter"}, {"text": "lost"}, {"key": "enter"})
-            assert await asyncio.wait_for(asking, 3) == "one"
             app.sync()
             app.inject({"text": "ho"}, {"key": "enter"})
             sent = []
             async for ev in app.aevents():
                 if ev.kind == "submit":
                     sent.append(ev.value)
-                if len(sent) == 3:
+                if ev.value == "ho":
                     return choice, sent
 
-        assert asyncio.run(flow()) == ("two", ["hey", "hey", "ho"])
+        assert asyncio.run(flow()) == ("two", ["hey"] * 3 + ["ho"])
         with pytest.raises(RuntimeError):
             next(app.events())
 

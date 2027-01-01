@@ -782,7 +782,7 @@ impl Engine {
 
     fn try_draw(&mut self) -> std::io::Result<()> {
         self.vs.track_overlay(self.model.top_overlay());
-        self.vs.seen.drawn(self.model.top_overlay(), Instant::now());
+        self.vs.seen.drawn(&self.model, Instant::now());
         self.vs.track_held(&self.model, Instant::now());
         self.vs.track_settling(Instant::now());
         (self.vs.screen_width, self.vs.screen_height) = self.term.size();

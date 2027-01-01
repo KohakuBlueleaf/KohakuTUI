@@ -39,12 +39,16 @@ running job) can keep changing. Blocking forms must not run on the event pump th
   typing returns the keys to the dialog.
 - esc closes a dialog with reason `escape`; the program decides what that means (hide a question
   until later, cancel a choice).
-- A key, a paste or a click goes to what was on the screen when it came, however busy the program
-  is: to the input when it was made before the dialog was drawn, and to what lies under the
-  dialog once that has its answer.
-- When another dialog may follow an answer, open the first with `followed=True`: after its answer
-  it keeps what is pressed until the program has heard of it, so that nothing slips into the input
-  between the two. esc still closes it at once.
+- A key, a paste or a click that came before the dialog was drawn goes to what was on the screen
+  then. A dialog that comes within 0.15 s after another one went takes the place of that.
+- A program that is busy hears of an answer late. Say with `followed` what is to become of what is
+  pressed until then:
+
+  | `followed` | after esc or another `close` | after any other answer |
+  |---|---|---|
+  | `False`: no dialog follows | goes to what lies under it | goes to what lies under it |
+  | `True`: another one may follow the answer | goes to what lies under it | is lost |
+  | not given | is lost | is lost |
 
 In full screen a mouse press away from the dialog closes it (a `close` event with reason
 `escape`, as esc gives) and then reaches what it landed on, so a click on another list entry
