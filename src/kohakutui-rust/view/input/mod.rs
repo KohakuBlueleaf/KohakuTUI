@@ -126,10 +126,9 @@ pub fn handle_input(
         }
         if code == KeyCode::Esc {
             if let Some(top) = top.filter(|t| target == Some(*t)) {
-                if m.hold_again(top) {
-                    return Outcome::Redraw;
+                if m.close(top) {
+                    events.push(Event::Close { id: top, reason: "escape".into() });
                 }
-                events.push(Event::Close { id: top, reason: "escape".into() });
                 return Outcome::Redraw;
             }
         }
@@ -301,6 +300,9 @@ fn deliver(
     }
     vs.follow_keys = true;
     let submitted = emits.iter().any(|e| matches!(e, Emit::Submit(_)));
+    if emits.iter().any(|e| matches!(e, Emit::Close(_))) {
+        m.closed(id);
+    }
     events.extend(emits.into_iter().map(|e| to_event(id, e)));
     m.bump(id);
     (true, submitted)

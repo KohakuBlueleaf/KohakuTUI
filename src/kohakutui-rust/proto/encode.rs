@@ -114,6 +114,7 @@ impl Op {
                 ("name", name.as_str().into()),
             ]),
             Op::Hold { id } => map(vec![("op", "hold".into()), ("id", (*id).into())]),
+            Op::Once { id } => map(vec![("op", "once".into()), ("id", (*id).into())]),
             Op::Settle { id, ms } => map(vec![
                 ("op", "settle".into()),
                 ("id", (*id).into()),

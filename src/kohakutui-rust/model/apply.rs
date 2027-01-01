@@ -137,6 +137,11 @@ impl Model {
                 Ok(id)
             }
             Op::Hold { id } => self.hold(id),
+            Op::Once { id } => {
+                self.check_overlay(id)?;
+                self.once.entry(id).or_insert(false);
+                Ok(id)
+            }
             Op::Focus { .. } => Err(ModelError::NotTreeOp("focus")),
             Op::SetMode { .. } => Err(ModelError::NotTreeOp("set_mode")),
             Op::Bind { .. } | Op::Unbind { .. } => Err(ModelError::NotTreeOp("bind")),
@@ -206,22 +211,45 @@ impl Model {
         Ok(())
     }
 
-    /// The overlay that takes input: the last child of the overlay region that is not held.
+    /// The overlay that takes input: the last child of the overlay region that is neither held
+    /// nor over.
     pub fn top_overlay(&self) -> Option<NodeId> {
         self.children(OVERLAYS)
             .iter()
-            .rfind(|id| !self.held.contains(&(**id, true)))
+            .rfind(|id| !self.held.contains(&(**id, true)) && self.once.get(id) != Some(&true))
             .copied()
     }
 
-    /// Holds overlay `id`: it takes no input until `answer_held`.
-    fn hold(&mut self, id: NodeId) -> Result<NodeId, ModelError> {
+    fn check_overlay(&self, id: NodeId) -> Result<(), ModelError> {
         if !self.contains(id) {
             return Err(ModelError::Unknown(id));
         }
         if !self.children(OVERLAYS).contains(&id) {
             return Err(ModelError::NotOverlay(id));
         }
+        Ok(())
+    }
+
+    /// The user closes overlay `id`. False for one that is only held again; any other is to be
+    /// reported as closed.
+    pub(crate) fn close(&mut self, id: NodeId) -> bool {
+        if self.hold_again(id) {
+            return false;
+        }
+        self.closed(id);
+        true
+    }
+
+    /// Overlay `id` was reported as closed.
+    pub(crate) fn closed(&mut self, id: NodeId) {
+        if let Some(over) = self.once.get_mut(&id) {
+            *over = true;
+        }
+    }
+
+    /// Holds overlay `id`: it takes no input until `answer_held`.
+    fn hold(&mut self, id: NodeId) -> Result<NodeId, ModelError> {
+        self.check_overlay(id)?;
         if !self.held.iter().any(|(h, _)| *h == id) {
             self.held.push((id, true));
         }
@@ -247,7 +275,7 @@ impl Model {
 
     /// Holds an overlay again that `answer_held` opened, behind the others; false for one that
     /// was never held.
-    pub(crate) fn hold_again(&mut self, id: NodeId) -> bool {
+    fn hold_again(&mut self, id: NodeId) -> bool {
         let Some(at) = self.held.iter().position(|(h, _)| *h == id) else {
             return false;
         };

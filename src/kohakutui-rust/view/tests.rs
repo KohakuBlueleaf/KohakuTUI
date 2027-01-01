@@ -1611,6 +1611,44 @@ fn a_key_meant_for_the_dialog_before_does_not_open_the_next_one() {
     assert_eq!(m.top_overlay(), Some(41));
 }
 
+/// The application has heard of nothing yet: every node is still there.
+#[test]
+fn what_is_typed_after_a_dialog_was_closed_goes_to_what_is_under_it() {
+    let back = || {
+        vec![
+            ("back", true.into()),
+            ("items", Value::Array(vec!["who".into()])),
+        ]
+    };
+    for (close, once) in [
+        (KeyCode::Esc, true),
+        (KeyCode::Left, true),
+        (KeyCode::Esc, false),
+    ] {
+        for docked in [true, false] {
+            let mut m = Model::new();
+            create(&mut m, 30, "composer", BOTTOM, map(vec![]));
+            let mut props = back();
+            props.extend(docked.then(|| ("dock", "input".into())));
+            create(&mut m, 40, "picker", OVERLAYS, map(props));
+            if once {
+                m.apply(Op::Once { id: 40 }).unwrap();
+            }
+            let mut vs = ViewState::new(Mode::Inline);
+            let closed = press(&mut m, &mut vs, close);
+            assert!(matches!(&closed[..], [Event::Close { id: 40, .. }]), "{closed:?}");
+            let typed: Vec<Event> = [KeyCode::Char('h'), KeyCode::Char('i'), KeyCode::Enter]
+                .into_iter()
+                .flat_map(|k| press(&mut m, &mut vs, k))
+                .collect();
+            let sent = typed.contains(&Event::Submit { id: 30, value: "hi".into() });
+            assert_eq!(sent, once, "{close:?}, docked {docked}: {typed:?}");
+            assert_eq!(m.top_overlay(), (!once).then_some(40));
+            m.apply(Op::Remove { id: 40 }).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_dialog_the_user_opened_keeps_the_keys_when_one_is_held() {
     let mut m = Model::new();

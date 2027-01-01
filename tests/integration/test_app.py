@@ -380,7 +380,11 @@ class TestApp:
             choice = await asyncio.wait_for(task, 3)
 
             app.bottom.add(Composer())
-            app.inject({"text": "hey"}, {"key": "enter"})
+            asking = asyncio.create_task(app.achoose("Another", ["one", "two"]))
+            await asyncio.sleep(0)
+            # Typed before this loop can hear that the dialog was closed.
+            app.inject({"key": "esc"}, {"text": "hey"}, {"key": "enter"})
+            assert await asyncio.wait_for(asking, 3) is None
             async for ev in app.aevents():
                 if ev.kind == "submit":
                     return choice, ev.value

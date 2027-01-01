@@ -38,6 +38,8 @@ class DialogsMixin:
         node_id = self.new_id()
         self.dispatcher.register(node_id, waiter)
         ops = spec.to_ops(self.new_id, OVERLAYS, None, node_id)
+        # what is pressed after it was closed is for what lies under it
+        ops = [*ops, {"op": "once", "id": node_id}]
         # in one delivery with the overlay, so no key reaches it in between
         if not grab:
             ops = [*ops, {"op": "hold", "id": node_id}]

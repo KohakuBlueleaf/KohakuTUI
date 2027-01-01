@@ -38,7 +38,8 @@ running job) can keep changing. Blocking forms must not run on the event pump th
 - With a non-docked dialog open, typed characters still reach the composer. Tab or esc after
   typing returns the keys to the dialog.
 - esc closes a dialog with reason `escape`; the program decides what that means (hide a question
-  until later, cancel a choice).
+  until later, cancel a choice). What is typed after it goes to what lies under the dialog, also
+  while the program is busy and has not heard of the esc.
 
 In full screen a mouse press away from the dialog closes it (a `close` event with reason
 `escape`, as esc gives) and then reaches what it landed on, so a click on another list entry

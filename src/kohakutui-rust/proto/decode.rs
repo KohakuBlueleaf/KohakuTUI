@@ -86,6 +86,7 @@ impl Op {
             "take_key" => Op::TakeKey,
             "take_command" => Op::TakeCommand { name: req_str(v, "name")?.to_owned() },
             "hold" => Op::Hold { id: req_id(v, "id")? },
+            "once" => Op::Once { id: req_id(v, "id")? },
             "settle" => Op::Settle {
                 id: req_id(v, "id")?,
                 ms: get(v, "ms").and_then(Value::as_u64).unwrap_or(0),

@@ -92,7 +92,7 @@ pub(crate) fn act(
         if !middle || vs.mode != Mode::Fullscreen || on_dialog(m, vs, top, col, row) {
             return false;
         }
-        if !m.hold_again(top) {
+        if m.close(top) {
             events.push(Event::Close { id: top, reason: "escape".into() });
         }
         vs.overlay_blur = None;

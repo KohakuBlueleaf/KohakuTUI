@@ -41,6 +41,7 @@ impl Model {
             written: HashMap::new(),
             open: HashSet::new(),
             held: Vec::new(),
+            once: HashMap::new(),
             shown: TRANSCRIPT,
             shown_in: HashMap::new(),
             changes: Changes::default(),
@@ -387,6 +388,7 @@ impl Model {
             self.shown_in
                 .retain(|area, doc| *area != cur && *doc != cur);
             self.held.retain(|(id, _)| *id != cur);
+            self.once.remove(&cur);
         }
     }
 
